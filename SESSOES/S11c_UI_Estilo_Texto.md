@@ -153,6 +153,37 @@ e undo/redo funcionando.
 - Não reimplementar quebra de linha ou layout na UI — isso é `InsertionLayout`
   e `RestyleLayout`, no Core.
 
+## Mutação — resultado medido (S11ca, 2026-09-18)
+
+**9 âncoras (`T01`–`T09`), 9 mortas.** Nenhuma sobrevivente. Escrito aqui porque
+`artifacts/` é ignorado pelo git e o log do harness não é durável — é a rede de
+segurança da tarefa 1 da S11ca.
+
+| | |
+|---|---|
+| âncoras / mortas | **9 / 9** |
+| md5 antes = depois | `3743ca7587feba4a036aad9447a96ac0` (`TextStylePlanner.cs`) |
+| restauração | `RESTAURACAO: identica` |
+| build final | 0 erro(s) |
+| suíte | **1346/1346** |
+| filtro da sessão | as 2 classes → **24** testes (`~S11c` casa 3 e sai verde) |
+
+Quem mata cada uma: T01 → 6 testes · T02 → 4 · T03 e T04 →
+`Efetivo_UsaOCorrenteQuandoExiste` · T05 → `Diferenca_CorNaoResolvida_*` ·
+T06 → 2 · T07 → 2 · T08 → 3 · T09 → `Descricao_UsaCulturaInvariante`.
+
+**O log não existia.** O commit afirmava "9/9 mutações pegas" e não havia como
+conferir: o harness não gravava log nenhum (os logs vinham de redirecionamento
+manual) e 5 das 17 sessões com caso no `run.sh` não tinham log — `s11c`, `s14b`,
+`s17`, `s18`, `s25`. O `run.sh` agora grava `artifacts/mut/run-<sessao>.log`
+sozinho.
+
+**A asserção do defeito de reflow saiu da evidência.** Estava dentro de
+`Evidencia_Corpo_Maior_Reflui_Com_Aviso` (um nome que promete que o reflow
+funciona) e ia ficar vermelha de propósito quando o reflow fosse corrigido:
+uma mina. Agora é `Defeito_Aberto_ReflowEmpilhaAsLinhas` — nome dizendo o que é,
+comentário mandando **apagar o teste** e atualizar o `BLOQUEIOS.md`.
+
 ## Commit
 
 `git commit -m "S11c: painel de estilo de texto editável (fonte, corpo, cor)"`

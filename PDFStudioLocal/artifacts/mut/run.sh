@@ -23,11 +23,39 @@ source tools/env-win.sh >/dev/null
 PY="C:/Users/PC/.workbuddy-ai/binaries/python/versions/3.13.12/python.exe"
 SESSION="${1:-s14b}"
 
+# -------------------------------------------------- log automatico (S11ca) --
+#
+# ARMADILHA MEDIDA (S11ca, R1): o harness NAO gravava log nenhum. Os logs que
+# existem na pasta vieram de redirecionamento MANUAL (`run.sh sXX > run-sXX.log`),
+# e das 17 sessoes com caso aqui, **5 nao tinham log nenhum** (`s11c`, `s14b`,
+# `s17`, `s18`, `s25`) — o commit da S11c afirmava "9/9 mutacoes pegas" e nao
+# havia como conferir. O log agora e escrito pelo proprio script, com nome
+# deterministico.
+#
+# REDE DE SEGURANCA: `artifacts/` e ignorado pelo git, entao nem o log e
+# duravel. O RESULTADO (quantas ancoras, quantas mortas, md5 da restauracao)
+# tem de estar escrito no DOCUMENTO DA SESSAO, que e versionado.
+LOG="artifacts/mut/run-$SESSION.log"
+if [ "${RUNSH_LOG:-0}" != "1" ]; then
+  # Sem `pipefail` o status do pipeline e o do `tee` e um `exit 3` (arvore
+  # suja) chegaria a quem chamou como sucesso.
+  set -o pipefail
+  RUNSH_LOG=1 bash "$0" "$@" 2>&1 | tee "$LOG"
+  exit $?
+fi
+
 # ------------------------------------------------------- config por sessao --
 #
 # FILTER e a lista de testes que DEVEM pegar. Filtro largo demais esconde qual
 # teste mede o que; estreito demais da "SOBREVIVEU" falso. Cada sessao declara a
 # sua, junto com os ids que ela introduziu.
+#
+# CONVENCAO (S11ca, R4 — registrada tambem no `SESSOES/CONTRATO.md`, regra 7):
+# o filtro e SEMPRE a lista de nomes de classe, nunca `~SXX`. Medido em
+# 2026-09-18: `~S10` casa **0** testes e `~S11b` casa **2** — e nos dois casos o
+# run sai verde. Casar zero e visivel; **casar poucos e passar e pior**, porque
+# parece cobertura. Ao declarar um filtro novo, rode o `dotnetw test` com ele e
+# escreva a CONTAGEM no comentario da sessao e no documento dela.
 
 case "$SESSION" in
   s10)
@@ -53,6 +81,9 @@ case "$SESSION" in
   s11c)
     # A evidencia entra no filtro de proposito: se so ela pegasse uma mutacao, o
     # relatorio diria "SOBREVIVEU" e o defeito ficaria invisivel.
+    #
+    # Contagem medida (S11ca, R4): o filtro abaixo casa **24** testes.
+    # `~S11c` casa **3** — so o `S11cEvidenceTests` — e sai verde.
     IDS="T01 T02 T03 T04 T05 T06 T07 T08 T09"
     FILTER='FullyQualifiedName~TextStylePlannerTests|FullyQualifiedName~S11cEvidenceTests'
     ;;

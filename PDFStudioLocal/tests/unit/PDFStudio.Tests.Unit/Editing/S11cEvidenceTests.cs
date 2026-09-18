@@ -252,21 +252,14 @@ public sealed class S11cEvidenceTests
         var dentro = EditPixelSupport.DiffRatioInside(antes, depois, pixelsRegiao);
         Assert.True(dentro > 0, "o reflow nao escreveu nada na regiao do bloco");
 
-        // 3) DEFEITO CONHECIDO, medido e registrado em BLOQUEIOS.md.
+        // 3) A caixa da diferenca: a medida de que o reflow ESCREVEU.
         //
-        // As linhas saem como `0 -1.2 Td`, e o `Td` trabalha em unidades de texto
-        // NAO escaladas: quando a escala do texto vem do `Tf` (sem `cm`, que e o
-        // caso do `hard-09` e do PDF comum), as cinco linhas caem a 1,2 pt uma da
-        // outra e se sobrepoem. A prova e a caixa da diferenca: 20 pt de altura
-        // para cinco linhas de 20 pt. O conserto e do writer, e a S11c esta
-        // proibida de mexer nele — por isso o numero vai para o levantamento em
-        // vez de virar assercao de um comportamento errado.
+        // O numero do DEFEITO (as cinco linhas empilhadas em ~20 pt) NAO e
+        // assercao aqui. Ele vive em `Defeito_Aberto_ReflowEmpilhaAsLinhas`, um
+        // teste cujo nome diz que e o defeito e que existe para ser APAGADO
+        // quando o reflow for corrigido — ver o comentario la.
         var (mudados, bbox) = DiffBounds(antes, depois);
         Assert.True(mudados > 0, "nenhum pixel mudou");
-        Assert.True(
-            bbox.Height < reflow.BlockHeightPt / 2,
-            $"o reflow passou a desenhar as linhas separadas ({bbox.Height:0.#} pt): " +
-            "o defeito registrado em BLOQUEIOS.md foi corrigido — atualizar o registro");
 
         SavePng(antes, Path.Combine(directory, "reflow-antes.png"));
         SavePng(depois, Path.Combine(directory, "reflow-depois.png"));
@@ -277,6 +270,76 @@ public sealed class S11cEvidenceTests
             Path.Combine(directory, "reflow-levantamento.md"),
             RelatorioReflow(alvo, semEdicao, previa, reflow, bbox, mudados, fora, bytesOriginais, bytesSalvos),
             new UTF8Encoding(false));
+    }
+
+    // ============================= B2. o defeito aberto, nomeado ---------
+
+    [Fact]
+    public void Defeito_Aberto_ReflowEmpilhaAsLinhas()
+    {
+        // ESTE TESTE EXISTE PARA SER APAGADO.
+        //
+        // R2 da revisao da S11c: a assercao do defeito vivia DENTRO de
+        // `Evidencia_Corpo_Maior_Reflui_Com_Aviso` — um teste cujo nome promete
+        // que o reflow funciona. Ia ficar vermelho quando o reflow fosse
+        // corrigido, de proposito, para forcar a atualizacao do `BLOQUEIOS.md`.
+        // A intencao era boa e o efeito era uma MINA: a janela seguinte ve um
+        // teste "de evidencia" vermelho e o CONSERTA — apagando a prova em vez
+        // de atualizar o registro. Aqui o nome diz o que ele e: quem corrigir o
+        // reflow APAGA ESTE TESTE e atualiza o `BLOQUEIOS.md`.
+        //
+        // A preparacao e copiada (e nao extraida para um helper) de proposito:
+        // este teste tem de poder desaparecer sem deixar codigo morto nem
+        // obrigar a reeditar a evidencia.
+        var directory = Pasta();
+        var model = new PdfAnalyzer().Analyze(AnalysisTestSupport.CorpusPath(Arquivo));
+        var page = model.Pages[0];
+        var engine = new TextEngine();
+        var obstacles = EditPlanBuilder.Obstacles(page);
+        var alvo = Bloco(page, AlvoReflow);
+
+        alvo.CurrentText = alvo.OriginalText + " com um rabo bem comprido acrescentado";
+
+        var previa = TextStylePlanner.Preview(alvo, null, null, 20.0, null, engine, obstacles);
+        Assert.True(previa.CanApply, previa.Message);
+        new ChangeTextStyleCommand(alvo, previa.Request, engine, obstacles).Execute();
+
+        var plans = EditPlanBuilder.CollectDirtyPlans(model.Pages, engine);
+        Assert.Single(plans);
+
+        var reflow = plans[0].Reflow;
+        Assert.NotNull(reflow);
+
+        // Guarda de vacuidade: uma linha so nao empilha, e o teste passaria
+        // medindo um caso que nao exercita o defeito.
+        Assert.True(
+            reflow!.Lines.Count > 1,
+            $"o reflow nao quebrou em linhas (veio {reflow!.Lines.Count}) — a prova do defeito nao existe");
+
+        var salvo = Path.Combine(directory, "reflow-defeito.pdf");
+        File.Copy(AnalysisTestSupport.CorpusPath(Arquivo), salvo, overwrite: true);
+        new IncrementalPatchWriter().Apply(salvo, salvo, plans);
+
+        using var antes = EditPixelSupport.Render(AnalysisTestSupport.CorpusPath(Arquivo));
+        using var depois = EditPixelSupport.Render(salvo);
+
+        var (mudados, bbox) = DiffBounds(antes, depois);
+        Assert.True(mudados > 0, "nenhum pixel mudou");
+
+        // O defeito: as linhas descem com `0 -1.2 Td`, e o `Td` traduz em
+        // UNIDADES DE TEXTO nao escaladas. Quando a escala do texto vem do `Tf`
+        // (sem `cm`, que e o caso do `hard-09` e do PDF comum), cinco linhas de
+        // 20 pt caem a 1,2 pt uma da outra e se empilham: a caixa da diferenca
+        // fica com ~20 pt de altura em vez de ~124 pt.
+        //
+        // O dono do conserto e o writer (`IncrementalPatchWriter`), nomeado no
+        // `BLOQUEIOS.md`. NAO trocar `LineStepTextUnits` por `LineStepPt`:
+        // conserta o `hard-09` e quebra todo arquivo que escala por `cm`.
+        Assert.True(
+            bbox.Height < reflow.BlockHeightPt / 2,
+            $"o reflow passou a desenhar as linhas separadas ({bbox.Height:0.#} pt contra " +
+            $"{reflow.BlockHeightPt:0.#} pt de bloco): o defeito registrado em BLOQUEIOS.md foi " +
+            "corrigido — apague este teste e atualize o registro");
     }
 
     // ============================= C. recusa e nada-a-mudar: nada e escrito ----

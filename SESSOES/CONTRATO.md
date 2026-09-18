@@ -86,6 +86,16 @@ funciona direto. Se mesmo com o helper o restore falhar, registre em
 5. Se não conseguir completar: pare e registre até onde foi + o travamento em `BLOQUEIOS.md`.
    É melhor uma sessão incompleta e honesta que uma sessão que finge que funcionou.
 6. Nunca invente dado de teste que não exista; se faltar PDF de teste, peça ao usuário.
+7. **Filtro de mutação é a lista de classes de teste, nunca `~SXX`.** Um `~SXX`
+   quase nunca é o conjunto que a sessão mede: medido em 2026-09-18, `~S10` casava
+   **0** testes e `~S11b` casava **2** (só a evidência) — e o run saía verde. Casar
+   zero aparece; **casar poucos e passar é pior**, porque parece cobertura. Ao
+   registrar o filtro no `run.sh`, rode `dotnetw test --filter ...` e **escreva a
+   contagem** no documento da sessão.
+8. **O resultado da mutação vai para dentro do documento da sessão.** `artifacts/` é
+   ignorado pelo git: o log que o harness grava (`artifacts/mut/run-<sessao>.log`)
+   não é durável. O que o commit afirma (N âncoras, N mortas, md5 da restauração)
+   tem de estar escrito no `.md` da sessão, que é versionado.
 
 ## 7. Commits
 

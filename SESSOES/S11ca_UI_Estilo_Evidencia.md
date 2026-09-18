@@ -62,15 +62,42 @@ O código de produção **não precisa mudar**. Nada de UI nesta sessão.
 
 ## Definição de pronto
 
-- [ ] `run.sh` grava `run-<sessao>.log` sozinho, e rodar `s11c` de novo produz o log
-      **sem** redirecionamento manual
-- [ ] O resultado da mutação da S11c está escrito no documento da sessão
-      (9 âncoras, 9 mortas, md5 `3743ca75…`) — não só em `artifacts/`
-- [ ] A asserção do defeito de reflow está num teste **nomeado** e comentado, ou o
-      teste existente diz no nome/ponto que falha de propósito
-- [ ] A convenção do filtro de sessão está registrada
-- [ ] `build -c Release -warnaserror` 0/0 e suíte completa verde
-- [ ] Evidência atualizada em `artifacts/analysis/s11c/`
+- [x] `run.sh` grava `run-<sessao>.log` sozinho, e rodar `s11c` de novo produz o log
+      **sem** redirecionamento manual (provado: `exit 2` propagado por `pipefail`,
+      e o `run-s11c.log` escrito pelo próprio script)
+- [x] O resultado da mutação da S11c está escrito no documento da sessão
+      (9 âncoras, 9 mortas, md5 `3743ca7587feba4a036aad9447a96ac0`) — não só em
+      `artifacts/`
+- [x] A asserção do defeito de reflow está num teste **nomeado** e comentado
+      (`Defeito_Aberto_ReflowEmpilhaAsLinhas`), que manda apagá-lo quando o
+      reflow for corrigido
+- [x] A convenção do filtro de sessão está registrada (`run.sh` + `CONTRATO.md`
+      regra 7; contagem medida: 24 pelo filtro, 3 por `~S11c`)
+- [x] `build -c Release -warnaserror` 0/0 e suíte completa verde (**1346/1346**)
+- [x] Evidência atualizada em `artifacts/analysis/s11c/` (`export.txt`)
+
+## O que a execução achou
+
+**Nenhuma linha de produção mudou** (como previsto). Três coisas, além do plano:
+
+1. **O `run.sh` também é arquivo de execução, não documento.** Editei o comentário
+   da convenção **com o run `s11c` no ar**: o bash relê o script enquanto executa,
+   as linhas inseridas deslocaram o resto e o run morreu com `syntax error near
+   unexpected token '('` na linha 800 — **depois** de ter medido as 9 âncoras, ou
+   seja, sem o `md5 depois`, sem `RESTAURACAO` e sem a suíte final. A árvore
+   ficou limpa (md5 `3743ca75…`, nenhum `.mutbak`) e o run foi refeito. É o mesmo
+   erro da S10a (editar fonte durante o run), agora sobre o próprio harness:
+   **durante um `run.sh`, não se edita nem o `run.sh`.**
+2. **O teste da mina não era só mal nomeado — era mal colocado.** A asserção do
+   defeito dividia o mesmo método com a evidência de que o reflow funciona. Se
+   alguém a tivesse "consertado", teria apagado junto as três asserções boas do
+   mesmo bloco (prefixo byte-idêntico, contagem de `Tj`, não-vazamento). Separar
+   custa ~15 linhas de preparação repetida — e a repetição é de propósito: o
+   teste do defeito tem de poder desaparecer sem deixar código morto nem obrigar
+   a reeditar a evidência.
+3. **A contagem do filtro mudou de 23 para 24** com o teste novo — o que lembra
+   que o número no comentário do `run.sh` tem de ser remediado quando a classe
+   cresce, não escrito uma vez.
 
 ## Não fazer
 
