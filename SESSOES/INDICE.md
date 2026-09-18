@@ -70,6 +70,7 @@ interface **antes** da Fase 4. Quatro sessões, cada uma verificável sozinha.
 | S11c | UI: painel de estilo de texto editável (fonte, corpo, cor) | M | S11b, S09, S12b | [x] |
 | S11ca | Correção da revisão S11c: evidência do painel, legibilidade das telas, recusa mensurável | P | S11c | [ ] |
 | S11d | UI: modo "inserir texto novo" (arrastar caixa e digitar) | M | S11c | [x] |
+| S11da | Correção da revisão S11d: filtro nomeado, leg de mutação (T01–T05), assertir qpdf --check | P | S11d | [ ] |
 | S14c | UI: imagem no overlay — seleção, mover, redimensionar, excluir, dpi | G | S14b, S09 | [x] |
 | S14d | UI: trocar, inserir e extrair imagem pelos diálogos de arquivo | M/G | S14c | [x] |
 
@@ -197,6 +198,17 @@ S24/S25 podem vir logo após S12.
   "conte tudo, conte uma linha por vizinho" é honrado literalmente (`RedDominantCount` = 0
   em cada vizinho, com asserção de que ≥3 vizinhos existem — não passa por vacuidade).
   Ver `SESSOES/S11ca_UI_Estilo_Evidencia.md` e `SESSOES/REVISAO_S11c.md`.
+- `S11da` correção da revisão S11d: a S11d é da mesma família exemplar da S11c (12
+  armadilhas, evidência em documento real `hard-12`, recusa que não deixa rastro), mas
+  tem **três lacunas de prova** que a revisão isolou. **R1 (MÉDIO):** o filtro `~S11d`
+  casa **4 dos 41** testes (só `S11dEvidenceTests`; `TextInsertionPlannerTests` com 37
+  métodos fica de fora porque o nome não contém "S11d") — mesma família de S11b/S11c.
+  **R2 (MÉDIO):** `run.sh` tem caso `s11c` mas **não** `s11d`, então a cobertura de
+  mutação do planner (recusa ignorada, arrasto invertido, sequência `p0/new{n}`,
+  caixa vazia, stream reescrito) é **não verificada**. **R3 (BAIXO):** `qpdf --check` /
+  `check-pdf-invariants.py` é **documentado mas nunca assertido** — nenhum teste xUnit
+  o executa. Correção em `SESSOES/S11da_UI_Inserir_Correcao.md` e
+  `SESSOES/REVISAO_S11d.md`.
 - `S20b` a fiação de UI que a Fase 5 nunca teve e que a `REVISAO_GERAL` chamava
   de "S27 (ou S20b)". É mais que "falta o painel": **nenhum projeto de `src/`
   referencia `PDFStudio.OCR`** — o motor nunca é instanciado no aplicativo e o
@@ -279,8 +291,8 @@ oposto, sempre `qpdf` em subprocesso com `ArgumentList`. Ver `MAPA_ESTADO.md`
 *(Parágrafo histórico — a Fase 4 já fechou; ver o "Resumo em 2026-09-17" acima.)*
 Fases 0 a 5 entregues. **Atenção:** "entregue" **não** é "revisada" neste projeto.
 As revisões existentes são S01–S03, S04–S06, S07, S08, S09, **S10**, S11, **S11b**, S12,
-S12b, S13, S14, **S19**, S20, **S20a**, **S21**, **S22** e **S23**. **Oito sessões
-entregues nunca foram revisadas** — S11d, S14b, S14c, S14d, S15, S16, S17 e S18.
+S12b, S13, S14, **S19**, S20, **S20a**, **S21**, **S22** e **S23**. **Sete sessões
+entregues nunca foram revisadas** — S14b, S14c, S14d, S15, S16, S17 e S18.
 A dívida, o estado medido e o plano de continuação estão em
 `SESSOES/REVISAO_GERAL_2026-09-17.md`. S07, S08 e S09 aprovadas com ressalvas —
 `REVISAO_S07.md`, `REVISAO_S08.md`, `REVISAO_S09.md`. Corpus real
