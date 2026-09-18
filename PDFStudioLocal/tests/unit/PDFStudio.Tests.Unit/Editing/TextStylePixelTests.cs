@@ -2,6 +2,7 @@ using PDFStudio.Analysis;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
 using PDFStudio.DocumentModel;
+using PDFStudio.Rendering;
 using PDFStudio.Tests.Unit.Analysis;
 using SkiaSharp;
 using Xunit;
@@ -159,6 +160,48 @@ public sealed class TextStylePixelTests
         }
     }
 
+    [Fact]
+    public void CorTrocada_TextoContinuaLegivelParaOPdfPigEOPdfium()
+    {
+        // R3 da revisao da S11b: na insercao, "abre em outro leitor" era provado
+        // por PdfPig **e** PDFium (`Writer_Insercao_TextoApareceParaOPdfPigEOPdfium`);
+        // na troca de estilo a unica prova era o par de PNGs do proprio
+        // renderizador do projeto. Este e o mesmo par de leitores, sobre o PDF
+        // que o writer gravou.
+        //
+        // A cor nao e legivel por texto — nenhum extrator devolve "vermelho". O
+        // que se afirma aqui e o que um leitor independente consegue ver: o
+        // texto continua la, na mesma quantidade, e o arquivo continua abrindo.
+        // A cor em si e o objeto dos dois testes de pixel acima.
+        var (model, target) = FindRestylable();
+        var saved = ApplyColorChange(model, target);
+
+        try
+        {
+            var antes = Palavras(AnalysisTestSupport.CorpusPath(CorpusFile));
+            var depois = Palavras(saved);
+
+            Assert.NotEmpty(antes);
+
+            // Trocar a cor nao pode mudar QUANTAS palavras o leitor ve: um
+            // operador reemitido errado (Tf apagado, Tj truncado) faria palavras
+            // sumirem ou se partirem em duas.
+            Assert.Equal(antes.Count, depois.Count);
+
+            var sumiram = string.Join(", ", antes.Where(w => !depois.Contains(w)));
+            Assert.True(
+                sumiram.Length == 0,
+                $"palavras que o PdfPig deixou de ver depois da troca de estilo: {sumiram}");
+
+            using var pdfium = new PdfiumDocumentService().Open(saved);
+            Assert.True(pdfium.PageCount > 0);
+        }
+        finally
+        {
+            File.Delete(saved);
+        }
+    }
+
     // ============================================= B. a insercao ----
 
     [Fact]
@@ -283,6 +326,13 @@ public sealed class TextStylePixelTests
     }
 
     /// <summary>Aplica a troca de cor no modelo e grava; devolve o caminho salvo.</summary>
+    /// <summary>Palavras que o <b>PdfPig</b> ve, em ordem de leitura.</summary>
+    private static List<string> Palavras(string path)
+    {
+        using var doc = UglyToad.PdfPig.PdfDocument.Open(path);
+        return doc.GetPages().SelectMany(p => p.GetWords()).Select(w => w.Text).ToList();
+    }
+
     private static string ApplyColorChange(PdfDocumentModel model, TextObject target)
     {
         var engine = Engine();

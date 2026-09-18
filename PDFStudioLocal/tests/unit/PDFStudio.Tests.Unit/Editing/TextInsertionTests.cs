@@ -667,6 +667,50 @@ public sealed class TextInsertionTests
     }
 
     [Fact]
+    public void Writer_Insercao_TrechoNovoVemEntreQeQ()
+    {
+        // O bloco novo e anexado ao fim do content stream e emite `0 Tr`,
+        // `100 Tz`, `0 Ts`, `0 Tc 0 Tw`, `Tf`, cor e `Tm`. Sem `q`/`Q` em volta,
+        // tudo isso VAZARIA para o que viesse depois — e o estado grafico da
+        // pagina deixaria de ser neutro para a proxima edicao.
+        //
+        // Nenhum teste de extracao de texto pega isso: o bloco e o ultimo do
+        // stream, entao "o texto aparece" continua verdadeiro com o vazamento.
+        // A prova e a tinta do arquivo — o stream que o writer acrescentou.
+        var temp = Path.GetTempFileName();
+        File.Copy(AnalysisTestSupport.CorpusPath(CorpusFile), temp, overwrite: true);
+
+        try
+        {
+            var block = InsertTextCommand.NewBlock(
+                0, new ModelBounds(72, 200, 260, 40), "XYZ Bloco Novo", "Arial", 14, Red);
+            var plan = new TextEngine().PlanInsertion(EditPlanBuilder.InsertionRequestOf(block));
+            Assert.True(plan.CanApply, plan.Warning);
+
+            new IncrementalPatchWriter().Apply(temp, temp, [plan]);
+
+            // O stream 0 continua sendo o do arquivo (o writer nao reescreve o
+            // original; veja
+            // `Writer_Insercao_NaoTocaNoConteudoOriginalDoArquivo`). O trecho
+            // novo e um stream seguinte — se nao houver indice 1, nao ha trecho
+            // novo e a assercao abaixo nao teria o que medir.
+            var novo = Encoding.Latin1.GetString(
+                AnalysisTestSupport.DecodePageContentStreamFromPath(temp, 0, streamIndex: 1))
+                .TrimEnd() + "\n";
+
+            Assert.StartsWith("q\n", novo, StringComparison.Ordinal);
+            Assert.EndsWith("Q\n", novo, StringComparison.Ordinal);
+
+            // E o proprio bloco, nao um `q`/`Q` vazio: o texto esta dentro.
+            Assert.Contains("(XYZ Bloco Novo) Tj", novo, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
+    [Fact]
     public void Writer_Insercao_NaoConfundeQDeStringLiteral()
     {
         // "Q" e "q" aparecem dentro de strings literais e de nomes. Uma busca

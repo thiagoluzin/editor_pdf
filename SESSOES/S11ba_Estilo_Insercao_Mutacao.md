@@ -68,14 +68,39 @@ implementar), não um defeito.
 
 ## Definição de pronto
 
-- [ ] Filtro da sessão registrado no `run.sh` e **provado não-vazio** (79 > 0)
-- [ ] Mutação `s11ba` (ou `s11b`): todas as âncoras mortas, `RESTAURACAO: identica`,
-      build final 0 erros, suíte verde
-- [ ] Decisão sobre o subset **registrada** no documento da S11b, com o número
+- [x] Filtro da sessão registrado no `run.sh` e **provado não-vazio** (**81** —
+      os 79 da revisão + 2 criados aqui; `~S11b` casa 2)
+- [x] Mutação `s11ba`: **7 âncoras (E01..E07), 7 mortas**, `RESTAURACAO: identica`,
+      build final 0 erros, suíte **1345/1345**
+- [x] Decisão sobre o subset **registrada** no documento da S11b, com o número
       (+570 217 B) dentro do documento e não só no levantamento
-- [ ] Teste de estilo com **dois leitores** (PdfPig + PDFium) sobre o PDF salvo
-- [ ] `build -c Release -warnaserror` 0/0 e suíte completa verde
-- [ ] Evidência atualizada em `artifacts/analysis/s11b/`
+- [x] Teste de estilo com **dois leitores** (PdfPig + PDFium) sobre o PDF salvo
+- [x] `build -c Release -warnaserror` 0/0 e suíte completa verde
+- [x] Evidência atualizada em `artifacts/analysis/s11b/` (`export-s11ba.txt`)
+
+## O que a execução achou (além do previsto)
+
+Duas âncoras só morreram porque um teste foi **corrigido ou criado** aqui — as
+duas lacunas que a revisão não tinha como ver sem mutação:
+
+1. **`RestauracaoDaCor_SegueOOperadorQueEstavaNoArquivo` era vacuo.** Escolhia
+   RGB 51/102/153, que dão exatamente `0.2 0.4 0.6 rg` — o mesmo texto do
+   operador do arquivo. Devolver `obj.FillColorOperator` e reconstruir do RGB
+   produzem a **mesma string**, então E01 sobreviveu: o teste não media a
+   decisão que o nome dele anuncia. RGB passou a 50/100/150 (não representável
+   em 4 casas) + asserção de controle contra o texto reconstruído.
+2. **Nada via o `q`/`Q` do trecho novo.** A extração de texto não pega a falta:
+   o bloco é o último do stream, então "o texto aparece" continua verdadeiro com
+   `0 Tr`, `100 Tz`, `0 Ts`, `0 Tc 0 Tw`, `Tf`, cor e `Tm` vazando para o resto.
+   Criado `Writer_Insercao_TrechoNovoVemEntreQeQ` (lê o content stream que o
+   writer acrescentou: `q` no começo, `Q` no fim).
+
+**Flake visto, fora do escopo:** na verificação final do harness (após 8
+builds), `S17EvidenceTests.Split_de_500_paginas_em_um_arquivo_por_pagina` falhou
+com "levou 36,0s" contra um teto absoluto de 30 s. É o mesmo defeito que o
+projeto já corrigiu em `DoD_1000Comandos` (S10a) e em outro ponto (ver
+`PENDENCIAS.md`): **teto absoluto mede o hardware**. Isolado passou 5/5; a suíte
+em repouso fechou 1345/1345. Registrado em `PENDENCIAS.md` para a S17.
 
 ## Não fazer
 

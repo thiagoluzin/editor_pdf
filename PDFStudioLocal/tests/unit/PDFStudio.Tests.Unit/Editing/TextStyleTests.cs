@@ -178,11 +178,19 @@ public sealed class TextStyleTests
     public void RestauracaoDaCor_SegueOOperadorQueEstavaNoArquivo()
     {
         // Quando o objeto guarda o operador de cor do arquivo, e ELE que volta —
-        // nao um equivalente reconstruido a partir do RGB. Um "0.2 0.4 0.6 rg"
-        // original e um "rg" reconstruido podem divergir na ultima casa.
+        // nao um equivalente reconstruido a partir do RGB.
+        //
+        // ARMADILHA MEDIDA (S11ba): este teste escolhia RGB 51/102/153, que dao
+        // EXATAMENTE 0.2/0.4/0.6 — o mesmo texto do operador do arquivo. Os
+        // dois caminhos (devolver `obj.FillColorOperator` e reconstruir do RGB)
+        // produziam a mesma string, e a mutacao que troca um pelo outro
+        // SOBREVIVEU: o teste nao media a decisao que o seu proprio nome
+        // anuncia. O RGB abaixo nao e representavel em 4 casas (50/255 =
+        // 0.196078...), entao "reconstruir" da texto diferente — e a assercao
+        // de controle no fim impediria o teste de voltar a ser vacuo.
         var obj = MakeObject(
             "Total", advancePt: 40,
-            fillColor: new ModelColor(255, 51, 102, 153),
+            fillColor: new ModelColor(255, 50, 100, 150),
             fillColorOperator: "0.2 0.4 0.6 rg");
 
         var plan = new TextEngine().EditWithStyle(
@@ -190,6 +198,11 @@ public sealed class TextStyleTests
 
         Assert.True(plan.CanApply, plan.Warning);
         Assert.Equal("0.2 0.4 0.6 rg", plan.Style!.RestoreFillColorOperator);
+
+        // Controle: o que o RGB reconstruiria e OUTRO texto. Se os dois fossem
+        // iguais, a assercao acima passaria pelos dois caminhos e nao provaria
+        // qual deles o motor tomou.
+        Assert.NotEqual("0.1961 0.3922 0.5882 rg", plan.Style!.RestoreFillColorOperator);
     }
 
     [Fact]

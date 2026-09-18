@@ -21,7 +21,8 @@ Completar a edição de texto: **mudar** fonte/tamanho/cor de um bloco existente
      da caixa.
 2. `InsertTextCommand` (novo bloco):
    - usuário arrasta uma caixa na página ou clica e digita;
-   - criar `TextObject` novo com fonte escolhida (embutir subset se necessário);
+   - criar `TextObject` novo com fonte escolhida (embutir a fonte — **inteira**:
+     ver a decisão registrada mais abaixo);
    - gravar trecho de content stream novo via Patch Writer (S12), **sem tocar**
      nos operadores existentes da página.
 3. Alinhamento (esquerda/centro/direita/justificado) e entrelinhas para o bloco novo.
@@ -44,6 +45,31 @@ Completar a edição de texto: **mudar** fonte/tamanho/cor de um bloco existente
 - Não implementar edição de imagem (S14b).
 - Não prometer justificação perfeita em fonte sem métricas: se não der, alinhar
   à esquerda e avisar.
+
+## Decisão registrada: subset da fonte (S11ba, 2026-09-18)
+
+A tarefa 2 dizia "embutir subset **se necessário**". O que foi entregue e medido é
+**fonte inteira**:
+
+| | bytes |
+|---|---|
+| PDF original (uma linha de texto inserida) | **4 048 B** |
+| PDF salvo depois da inserção | **574 265 B** |
+| acréscimo | **+570 217 B** |
+
+**Decisão: manter a fonte inteira.** O texto da tarefa estava errado, não o
+artefato. A política é deliberada, vem da S14 (`SimpleFontEmbedder.Policy`) e está
+registrada em `PENDENCIAS.md` sob **S16**: o `/FontFile2` recebe o TTF completo, sem
+subset. Introduzir um subsetter em runtime agora trocaria um custo **já aceito e
+medido** por um risco **novo** (glifo faltando em texto que o usuário ainda vai
+editar, e um caminho de código que nenhuma das 13 sessões em atraso cobre).
+
+**O número saiu do levantamento não-versionado e entrou aqui.** Ele vivia apenas em
+`artifacts/analysis/s11b/levantamento-insercao.txt`, que o git não guarda — a revisão
+achou o achado e o número tinha sumido do histórico do projeto.
+
+Se um dia o subset virar requisito, ele é uma sessão própria (com mutação e o par
+positivo/negativo de glifo), não um ajuste dentro da S11b.
 
 ## Commit
 
@@ -75,7 +101,8 @@ necessário. A evidência em disco existe desde a execução (`artifacts/analysi
    **4048 B → 574 265 B (+570 217 B)** para uma linha. A política (fonte inteira, sem
    subset) é deliberada e vem da S14, registrada em `PENDENCIAS.md` sob **S16** — mas
    a tarefa 2 desta sessão nunca foi reconciliada, e o número só vive no levantamento,
-   que **não é versionado**.
+   que **não é versionado**. → **fechado na S11ba**: decisão e número estão na seção
+   "Decisão registrada" acima.
 3. **"Abre em outro leitor" tem dois leitores na inserção e nenhum no estilo.**
    `Writer_Insercao_TextoApareceParaOPdfPigEOPdfium` usa PdfPig **e** PDFium; para a
    troca de estilo a prova é o par de PNGs + `qpdf --check`.

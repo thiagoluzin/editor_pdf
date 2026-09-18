@@ -56,6 +56,21 @@ case "$SESSION" in
     IDS="T01 T02 T03 T04 T05 T06 T07 T08 T09"
     FILTER='FullyQualifiedName~TextStylePlannerTests|FullyQualifiedName~S11cEvidenceTests'
     ;;
+  s11ba)
+    # Estilo e insercao de texto: o fechamento da revisao da S11b.
+    #
+    # ARMADILHA MEDIDA (S11ba): o filtro natural desta sessao seria `~S11b`, e
+    # ele devolve **2** testes (so o `S11bEvidenceTests`) e sai verde. Um filtro
+    # que roda 2 testes e passa e PIOR que um que roda zero: o zero e visivel,
+    # o 2-verde parece cobertura. `~S11` tambem nao serve — pega a S11 junto.
+    # O filtro e composto pelos 5 nomes de classe que a revisao usou para
+    # reproduzir os 79 testes (82 depois dos 3 acrescentados aqui).
+    #
+    # A evidencia entra pelo mesmo motivo da S11c/S14c/S14d: se so ela pegasse
+    # uma mutacao, o relatorio diria SOBREVIVEU e o defeito ficaria invisivel.
+    IDS="E01 E02 E03 E04 E05 E06 E07"
+    FILTER='FullyQualifiedName~TextStyleTests|FullyQualifiedName~TextInsertionTests|FullyQualifiedName~TextStylePixelTests|FullyQualifiedName~InsertionLayoutTests|FullyQualifiedName~S11bEvidenceTests'
+    ;;
   s14c)
     # O filtro cobre as QUATRO classes que medem as decisoes desta sessao. A
     # evidencia de documento real entra de proposito, pelo mesmo motivo da S11c.
@@ -649,6 +664,19 @@ declare -A ARQUIVO=(
   [J08]=src/PDFStudio.Core/Editing/Commands/EditTextCommand.cs
   [J09]=src/PDFStudio.Core/Editing/RecoveryPrompt.cs
   [J10]=src/PDFStudio.Core/Editing/Workspace.cs
+  # S11ba — estilo e insercao de texto.
+  #
+  # Regra 4 do `apply.py`: o id tem de ser unico no dicionario INTEIRO, e o
+  # `ARQUIVO` aqui e o outro lado do mesmo contrato — sem a linha, `run.sh`
+  # morre em `ARQUIVO[$id]: unbound variable` antes de mutar qualquer coisa
+  # (foi exatamente o que a S20a documentou).
+  [E01]=src/PDFStudio.Core/Editing/TextEngine.cs
+  [E02]=src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
+  [E03]=src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
+  [E04]=src/PDFStudio.Core/Editing/InsertionLayout.cs
+  [E05]=src/PDFStudio.Core/Editing/InsertionLayout.cs
+  [E06]=src/PDFStudio.Core/Editing/TextEngine.cs
+  [E07]=src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
   # S20a — o portao da rotacao. Ficaram SEM mapeamento quando a S23a reusou
   # as chaves R01..R03: o mapa so tinha o PowerPointExporter, e `run.sh s20a`
   # morria em `ARQUIVO[$id]: unbound variable` antes de mutar qualquer coisa.

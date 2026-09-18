@@ -34,6 +34,9 @@ ENGINE = "src/PDFStudio.Core/Editing/ImageEngine.cs"
 WRITER = "src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs"
 BOUNDS = "src/PDFStudio.Core/Editing/Commands/ImageBoundsCommand.cs"
 STYLE = "src/PDFStudio.Core/Editing/TextStylePlanner.cs"
+# S11ba — o motor de texto (estilo + insercao) e o leiaute do bloco novo.
+TEXTENGINE = "src/PDFStudio.Core/Editing/TextEngine.cs"
+INSERTIONLAYOUT = "src/PDFStudio.Core/Editing/InsertionLayout.cs"
 HITTEST = "src/PDFStudio.Analysis/ImageObjectHitTester.cs"
 DRAG = "src/PDFStudio.Core/Editing/ImageDragPlanner.cs"
 PICK = "src/PDFStudio.Analysis/PageObjectHitTester.cs"
@@ -2170,6 +2173,68 @@ MUTATIONS = {
         "        if (!File.Exists(JournalPath))",
         "        if (!File.Exists(JournalPath) && JournalPath.Length < 0)",
         "a guarda de journal ausente (workspace sem journal passa a dizer que tem trabalho)",
+    ),
+    # --- S11ba: estilo e insercao de texto (fechamento da revisao) ----------
+    #
+    # Cada uma desliga UMA decisao que a S11b entrega ao arquivo.
+    #
+    # E01 precisa do teste corrigido: `RestauracaoDaCor_*` escolhia RGB
+    # 51/102/153, que dao EXATAMENTE 0.2/0.4/0.6 — o mesmo texto do operador do
+    # arquivo. Os dois caminhos produziam a mesma string e o mutante
+    # SOBREVIVEU: o teste nao media a decisao que o nome dele anuncia. O RGB do
+    # teste passou a ser 50/100/150 (nao representavel em 4 casas) e ha uma
+    # assercao de controle contra o texto reconstruido.
+    "E01": (
+        TEXTENGINE,
+        "        restoreColor = obj.FillColorOperator ?? ColorOperator(obj.FillColor);",
+        "        restoreColor = ColorOperator(obj.FillColor);",
+        "a volta da cor (reconstruida do RGB em vez do operador que estava no arquivo)",
+    ),
+    "E02": (
+        WRITER,
+        '                case "q":\n                    qDepth++;\n                    break;\n',
+        '                case "q":\n                    break;\n',
+        "a contagem de `q` no balanco do estado grafico (pagina com q/Q balanceado passa a ser recusada)",
+    ),
+    "E03": (
+        WRITER,
+        "        return qDepth == 0 && btDepth == 0;\n",
+        "        return btDepth == 0;\n",
+        "o veredito de neutralidade (o `q` aberto no fim do stream deixa de ser visto)",
+    ),
+    "E04": (
+        INSERTIONLAYOUT,
+        "        var perCharacter = LayoutEngine.ContainsCjk(paragraph);\n",
+        "        var perCharacter = false;\n",
+        "a quebra por caractere em CJK (chines passa a quebrar por espaco, que nao tem)",
+    ),
+    "E05": (
+        INSERTIONLAYOUT,
+        "            TextAlignment.Center => Math.Max(0, (request.BoxWidthPt - width) / 2),\n"
+        "            TextAlignment.Right => Math.Max(0, request.BoxWidthPt - width),\n",
+        "            TextAlignment.Center => Math.Max(0, request.BoxWidthPt - width),\n"
+        "            TextAlignment.Right => Math.Max(0, (request.BoxWidthPt - width) / 2),\n",
+        "o alinhamento (centro e direita trocados entre si)",
+    ),
+    "E06": (
+        TEXTENGINE,
+        "        if (layout.FontScale < 1.0)\n"
+        "        {\n"
+        "            return Reject(\n"
+        "                TextEditLevel.Reflow, obj, newText, state, encoding, dropKerning,\n"
+        '                $"Com o estilo pedido o texto so cabe reduzindo a fonte a " +\n',
+        "        if (layout.FontScale < 0.0)\n"
+        "        {\n"
+        "            return Reject(\n"
+        "                TextEditLevel.Reflow, obj, newText, state, encoding, dropKerning,\n"
+        '                $"Com o estilo pedido o texto so cabe reduzindo a fonte a " +\n',
+        "a recusa em vez de reduzir sozinho (o estilo passa a reduzir a fonte sem perguntar)",
+    ),
+    "E07": (
+        WRITER,
+        '        sb.Append("q\\n");\n        sb.Append("BT\\n");\n',
+        '        sb.Append("BT\\n");\n',
+        "o `q` que isola o trecho novo (sem ele, Tr/Tz/Ts/Tc/Tf/cor/Tm vazam para o resto do stream)",
     ),
 }
 

@@ -2804,3 +2804,29 @@ rodada.
 teste falhar sem defeito. O valor medido é impresso no `ITestOutputHelper`
 (`soffice depois=N (basal=M) em X ms`), então a distinção entre "lento" e
 "pendurado" é legível no relatório da falha.
+
+---
+
+## S17 — `Split_de_500_paginas` ainda afirma um teto absoluto de tempo
+
+**O que:** `S17EvidenceTests.Split_de_500_paginas_em_um_arquivo_por_pagina`
+encerra com `Assert.True(watch.Elapsed.TotalSeconds < 30, ...)` — 500 PDFs
+escritos em menos de 30 s, medidos contra o relógio da máquina.
+
+**Por que foi adiado:** visto falhar na verificação final do harness da **S11ba**
+(2026-09-18): **36,0 s** logo depois de 8 builds seguidos. O teste passou **5/5**
+isolado e a suíte completa fechou **1345/1345** em repouso — ou seja, o número
+media a carga da máquina, não o código. Não foi corrigido ali porque é
+território da S17, não da S11ba.
+
+**É a terceira vez que essa armadilha aparece no projeto.** As duas anteriores
+já foram corrigidas com a mesma técnica — medir uma referência pequena **na
+mesma execução** e comparar a razão, em vez de comparar com um número fixo:
+`DoD_1000Comandos` (S10a) e
+`SearchIndexTests.BuscaEmPdfGrande_DeveCompletarRapido` (35,5 s sob carga contra
+~25 s folgado). O mesmo remédio serve aqui: um split de 50 páginas como
+referência na mesma execução, e a asserção sobre a razão.
+
+**Risco se não resolver:** toda verificação final de harness (que roda a suíte
+inteira depois de N builds) pode acusar uma falha que não é defeito, e a sessão
+que estiver sendo fechada naquele momento leva a culpa.
