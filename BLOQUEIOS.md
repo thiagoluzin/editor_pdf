@@ -165,3 +165,49 @@ Regra para as próximas janelas:
   rodando a suíte. Se der MSB3021/MSB3026, é contenção — esperar, não
   "consertar o projeto".
 
+
+---
+
+## INFRA — `.git` danificado em 2026-09-18: `objects` (packs) e `refs` apagados
+
+Data: 2026-09-18, ~09:53
+Onde: `D:\editor_pdf\.git` — sumiram `.git/refs/**` e `.git/objects/pack/*.pack`;
+restaram os `.idx`, o `multi-pack-index`, `logs/`, `index`, `config` e `HEAD`.
+
+O que aconteceu:
+Sem `refs/` o git passa a dizer `not a git repository` (a validação de diretório
+exige `HEAD` + `objects` + `refs`), e sem os `.pack` os objetos somem: primeiro
+apareceu `fatal: bad object HEAD`, depois, já com a `ref` recriada,
+`error: Could not read f1c7e215…` e `fatal: unable to read tree entries HEAD`.
+Não havia `index.lock` válido: existia um lock **obsoleto das 00:55** que
+travava `git add`/`git commit` havia horas (e a lixeira tinha quatro
+`.git\index.lock` apagados, sinal de processos git mortos no meio).
+
+O que foi tentado:
+1. Backup **antes** de qualquer conserto: `D:\_backup_editor_pdf_20260918_0954\
+   trabalho.tar` (521 MB, 2.073 entradas: `.git`, `SESSOES`, docs raiz,
+   `PDFStudioLocal/{src,tests,tools,installer,artifacts,models,native}`), com
+   cópia em `C:\backup_editor_pdf_20260918\trabalho.tar`.
+2. Restauração da lixeira do Windows (`D:\$RECYCLE.BIN\<SID>\`, 1.213 entradas
+   do `.git`): os quatro `.pack` voltaram. Faltaram **48 objetos**, inclusive
+   subárvores do HEAD — o histórico anterior ficou ilegível.
+3. Reconstrução: `.git` danificado guardado como `.git-quebrado-20260918/`
+   (ignorado pelo git), `git init -b master` e a árvore de trabalho recomitada
+   em um commit (`f1d9bf9`, 579 arquivos). O reflog com os 87 commits
+   anteriores está em `docs/historico-commits-ate-2026-09-18.md`.
+
+Hipótese:
+Processo externo apagou partes do `.git`. Não foi comando git — `git gc` não
+remove `refs/` nem deixa `.idx` órfãos — e não foi este agente. O padrão (só os
+arquivos **grandes** do `.git` e o diretório de refs) é compatível com limpeza
+de disco/antivírus. **Não reapareceu** desde a reconstrução, mas a causa não
+está identificada.
+
+Decisão necessária: (usuário)
+1. **Versionar `artifacts/mut/`?** O harness de mutação (`run.sh`, `apply.py`,
+   ~19 âncoras) é `artifacts/`, que o `.gitignore` exclui. Ele só sobreviveu
+   porque entrou no tar. Um `git clean -xdf` o apagaria.
+2. **Onde manter o histórico antigo?** O reflog está salvo em texto; o
+   `.git-quebrado-20260918/` (~100 MB) pode ser apagado depois de conferido.
+3. Investigar o que apagou o `.git` (limpeza de disco agendada? antivírus?)
+   antes de abrir a próxima janela de execução.
