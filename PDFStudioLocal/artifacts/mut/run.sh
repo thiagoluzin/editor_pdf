@@ -30,6 +30,22 @@ SESSION="${1:-s14b}"
 # sua, junto com os ids que ela introduziu.
 
 case "$SESSION" in
+  s10)
+    # Journal, pilha e workspace da S10 (correcoes da revisao: S10a).
+    #
+    # O filtro e composto pelos nomes de classe que a revisao usou para
+    # reproduzir os 39 testes, mais as duas classes novas da S10a
+    # (EditSessionTests, S10aEvidenceTests). `~S10` devolve **ZERO** — os testes
+    # sao nomeados por assunto (CommandStackTests, WorkspaceTests, ...), e um
+    # run com filtro vazio e indistinguivel de um run perfeito. `~Editing`
+    # tambem nao serve: alcanca S11b/S12/S13/S14 e dilui o veredito.
+    #
+    # A evidencia entra no filtro pelo mesmo motivo da S11c/S14c: se so ela
+    # pegasse uma mutacao, o relatorio diria SOBREVIVEU e o defeito ficaria
+    # invisivel.
+    IDS="J01 J02 J03 J04 J05 J06 J07 J08 J09 J10"
+    FILTER='FullyQualifiedName~CommandJournalTests|FullyQualifiedName~CommandStackTests|FullyQualifiedName~WorkspaceTests|FullyQualifiedName~EditingIntegrationTests|FullyQualifiedName~EditableDocumentTests|FullyQualifiedName~EditTextCommandTests|FullyQualifiedName~DeleteObjectCommandTests|FullyQualifiedName~MoveObjectCommandTests|FullyQualifiedName~EditSessionTests|FullyQualifiedName~S10aEvidenceTests'
+    ;;
   s14b)
     IDS="M01 M02 M03 M04 M05 M06 M07 M08 M09 M10 M11 M12 M13 M14"
     FILTER='FullyQualifiedName~ReplaceImageCommandTests|FullyQualifiedName~ImageTransformCommandTests|FullyQualifiedName~ImageInsertionTests'
@@ -622,6 +638,17 @@ declare -A ARQUIVO=(
   [R09]=src/PDFStudio.Office/PowerPointExporter.cs
   [R10]=src/PDFStudio.Office/PowerPointExporter.cs
   [R11]=src/PDFStudio.Office/PowerPointExporter.cs
+  # S10a — journal, sessao de edicao, janela de coalescing e workspace.
+  [J01]=src/PDFStudio.Core/Editing/CommandJournal.cs
+  [J02]=src/PDFStudio.Core/Editing/CommandJournal.cs
+  [J03]=src/PDFStudio.Core/Editing/CommandJournal.cs
+  [J04]=src/PDFStudio.Core/Editing/EditSession.cs
+  [J05]=src/PDFStudio.Core/Editing/Workspace.cs
+  [J06]=src/PDFStudio.Core/Editing/Commands/EditTextCommand.cs
+  [J07]=src/PDFStudio.Core/Editing/Commands/EditTextCommand.cs
+  [J08]=src/PDFStudio.Core/Editing/Commands/EditTextCommand.cs
+  [J09]=src/PDFStudio.Core/Editing/RecoveryPrompt.cs
+  [J10]=src/PDFStudio.Core/Editing/Workspace.cs
   # S20a — o portao da rotacao. Ficaram SEM mapeamento quando a S23a reusou
   # as chaves R01..R03: o mapa so tinha o PowerPointExporter, e `run.sh s20a`
   # morria em `ARQUIVO[$id]: unbound variable` antes de mutar qualquer coisa.

@@ -3,6 +3,7 @@ using PDFStudio.Analysis;
 using PDFStudio.Core;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
+using PDFStudio.DocumentModel;
 using PDFStudio.Tests.Unit.Analysis;
 
 namespace PDFStudio.Tests.Unit.Editing;
@@ -138,56 +139,101 @@ public sealed class EditingIntegrationTests : IDisposable
         var page = session.Document;
         var target = page.GetText(0, 0);
 
-        // Limite padrao (500) descartaria metade dos commits por design
-        // (armadilha 12). Aqui medimos degradacao, nao politica de retencao:
-        // pilha com limite alto.
-        var stack = new CommandStack(undoLimit: 2000);
+        // Tres medidas de cada tamanho, e vale o MENOR tempo. Com uma medida
+        // so, uma interrupcao do escalonador vira "regressao": o harness de
+        // mutacao roda esta suite logo depois de 10 builds, e foi exatamente
+        // ahi que este teste falhou duas vezes (e passou em todas asexecucoes
+        // isoladas). O minimo e o que mais se aproxima do custo real.
+        //
+        // 200 e 2000 (e nao 100 e 1000) porque a referencia e o denominador:
+        // quanto menor ela for, mais o ruido domina a razao.
+        var referencia = MelhorDe(3, 200, target);
+        var medida = MelhorDe(3, 2000, target);
 
-        var startTicks = Environment.TickCount64;
+        // O teto ABSOLUTO (30 s) media a MAQUINA, nao o codigo: contra os ~20 ms
+        // reais era uma folga de 1500x, que nenhuma regressao plausivel
+        // atravessa — o teste passava numa maquina lenta e numa rapida pela
+        // mesma razao, ou seja, nao media nada.
+        //
+        // O invariante que sobrevive ao hardware e o de ESCALA: empilhar e O(1)
+        // por comando, entao 10x os comandos custam ~10x o tempo. O teto de 30x
+        // (= 3x o ideal) absorve ruido de maquina ocupada e ainda pega uma
+        // regressao quadratica, que daria ~100x.
+        var razao = medida / Math.Max(referencia, 0.0005);
+        Assert.True(
+            razao <= 30.0,
+            $"2000 comandos custaram {razao:0.0}x os 200 de referencia medidos na " +
+            "mesma execucao (esperado ~10x).");
+
+        // O DoD literal: 1000 comandos na pilha. Limite alto de proposito — o
+        // default de producao e 500 (armadilha 12) e descartaria metade, o que
+        // mediria a politica de retencao, nao o custo de empilhar.
+        var pilha = new CommandStack(undoLimit: 2000);
         for (var i = 0; i < 1000; i++)
         {
-            stack.Push(new EditTextCommand(target, $"texto-{i:D4}", committal: true));
+            pilha.Push(new EditTextCommand(target, $"final-{i:D4}", committal: true));
         }
-        var elapsed = Environment.TickCount64 - startTicks;
 
-        // Sanidade: 1000 commits nao devem demorar mais que 30 segundos em
-        // hardware de escritorio comum. Em pratica mede ~20 ms.
-        Assert.True(elapsed < 30_000, $"1000 commits levou {elapsed} ms");
-        Assert.Equal(1000, stack.UndoCount);
+        Assert.Equal(1000, pilha.UndoCount);
     }
 
+    /// <summary>Menor tempo, de <paramref name="vezes"/> rodadas, para empilhar.</summary>
+    private static double MelhorDe(int vezes, int quantos, TextObject target)
+    {
+        var melhor = double.MaxValue;
+
+        for (var v = 0; v < vezes; v++)
+        {
+            // Pilha nova por rodada: o limite de undo (armadilha 12) nao pode
+            // entrar na conta — descartar a entrada mais antiga tambem custa.
+            var stack = new CommandStack(undoLimit: quantos + 1);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < quantos; i++)
+            {
+                stack.Push(new EditTextCommand(target, $"t-{v}-{i}", committal: true));
+            }
+
+            sw.Stop();
+            melhor = Math.Min(melhor, sw.Elapsed.TotalMilliseconds);
+        }
+
+        return melhor;
+    }
+
+    /// <summary>
+    /// Sessao de teste: a composicao pilha + journal vem de
+    /// <see cref="EditSession"/> (producao), nao de uma copia aqui dentro.
+    /// </summary>
+    /// <remarks>
+    /// <b>Por que delegar (S10a, R5).</b> A ordem "journal DEPOIS do Execute"
+    /// era a unica regra da armadilha 5 que existia — e existia <b>só neste
+    /// fixture</b>: <see cref="CommandJournal"/> nao tinha nenhum chamador em
+    /// producao. Um teste que mede a composicao do proprio fixture prova que o
+    /// fixture faz a ordem certa, e nada sobre o produto. A regra foi para
+    /// <see cref="EditSession.Apply"/>; este tipo agora so trata do ciclo de
+    /// vida do workspace.
+    /// </remarks>
     private sealed class Session : IDisposable
     {
-        public Workspace Workspace { get; }
-        public EditableDocument Document { get; }
-        public CommandStack Stack { get; } = new();
-        public CommandJournal Journal { get; }
+        private readonly EditSession _inner;
         private bool ownsWorkspace = true;
 
         public Session(Workspace workspace, EditableDocument document)
         {
-            Workspace = workspace;
             Document = document;
-            Journal = new CommandJournal(workspace);
+            _inner = new EditSession(workspace);
         }
 
-        /// <summary>
-        /// Aplica um comando na pilha e o anexa ao journal (atomicamente).
-        /// </summary>
-        /// <remarks>
-        /// O journal grava DEPOIS do Execute (armadilha 5): se a aplicacao
-        /// falha, nao ha registro orfao no disco. Esta ordem e a que a S10
-        /// exige — nao escreva no journal antes de aplicar.
-        /// </remarks>
-        public void Apply(ICommand command)
-        {
-            Stack.Push(command);
-            Journal.Append(command.Serialize());
-        }
+        public Workspace Workspace => _inner.Workspace;
+        public EditableDocument Document { get; }
+        public CommandStack Stack => _inner.Stack;
+        public CommandJournal Journal => _inner.Journal;
+
+        public void Apply(ICommand command) => _inner.Apply(command);
 
         public void Dispose()
         {
-            Journal.Close();
+            _inner.Dispose();
             if (ownsWorkspace)
             {
                 Workspace.Delete();

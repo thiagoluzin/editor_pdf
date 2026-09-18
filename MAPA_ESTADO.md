@@ -473,16 +473,16 @@ S09 e é a porta de entrada da Fase 3.
 | # | Armadilha | Como foi fechada | Medido |
 |---|---|---|---|
 | 1 | Undo por memento | Cada comando carrega `_originalText` / `_original` no construtor; `Undo()` restaura | `Armadilha1_UndoEhMemento_ExecutaInversoDoComando` |
-| 2 | Journal replayable de qualquer ponto | `edits.jsonl` append-only, `version` no `CommandRecord`, manifesto com SHA-256 | `Armadilha7_*` + `DoD_Reabrir_OfereceRecuperar` |
+| 2 | Journal replayable | `edits.jsonl` append-only, `version` no `CommandRecord`, manifesto com SHA-256. **"De qualquer ponto" NÃO vale**: não existe snapshot nenhum (S10a reescreveu o cabeçalho do `CommandJournal`, que prometia isso — era a contradição que a revisão da S10 achou) | `Armadilha7_*` + `DoD_Reabrir_OfereceRecuperar` + `EditSessionTests` |
 | 3 | Coalescing dos triviais | Janela de 200 ms por objeto, `committal` para Enter/paste | `DoD_TDigitarThiagoDepoisCtrlZ_DevolveExatamente` |
 | 4 | Novo execute invalida redo | `_redo.Clear()` antes de empilhar | `Armadilha4_NovoExecuteAposUndo_LimpaRedoStack` |
-| 5 | Crash durante Apply não corrompe | `Push` empilha só depois do `Execute()` retornar | `Push_NaoEmpurra_QuandoExecuteLanca` |
-| 6 | Cópia workspace atômica | `File.Copy` para `.tmp` + `File.Move`; temp é limpo no catch | `Armadilha6_CopiaAtomica_NuncaDeixaWorkspacePelaMetade` |
+| 5 | Crash durante Apply não corrompe | `Push` empilha só depois do `Execute()` retornar, e o journal só é anexado depois. **A ordem vivia num fixture de teste** (S10a): `CommandJournal` não tinha nenhum chamador em produção; agora está em `EditSession.Apply` | `Push_NaoEmpurra_QuandoExecuteLanca` + `Apply_ExecuteQueLanca_NaoGravaNoJournal` |
+| 6 | Cópia workspace atômica | `File.Copy` para `.tmp` + `File.Move`; temp é limpo no catch. **A medição era vacuosa** (`File.Exists(ws.Path + ".tmp-*")`, curinga literal num caminho): S10a trocou por varredura do diretório pai + controle positivo | `Armadilha6_CopiaAtomica_*` (ausência **e** `_ControlePositivo_`) |
 | 7 | Hash do original | SHA-256 antes da cópia, gravado no manifesto, validado no `Workspace.Open` | `Armadilha7_SourceAlteradoDuranteSessao_ERecusadoNoRecovery` |
 | 8 | Lock do source | (delegado a S15/S17 — S10 abre do workspace copy) | — |
 | 9 | Espaço em disco | (delegado a S11/S12 — snapshot não implementado nesta janela) | — |
 | 10 | Autosave fora do thread de UI | **NÃO implementado** — journal é append síncrono dentro de `Apply` (limitação documentada; a S11b **não** moveu — segue pendente) | — |
-| 11 | Journal com `version` | `CommandRecord.Version` + `CommandJournal.FormatVersion`; manifest também tem `Version` | `Armadilha11_ManifestComVersaoErrada_ERecusado` + `Armadilha11_VersaoFormatada_CarregaTudo` |
+| 11 | Journal com `version` | `ReadAll` **recusa** versão diferente (`JournalVersionException`, com a linha). Uma única constante para escrever e ler (S10a: eram duas independentes — `CommandRecordConstants.CurrentVersion` e `CommandJournal.FormatVersion`) | `Armadilha11_RegistroComVersaoErrada_ERecusado` + `_RegistroNaVersaoAtual_Carrega` |
 | 12 | Limite de undo configurável com aviso | `CommandStack(undoLimit)` + `OldestEntryDiscarded` event | `Armadilha12_LimiteDeUndoDescarteMaisAntigoEAvisa` |
 | 13 | Recovery opcional, Não default | **NÃO implementado** — UI de recovery fica para a janela que for revisar a S10 | — |
 | 14 | Workspace por documento | GUID no nome, `Delete()` por sessão | `Armadilha14_WorkspacePorDocumento_GuidsDiferentes` |
@@ -524,7 +524,10 @@ pressionado e aceito (no-op até S11 empilhar). Sem regressão na UI.
    síncrono dentro de `Apply`. A S11b **não** moveu: segue pendente mover para
    `Task.Run` com escrita atômica (`.tmp` + rename).
 2. **Recovery não tem diálogo** (armadilha 13). `Workspace.Open` devolve o
-   status, mas a UI não oferece "Recuperar / Descartar" ainda.
+   status, mas a UI não oferece "Recuperar / Descartar" ainda. **S10a levou a
+   *decisão* para o motor** (`Workspace.PromptRecovery()` → `RecoveryPrompt`,
+   com `PadraoDescartar = false` sempre que há trabalho): o que falta agora é
+   só a fiação da janela, que se prova por captura de tela.
 3. **Lock do source** (armadilha 8) é delegado: S10 abre do workspace copy,
    mas o file share no source não foi apertado.
 4. **`OpenFileAsync` ainda abre do path original**, não do workspace copy.

@@ -105,6 +105,66 @@ public sealed class EditTextCommandTests
         Assert.Contains("\"newText\":\"antigoAB\"", rec.Payload);
     }
 
+    [Fact]
+    public void Coalesce_Junta_QuandoDentroDaJanela_DoisComandosReaisNaPilha()
+    {
+        // O DoD complementar pede "combinados em uma entrada so NA PILHA" com
+        // dois EditTextCommand REAIS. O teste de "Thiago" prova o lado de
+        // dentro com 7 comandos; este prova com 2 e confere o memento da run.
+        var obj = makeText("p0/t0", "anti");
+        var stack = new CommandStack();
+
+        stack.Push(new EditTextCommand(obj, "antig"));
+        stack.Push(new EditTextCommand(obj, "antigo"));
+
+        Assert.Equal(1, stack.UndoCount);
+        Assert.Equal("antigo", obj.CurrentText);
+
+        // O memento tem de ser o de ANTES da run, nao o do comando que
+        // sobreviveu ao coalesce.
+        stack.Undo();
+        Assert.Equal("anti", obj.CurrentText);
+    }
+
+    [Fact]
+    public void Coalesce_NaoJunta_QuandoForaDaJanela()
+    {
+        // O caso de FORA da janela, que nao existia: `CoalesceWindow` aparecia
+        // zero vezes em tests/. O teste "apos janela" antigo forçava
+        // `Coalesce = prev => false` e media o encanamento da pilha, nao a
+        // janela — dormir e o que exercita o limiar de verdade.
+        var obj = makeText("p0/t0", "");
+        var stack = new CommandStack();
+
+        stack.Push(new EditTextCommand(obj, "a"));
+        Thread.Sleep(EditTextCommand.CoalesceWindow + TimeSpan.FromMilliseconds(60));
+        stack.Push(new EditTextCommand(obj, "ab"));
+
+        Assert.Equal(2, stack.UndoCount);
+    }
+
+    [Fact]
+    public void Coalesce_NaoJunta_QuandoTimestampForaDeOrdem()
+    {
+        var obj = makeText("p0/t0", "");
+        var stack = new CommandStack();
+        var primeiro = new EditTextCommand(obj, "a");
+        var segundo = new EditTextCommand(obj, "ab");
+
+        // O relogio andou para tras (ajuste de NTP, timezone): o segundo
+        // comando e mais novo na ordem de empilhamento, mas tem timestamp
+        // anterior ao do primeiro.
+        ForcarTimestamp(segundo, DateTimeOffset.UtcNow - TimeSpan.FromSeconds(5));
+
+        stack.Push(primeiro);
+        stack.Push(segundo);
+
+        // Sem o guarda `delta < TimeSpan.Zero`, um delta NEGATIVO cairia em
+        // "dentro da janela" (negativo < 200 ms) e juntaria dois comandos que
+        // nao sao consecutivos — o undo perderia o meio da digitacao.
+        Assert.Equal(2, stack.UndoCount);
+    }
+
     private static TextObject makeText(string id, string text) => new()
     {
         Id = id,
@@ -112,4 +172,24 @@ public sealed class EditTextCommandTests
         OriginalText = text,
         CurrentText = text,
     };
+
+    /// <summary>
+    /// Escreve o <c>_timestampUtc</c> de um comando ja construido.
+    /// </summary>
+    /// <remarks>
+    /// O comando sela o timestamp no construtor (<c>UtcNow</c>) e o campo e
+    /// <c>readonly</c>: nao ha como produzir "relogio andou para tras" sem isto
+    /// ou sem uma costura de producao. Um construtor que recebesse o timestamp
+    /// poria na API publica um parametro que <b>nenhum</b> chamador de
+    /// producao usaria — e o guarda de monotonicidade continuaria sem teste,
+    /// que e o estado em que ele estava.
+    /// </remarks>
+    private static void ForcarTimestamp(EditTextCommand cmd, DateTimeOffset valor)
+    {
+        typeof(EditTextCommand)
+            .GetField(
+                "_timestampUtc",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(cmd, valor);
+    }
 }

@@ -158,6 +158,35 @@ public sealed class Workspace
         }
     }
 
+    /// <summary>
+    /// O que perguntar antes de descartar este workspace (armadilha 13).
+    /// </summary>
+    /// <remarks>
+    /// A decisao mora aqui, e nao na UI, por dois motivos: a UI
+    /// (<c>net10.0-windows</c>) nao e alcancada pela suite de teste
+    /// (<c>net10.0</c>), e "qual e o default" e uma regra de produto — nao
+    /// uma preferencia de janela.
+    /// </remarks>
+    public RecoveryPrompt PromptRecovery()
+    {
+        if (!File.Exists(JournalPath))
+        {
+            return RecoveryPrompt.SemTrabalho();
+        }
+
+        try
+        {
+            return RecoveryPrompt.ComTrabalho(new CommandJournal(this).ReadAll().Count);
+        }
+        catch (Exception ex) when (ex is JournalVersionException or System.Text.Json.JsonException)
+        {
+            // Journal de outra versao, ou corrompido no meio: nao da para
+            // provar que esta vazio. Perguntar com default "manter" e o unico
+            // lado seguro — o custo do erro e apagar o que o usuario digitou.
+            return RecoveryPrompt.JournalIlegivel(ex);
+        }
+    }
+
     /// <summary>Verifica se o source original ainda bate com o hash capturado.</summary>
     public bool SourceMatches() =>
         File.Exists(OriginalPath)

@@ -67,4 +67,74 @@ public sealed class CommandJournalTests : IDisposable
         Assert.Equal("{\"a\":1}", records[0].Payload);
         Assert.Equal("{\"a\":2}", records[1].Payload);
     }
+
+    [Fact]
+    public void Armadilha11_RegistroComVersaoErrada_ERecusado()
+    {
+        var journal = new CommandJournal(_workspace);
+        journal.Append(new CommandRecord(CommandJournal.FormatVersion, "t1", "Tipo", "h", "{}"));
+        journal.Append(new CommandRecord(CommandJournal.FormatVersion + 1, "t2", "Tipo", "h", "{}"));
+        journal.Close();
+
+        // Antes da S10a o campo `Version` nao era lido: um journal de outra
+        // versao carregava em silencio e o replay rodaria comandos de um
+        // formato que o codigo nao entende.
+        var ex = Assert.Throws<JournalVersionException>(
+            () => new CommandJournal(_workspace).ReadAll());
+
+        Assert.Equal(CommandJournal.FormatVersion + 1, ex.Encontrada);
+        Assert.Equal(CommandJournal.FormatVersion, ex.Esperada);
+
+        // A linha vai na mensagem: o journal e append-only e pode ter milhares
+        // de registros.
+        Assert.Equal(2, ex.Linha);
+        Assert.Contains("versao 2", ex.Message);
+        Assert.Contains("versao 1", ex.Message);
+    }
+
+    [Fact]
+    public void Armadilha11_RegistroNaVersaoAtual_Carrega()
+    {
+        // Controle positivo no MESMO ponto do teste de recusa: sem ele, uma
+        // recusa que recusa sempre passaria por "versao validada".
+        var journal = new CommandJournal(_workspace);
+        journal.Append(new CommandRecord(CommandJournal.FormatVersion, "t1", "Tipo", "h", "{}"));
+        journal.Append(new CommandRecord(CommandJournal.FormatVersion, "t2", "Tipo", "h", "{}"));
+        journal.Close();
+
+        Assert.Equal(2, new CommandJournal(_workspace).ReadAll().Count);
+    }
+
+    [Fact]
+    public void ReadAll_UltimaLinhaTruncada_DescartaEAindaDevolveOResto()
+    {
+        // R6: o append e sincrono, entao um crash so pode truncar a ULTIMA
+        // linha. O comando nao foi confirmado; o recovery tem de continuar
+        // oferecendo a sessao com o que foi confirmado.
+        File.WriteAllText(
+            _workspace.JournalPath,
+            "{\"version\":1,\"timestamp\":\"t1\",\"type\":\"X\",\"objectHash\":\"h\",\"payload\":\"{}\"}\n" +
+            "{\"version\":1,\"timestamp\":\"t2\",\"type\":\"X\",\"objec");
+
+        var records = new CommandJournal(_workspace).ReadAll();
+
+        Assert.Single(records);
+        Assert.Equal("t1", records[0].Timestamp);
+    }
+
+    [Fact]
+    public void ReadAll_LinhaDoMeioIlegivel_LancaEmVezDeIgnorar()
+    {
+        // O controle da tolerancia: so a ULTIMA linha pode estar truncada. Uma
+        // linha do meio ilegivel e corrupcao real, e engoli-la devolveria um
+        // replay furado que parece replay completo.
+        File.WriteAllText(
+            _workspace.JournalPath,
+            "{\"version\":1,\"timestamp\":\"t1\",\"type\":\"X\",\"objectHash\":\"h\",\"payload\":\"{}\"}\n" +
+            "ISTO-NAO-E-JSON\n" +
+            "{\"version\":1,\"timestamp\":\"t2\",\"type\":\"X\",\"objectHash\":\"h\",\"payload\":\"{}\"}\n");
+
+        Assert.Throws<System.Text.Json.JsonException>(
+            () => new CommandJournal(_workspace).ReadAll());
+    }
 }

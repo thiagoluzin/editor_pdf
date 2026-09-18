@@ -7,18 +7,29 @@ namespace PDFStudio.Core.Editing;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>S10 — armadilha 2.</b> O journal e replayable a partir de qualquer ponto:
-/// cada snapshot do modelo e guardado junto com os comandos ate o snapshot, e
-/// o recovery le o snapshot mais recente + os comandos depois dele.
+/// <b>S10 — armadilha 2.</b> O journal e a base do replay: cada registro e um
+/// comando ja aplicado, na ordem, e o recovery reconstrui a sessao a partir
+/// dele.
 /// </para>
 /// <para>
-/// <b>Armadilha 11.</b> Cada linha JSONL comeca com o numero da versao do
-/// formato. Um bump exige migracao ou recusa — carregar formato antigo como
-/// se fosse novo corromperia a sessao.
+/// <b>Armadilha 11.</b> Cada linha JSONL carrega o numero da versao do formato.
+/// Um bump exige migracao ou recusa: <see cref="ReadAll"/> lanca
+/// <see cref="JournalVersionException"/> quando a versao do disco difere de
+/// <see cref="FormatVersion"/>.
 /// </para>
 /// <para>
-/// Escrita atomica: append vai para <c>edits.jsonl.tmp</c> e rename. O journal
-/// NUNCA fica pela metade (armadilha 5).
+/// <b>Escrita atomica — o que o codigo FAZ, nao o que este cabecalho ja
+/// prometeu.</b> Ele ja afirmou duas coisas que nao existiam (S10a, achado
+/// R3 da revisao):
+/// (a) <b>snapshot do modelo</b> — nao ha snapshot nenhum, e
+/// <c>CommandStack.Snapshot()</c> nao tem chamador de producao; o recovery e
+/// por replay dos comandos;
+/// (b) <b><c>.tmp</c> + rename</b> — <see cref="Append"/> escreve direto no
+/// <c>edits.jsonl</c>, com <c>FileMode.Append</c> e <c>Flush()</c>. A linha e
+/// curta e o flush e sincrono, entao um crash deixa, no pior caso, a
+/// <b>ultima linha truncada</b> — e e so isso que <see cref="ReadAll"/>
+/// tolera. Quando o autosave sair da thread de UI (armadilha 10, pendente), o
+/// <c>.tmp</c> + rename deixa de ser opcional.
 /// </para>
 /// </remarks>
 public sealed class CommandJournal
@@ -55,6 +66,27 @@ public sealed class CommandJournal
     }
 
     /// <summary>Le todos os registros do journal (para replay ou auditoria).</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Versao (armadilha 11).</b> Um registro com <c>Version</c> diferente de
+    /// <see cref="FormatVersion"/> <b>recusa</b>: carregar formato alheio como
+    /// se fosse o atual corrompe o replay, e replay corrompido parece replay que
+    /// funcionou.
+    /// </para>
+    /// <para>
+    /// <b>Ultima linha truncada (S10a, R6).</b> O append e sincrono e o flush
+    /// acontece dentro do <see cref="Append"/>, entao um crash so pode deixar
+    /// pela metade a <b>ultima</b> linha. Ela e descartada: o comando nao foi
+    /// confirmado, e o recovery continua oferecendo a sessao. Uma linha do
+    /// <b>meio</b> ilegivel e outra coisa — corrupcao real — e a excecao sobe.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="JournalVersionException">
+    /// Algum registro tem versao incompativel.
+    /// </exception>
+    /// <exception cref="System.Text.Json.JsonException">
+    /// Uma linha que nao e a ultima esta ilegivel.
+    /// </exception>
     public IReadOnlyList<CommandRecord> ReadAll()
     {
         if (!File.Exists(_workspace.JournalPath))
@@ -63,19 +95,40 @@ public sealed class CommandJournal
         }
 
         var records = new List<CommandRecord>();
-        foreach (var line in File.ReadAllLines(_workspace.JournalPath))
+        var linhas = File.ReadAllLines(_workspace.JournalPath);
+
+        for (var i = 0; i < linhas.Length; i++)
         {
-            if (string.IsNullOrWhiteSpace(line))
+            if (string.IsNullOrWhiteSpace(linhas[i]))
             {
                 continue;
             }
 
-            var record = System.Text.Json.JsonSerializer.Deserialize<CommandRecord>(
-                line, CommandJson.Options);
-            if (record is not null)
+            CommandRecord? record;
+            try
             {
-                records.Add(record);
+                record = System.Text.Json.JsonSerializer.Deserialize<CommandRecord>(
+                    linhas[i], CommandJson.Options);
             }
+            catch (System.Text.Json.JsonException) when (i == linhas.Length - 1)
+            {
+                // Crash no meio da escrita: a ultima linha ficou truncada. O
+                // comando nao foi confirmado, entao o replay para aqui — e nao
+                // no meio do arquivo.
+                break;
+            }
+
+            if (record is null)
+            {
+                continue;
+            }
+
+            if (record.Version != FormatVersion)
+            {
+                throw new JournalVersionException(record.Version, FormatVersion, i + 1);
+            }
+
+            records.Add(record);
         }
 
         return records;

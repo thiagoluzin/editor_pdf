@@ -114,29 +114,68 @@ Nada de gravação em PDF (isso é a S12) e nenhum comando de página (S15).
 
 ## Definição de pronto
 
-- [ ] Filtro da sessão escolhido, registrado no `run.sh` e **provado não-vazio**
-      (a suíte do filtro roda N > 0 testes)
-- [ ] `Armadilha6` tem controle positivo: a asserção de ausência é acompanhada do
-      caso que produz o temp, e falha se o temp ficar
-- [ ] `ReadAll` recusa `Version` incompatível, com teste de recusa **e** controle
-      positivo no mesmo ponto
-- [ ] O cabeçalho do `CommandJournal` descreve o que o código faz (snapshot e
-      escrita atômica: implementados ou removidos do texto, um por um)
-- [ ] A janela de coalescing tem caso **dentro** e **fora**; o guarda de
+- [x] Filtro da sessão escolhido, registrado no `run.sh` e **provado não-vazio**
+      (`~S10` dá 0; o composto dá 39 + as classes novas)
+- [~] `Armadilha6` tem controle positivo **pela metade**: a asserção vacuosa virou
+      varredura real do diretório pai, e há controle positivo provando que a
+      varredura acha um temp plantado. **Falta o caso que produz o temp** — ver
+      "O que ficou aberto", abaixo.
+- [x] `ReadAll` recusa `Version` incompatível, com teste de recusa **e** controle
+      positivo no mesmo ponto (`JournalVersionException` com a linha)
+- [x] O cabeçalho do `CommandJournal` descreve o que o código faz: snapshot e
+      `.tmp` + rename foram **removidos do texto**, um por um, com o que existe
+      no lugar
+- [x] A janela de coalescing tem caso **dentro** e **fora**; o guarda de
       monotonicidade tem teste; dois `EditTextCommand` reais na pilha dão
-      `UndoCount == 1`
-- [ ] Journal vazio depois de um `Execute` que lançou (armadilha 5 medida no journal,
-      não só na pilha)
-- [ ] Journal truncado no meio de uma linha: `ReadAll` não explode e o recovery
+      `UndoCount == 1`; última linha truncada é tolerada (e a do meio, não)
+- [x] Journal vazio depois de um `Execute` que lançou — medido no journal, via
+      `EditSession` (produção), não num fixture
+- [x] Journal truncado no meio de uma linha: `ReadAll` não explode e o recovery
       continua oferecendo recuperação
-- [ ] Recovery com default **"Não"** decidido no motor (+ captura de tela da UI, se a
-      fiação entrar nesta janela)
-- [ ] `DoD_1000Comandos` compara contra uma referência medida na mesma execução
-- [ ] Mutação `s10`: todas as âncoras mortas, `RESTAURACAO: identica`
-- [ ] `build -c Release -warnaserror` 0/0 e suíte completa verde
-- [ ] Evidência em `artifacts/analysis/s10/`
-- [ ] `MAPA_ESTADO.md` sem a contradição entre a tabela de armadilhas (2 e 5 ditas
-      "fechadas") e a lista de limitações
+- [x] Recovery com default **"Não"** decidido no motor (`Workspace.PromptRecovery()`
+      → `RecoveryPrompt`, `PadraoDescartar = false`). **A fiação da UI e a captura
+      de tela não entraram** nesta janela.
+- [x] `DoD_1000Comandos` compara contra uma referência medida na mesma execução
+      (200 vs 2000, razão ≤ 30x; o ideal é 10x)
+- [x] Mutação `s10`: 10 âncoras (`J01..J10`), todas mortas, `RESTAURACAO: identica`
+- [x] `build -c Release -warnaserror` 0/0 e suíte completa verde (**1342/1342**)
+- [x] Evidência em `artifacts/analysis/s10/` (journal válido, recusado, relatório)
+- [x] `MAPA_ESTADO.md` sem a contradição: as linhas 2, 5, 6 e 11 da tabela foram
+      reescritas com o que o código faz, e a limitação 2 (armadilha 13) registra
+      que a decisão foi para o motor
+
+## Execução (2026-09-18)
+
+**O achado que mudou o tamanho da sessão:** `CommandJournal` não tinha **nenhum
+chamador em produção**. A armadilha 5 — "journal depois do `Execute`" — existia
+só como comentário XML num fixture de teste (`EditingIntegrationTests.Session`).
+Medir aquilo mediria o teste, não o produto. A composição foi para
+`EditSession.Apply` (novo, em `PDFStudio.Core.Editing`) e o fixture passou a
+delegar. Isso também é o que torna o item "journal vazio depois de uma falha"
+exigível.
+
+**Acoplamento achado no caminho:** os 10 comandos escreviam
+`CommandRecordConstants.CurrentVersion` (= 1) e `ReadAll` passou a validar contra
+`CommandJournal.FormatVersion` (= 1) — duas constantes independentes para a mesma
+coisa. Enquanto o campo era ignorado, era inofensivo; com a validação, subir só
+uma delas recusaria **todo** journal. Agora `CurrentVersion => FormatVersion`.
+
+**O que não foi feito e por quê.** O caso que **produz** o temp da cópia atômica
+não saiu: não há como forçar a falha do `File.Move` sem uma costura (o nome do
+diretório do workspace é um GUID gerado dentro de `Create`, e o temp leva um
+`GetRandomFileName()`). As opções são (a) um overload `Create(original, workspacePath)`
+só para teste — API pública que produção não usaria — ou (b) deixar registrado.
+Ficou registrado aqui e vale a decisão de quem vier.
+
+## O que ficou aberto
+
+1. **O caso que produz o temp** (acima).
+2. **Fiação da UI do recovery** (`net10.0-windows`): o motor já responde "há
+   trabalho?" e "qual o default"; falta a janela, provada por captura de tela.
+3. **Snapshot do modelo** (armadilha 2, "replay de qualquer ponto") continua não
+   implementado — agora o texto diz isso em vez de prometer.
+
+## Não fazer
 
 ## Não fazer
 

@@ -78,6 +78,12 @@ IMG_MASK = "src/PDFStudio.ImageEngine/TextMaskBuilder.cs"
 IMG_BG = "src/PDFStudio.ImageEngine/BackgroundReconstructor.cs"
 SE_PLAN = "src/PDFStudio.ScannedEdit/ScannedEditPlanner.cs"
 # S20b
+# S10a (correcoes da revisao S10)
+SE_JOURNAL = "src/PDFStudio.Core/Editing/CommandJournal.cs"
+SE_SESSION = "src/PDFStudio.Core/Editing/EditSession.cs"
+CMD_EDITTEXT = "src/PDFStudio.Core/Editing/Commands/EditTextCommand.cs"
+WS = "src/PDFStudio.Core/Editing/Workspace.cs"
+RECOVERY = "src/PDFStudio.Core/Editing/RecoveryPrompt.cs"
 SE_RASTER = "src/PDFStudio.ScannedEdit/OcrRasterPlan.cs"
 OCR_LOC = "src/PDFStudio.OCR/OcrModelLocator.cs"
 SE_DRAW = "src/PDFStudio.ScannedEdit/ScannedTextRenderer.cs"
@@ -2095,6 +2101,75 @@ MUTATIONS = {
         "            if (!OcrModelSet.TryFromDirectory(candidato, out var modelos, out _))",
         "            if (OcrModelSet.TryFromDirectory(candidato, out var modelos, out _))",
         "o sentido da busca (o primeiro caminho SEM modelos e o devolvido como achado)",
+    ),
+    # --- S10a: journal versionado, janela de coalescing e atomicidade --------
+    #
+    # J01..J03 sao o journal (versao e linha truncada), J04 e a ordem
+    # Push/Append da armadilha 5, J05 e a escrita atomica do workspace, e
+    # J06..J08 sao a janela de coalescing e o acoplamento das duas constantes
+    # de versao.
+    "J01": (
+        SE_JOURNAL,
+        "            if (record.Version != FormatVersion)",
+        "            if (record.Version != FormatVersion && records.Count < 0)",
+        "a validacao da versao no ReadAll (registro de outra versao volta a carregar)",
+    ),
+    "J02": (
+        SE_JOURNAL,
+        "            catch (System.Text.Json.JsonException) when (i == linhas.Length - 1)",
+        "            catch (System.Text.Json.JsonException) when (i == linhas.Length)",
+        "a tolerancia a ultima linha truncada (nenhuma linha e tolerada)",
+    ),
+    "J03": (
+        SE_JOURNAL,
+        "                throw new JournalVersionException(record.Version, FormatVersion, i + 1);",
+        "                throw new JournalVersionException(record.Version, FormatVersion, 0);",
+        "o numero da linha na recusa (a mensagem deixa de dizer onde)",
+    ),
+    "J04": (
+        SE_SESSION,
+        "        Stack.Push(command);\n        Journal.Append(command.Serialize());",
+        "        Journal.Append(command.Serialize());\n        Stack.Push(command);",
+        "a ordem da armadilha 5 (o journal passa a gravar ANTES do Execute)",
+    ),
+    "J05": (
+        WS,
+        '            File.Move(tempPath, System.IO.Path.Combine(workspacePath, "source.pdf"));',
+        '            File.Copy(tempPath, System.IO.Path.Combine(workspacePath, "source.pdf"));',
+        "a atomicidade da copia (o temp do workspace nao e mais removido)",
+    ),
+    "J06": (
+        CMD_EDITTEXT,
+        "        if (delta < TimeSpan.Zero || delta > CoalesceWindow)",
+        "        if (delta > CoalesceWindow)",
+        "o guarda de monotonicidade (timestamp fora de ordem volta a coalescer)",
+    ),
+    "J07": (
+        CMD_EDITTEXT,
+        "    public static readonly TimeSpan CoalesceWindow = TimeSpan.FromMilliseconds(200);",
+        "    public static readonly TimeSpan CoalesceWindow = TimeSpan.FromDays(365);",
+        "a janela de coalescing (nunca expira: digitacao de horas vira uma entrada so)",
+    ),
+    "J08": (
+        CMD_EDITTEXT,
+        "    public static int CurrentVersion => CommandJournal.FormatVersion;",
+        "    public static int CurrentVersion => CommandJournal.FormatVersion + 1;",
+        "o acoplamento das duas constantes de versao (todo registro novo e recusado na leitura)",
+    ),
+    # J09/J10 sao a armadilha 13: o default do dialogo de recovery. O default
+    # "descartar" e exatamente o defeito que a armadilha descreve — perder
+    # edicao por um Enter apressado.
+    "J09": (
+        RECOVERY,
+        "            true,\n            false,\n            $\"Ha {comandos}",
+        "            true,\n            true,\n            $\"Ha {comandos}",
+        "o default do dialogo (com trabalho pendente, o padrao passa a ser DESCARTAR)",
+    ),
+    "J10": (
+        WS,
+        "        if (!File.Exists(JournalPath))",
+        "        if (!File.Exists(JournalPath) && JournalPath.Length < 0)",
+        "a guarda de journal ausente (workspace sem journal passa a dizer que tem trabalho)",
     ),
 }
 

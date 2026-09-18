@@ -150,5 +150,17 @@ public sealed class EditTextCommand : ICommand
 /// <summary>Constantes compartilhadas pelos registros do journal.</summary>
 internal static class CommandRecordConstants
 {
-    public static readonly int CurrentVersion = 1;
+    /// <summary>
+    /// A versao que cada comando grava no registro.
+    /// </summary>
+    /// <remarks>
+    /// <b>E a MESMA constante que o leitor valida, e nao um numero avulso</b>
+    /// (S10a). Enquanto <see cref="CommandJournal.ReadAll"/> ignorava o campo
+    /// <c>Version</c>, ter <c>1</c> aqui e <c>1</c> ali era inofensivo. Com a
+    /// validacao, duas constantes independentes viram uma armadilha: quem
+    /// subisse so <see cref="CommandJournal.FormatVersion"/> faria todo journal
+    /// existente ser recusado na leitura, e quem subisse so esta faria todo
+    /// registro novo ser recusado. Um unico numero, duas referencias.
+    /// </remarks>
+    public static int CurrentVersion => CommandJournal.FormatVersion;
 }
