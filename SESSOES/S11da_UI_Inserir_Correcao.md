@@ -38,14 +38,17 @@ revisão apontou. Depende de S11d (revisada em `REVISAO_S11d.md`).
 
 ## DoD
 
-- [ ] `run.sh` tem caso `s11d` (filtro explícito + âncoras T01–T05).
-- [ ] `bash artifacts/mut/run.sh s11d` → **5/5 PEGA**, restauração idêntica (md5 registrado).
-- [ ] Suíte `S11dEvidenceTests | TextInsertionPlannerTests` → 41/41 verde.
-- [ ] `S11dInvariantsTests` (ou equivalente) **asserta** `qpdf --check` no PDF salvo.
-- [ ] `INDICE.md`: linha `S11da`, prosa da revisão, dívida de revisão atualizada.
-- [ ] Commit separado (`docs S11da: …`); **não** `git add -A` (o S20b do vizinho está solto).
+- [x] `run.sh` tem caso `s11d` (filtro explícito + âncoras I01–I05).
+- [x] `bash artifacts/mut/run.sh s11d` → **5/5 PEGA**, restauração idêntica (md5 registrado abaixo).
+- [x] Suíte `S11dEvidenceTests | TextInsertionPlannerTests` → 41/41 verde.
+- [x] `S11dInvariantsTests` (ou equivalente) **asserta** `qpdf --check` no PDF salvo.
+- [x] `INDICE.md`: linha `S11da`, prosa da revisão, dívida de revisão atualizada.
+- [x] Commit separado (`S11da: …`); **não** `git add -A` (o S20b do vizinho está solto).
 
 ## Estado em 2026-09-18 — interrompida por queda de energia
+
+*(Registro da janela interrompida — o mapeamento dela foi executado na seção
+“Execução em 2026-09-18”, abaixo.)*
 
 **Nenhum código foi tocado.** A janela chegou até o mapeamento e parou. Árvore
 conferida limpa: HEAD `e6bcb0e`, `refs/heads/master` intacta, nenhum `.mutbak`,
@@ -87,6 +90,81 @@ Usar **`I01`–`I05`** (letra livre; conferido no commit `e6bcb0e`).
 
 **Lembrar:** durante um `run.sh`, não editar `src/`, `tests/` **nem o próprio
 `run.sh`** — o bash relê o script enquanto executa (S11ca).
+
+## Execução em 2026-09-18 — 5/5 PEGA, invariants assertado
+
+**Filtro (R1), medido.** O explícito casa **41** e está 41/41 verde no baseline;
+`~S11d` casa **4** (só `S11dEvidenceTests`) e sai verde — a medição da revisão,
+confirmada. Registrado no caso `s11d` do `run.sh`:
+
+```
+FullyQualifiedName~S11dEvidenceTests|FullyQualifiedName~TextInsertionPlannerTests
+```
+
+**Os ids são I01–I05**, não `T01`–`T05` como o rascunho pedia — `T01`–`T09` já
+são as âncoras da S11c e a regra 4 (id único no dicionário inteiro) abortaria o
+apply. Constante nova no `apply.py`: `INSERT_PLANNER =
+"src/PDFStudio.Core/Editing/TextInsertionPlanner.cs"`.
+
+**Âncoras aplicadas e o resultado de cada uma** (`artifacts/mut/run-s11d.log`):
+
+| id | desliga | testes que pegaram |
+|----|---------|--------------------|
+| I01 | a recusa da caixa pequena (`Preview` passa a ignorar o problema quando a largura é positiva) | 2 — `Previa_CaixaPequena_NaoConsultaOMotor` e `Previa_CaixaPequenaSemTexto_RecusaPelaCaixaENaoPedeTexto`, com o `MotorProibido` provando que a recusa não consulta o motor |
+| I02 | **a normalização dos cantos** — não a troca entre eles | 1 — `Caixa_ArrastoInvertido_DaOMesmoRetangulo` |
+| I03 | `maior + 1` (a segunda inserção reusa `p0/new1` e os ids colidem) | 5 — incluindo a evidência `Duas_Insersoes_ProduzemDoisIds_E_UndoDesfazSoAUltima` |
+| I04 | o piso de largura (`MinimumBoxWidthPt` → 0) | 5 |
+| I05 | a referência original no array de `/Contents` (o stream original fica órfão) | 1 — `Gerar_Evidencia_Do_Arrasto_Ate_A_Gravacao`, a byte-identidade do stream 0 no hard-12 |
+
+Duas decisões de âncora que o rascunho não previa:
+
+- **I02 NÃO é a troca dos cantos entre si.** `NormalizeBox` delega para
+  `ModelBounds.FromEdges`, que ordena com `Math.Min`/`Math.Abs` — um mutante que
+  trocasse x0↔x1 produziria a MESMA caixa (mutante equivalente, regra 1) e
+  sobreviveria sem lacuna nenhuma. A mutação **tira a ordenação**: constrói a
+  caixa com `x1 - x0` direto, e o arrasto invertido sai com largura negativa.
+- **I05 fica no `AddContentReference` do writer**, não no planner: o ramo
+  `existing.StartsWith('[')` é quem monta o array — e sem a referência original
+  o leitor vê só o bloco novo. O planner não monta array nenhum; a âncora do
+  rascunho estava no arquivo errado.
+
+**Prova da restauração** (md5 antes = md5 depois, e build `--no-incremental` +
+suíte completa no fim do run):
+
+```
+38be3d6a55d77e0a8f88ce9209fbc840  src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
+d48c665b49eac96cda2b85d52879ee98  src/PDFStudio.Core/Editing/TextInsertionPlanner.cs
+RESTAURACAO: identica (nenhum byte mudou)
+build final: 0 erro(s) — suíte completa: 1346 aprovados, 0 falhas
+```
+
+**Invariants (R3).** Novo `tests/unit/.../Editing/S11dInvariantsTests.cs`, dois
+testes:
+
+1. **Positivo:** refaz a cadeia da S11d no `hard-12` (análise → bloco → comando →
+   `CollectDirtyPlans` → `IncrementalPatchWriter.Apply`) e roda
+   `qpdf --check` no PDF salvo via `Process` com `ArgumentList`. Asserções:
+   `exitCode == 0`, o veredito `"No syntax or stream encoding errors found"` no
+   stdout e **nenhum** `WARNING` em stdout/stderr.
+2. **Controle negativo:** um PDF quebrado (página apontando para `/Contents 99 0 R`
+   inexistente) tem de ser REPROVADO pelo qpdf (`exitCode != 0` e sem o veredito
+   limpo). Sem ele, um leitor de saída errado passaria pelo positivo sem provar a
+   leitura.
+
+Duas lições medidas que o rascunho não podia saber:
+
+- **A frase de sucesso do qpdf contém "errors"** — "…errors that qpdf cannot
+  detect". A asserção `!Contains("error")` sugerida pelo rascunho recusaria
+  arquivo saudável; a asserção certa é a frase de veredito + ausência de
+  `WARNING`.
+- **O DoD pedia `Assert.Skip`, que o xUnit 2.9 não tem.** O skip é um
+  `FactAttribute` próprio (`QpdfRequiredFactAttribute`) que preenche `Skip` quando
+  o `QpdfTool` não encontra o executável — aparece como IGNORADO no runner
+  (visível, não um Fact verde por vacuidade). O qpdf mora em `native/qpdf/`, não
+  no PATH como o rascunho presumia; a detecção usa o mesmo `IsAvailable` da S15.
+
+Build `-c Release -warnaserror` 0/0; suíte completa **1348 aprovados, 0 falhas**
+(1346 do run + os 2 testes de invariants).
 
 ## Não fazer
 

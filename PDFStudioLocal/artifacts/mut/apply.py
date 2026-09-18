@@ -123,6 +123,9 @@ OFF_XLSX = "src/PDFStudio.Office/ExcelExporter.cs"
 # R07..R11, o resto do slide.
 OFF_PPTX = "src/PDFStudio.Office/PowerPointExporter.cs"
 
+# S11da — o planejador de insercao de texto da S11d (o writer ja tem WRITER).
+INSERT_PLANNER = "src/PDFStudio.Core/Editing/TextInsertionPlanner.cs"
+
 # id -> (arquivo, trecho_original, trecho_mutado, o_que_a_mutacao_desliga)
 MUTATIONS = {
     # --- S11c: TextStylePlanner -------------------------------------------
@@ -2235,6 +2238,52 @@ MUTATIONS = {
         '        sb.Append("q\\n");\n        sb.Append("BT\\n");\n',
         '        sb.Append("BT\\n");\n',
         "o `q` que isola o trecho novo (sem ele, Tr/Tz/Ts/Tc/Tf/cor/Tm vazam para o resto do stream)",
+    ),
+    # --- S11da: as decisoes da S11d que a revisao cobrou (R1/R2) ------------
+    #
+    # I01..I04 sao o planejador de insercao de texto; I05 e o writer. Os ids
+    # NAO sao T01..T05 como o rascunho da sessao pedia: T01..T09 ja sao as
+    # ancoras da S11c, e a regra 4 (id unico no dicionario INTEIRO) aborta o
+    # apply quando a chave se repete — foi exatamente o que cegou a S20a.
+    #
+    # I02 NAO pode trocar os cantos entre si: `FromEdges` ordena, e o mutante
+    # ficaria EQUIVALENTE (regra 1) e sobreviveria a teste nenhum. A mutacao
+    # tira a ordenacao — constroi a caixa com x1-x0/y1-y0, sem Min/Abs — e o
+    # arrasto invertido sai com largura negativa.
+    #
+    # I05 e a referencia ORIGINAL dentro do array de /Contents: sem ela o
+    # stream original fica orfao e o leitor ve so o bloco novo. Quem pega e a
+    # byte-identidade do stream 0 afirmada pelo S11dEvidenceTests (o
+    # TextInsertionTests tambem a afirma, e fica fora do filtro de proposito).
+    "I01": (
+        INSERT_PLANNER,
+        "        if (BoxProblem(box) is { } problema)\n        {\n            return Recusa(problema, draft, box);\n        }",
+        "        if (BoxProblem(box) is { } problema && box.Width < 0)\n        {\n            return Recusa(problema, draft, box);\n        }",
+        "a recusa da caixa pequena (o gesto invalido passa a ir para o motor)",
+    ),
+    "I02": (
+        INSERT_PLANNER,
+        "    public static ModelBounds NormalizeBox(double x0, double y0, double x1, double y1) =>\n        ModelBounds.FromEdges(x0, y0, x1, y1);",
+        "    public static ModelBounds NormalizeBox(double x0, double y0, double x1, double y1) =>\n        new(x0, y0, x1 - x0, y1 - y0);",
+        "a normalizacao dos cantos (arrastar de baixo para cima da caixa com largura negativa)",
+    ),
+    "I03": (
+        INSERT_PLANNER,
+        "        return maior + 1;",
+        "        return 1;",
+        "a sequencia maior+1 (a segunda insercao na pagina reusa p0/new1 e os ids colidem)",
+    ),
+    "I04": (
+        INSERT_PLANNER,
+        "        if (box.Width < MinimumBoxWidthPt)",
+        "        if (box.Width < 0)",
+        "o piso de largura da caixa (a caixa de 5 pt passa e o motor recebe o gesto invalido)",
+    ),
+    "I05": (
+        WRITER,
+        "            var newValue = existing.StartsWith('[')\n                ? existing[..existing.LastIndexOf(']')].TrimEnd() + \" \" + reference + \" ]\"\n                : \"[\" + existing + \" \" + reference + \"]\";",
+        "            var newValue = existing.StartsWith('[')\n                ? existing[..existing.LastIndexOf(']')].TrimEnd() + \" \" + reference + \" ]\"\n                : \"[\" + reference + \"]\";",
+        "a referencia original no array de /Contents (o stream original fica orfao e o leitor ve so o bloco novo)",
     ),
 }
 

@@ -70,7 +70,7 @@ interface **antes** da Fase 4. Quatro sessões, cada uma verificável sozinha.
 | S11c | UI: painel de estilo de texto editável (fonte, corpo, cor) | M | S11b, S09, S12b | [x] |
 | S11ca | Correção da revisão S11c: evidência do painel, legibilidade das telas, recusa mensurável | P | S11c | [ ] |
 | S11d | UI: modo "inserir texto novo" (arrastar caixa e digitar) | M | S11c | [x] |
-| S11da | Correção da revisão S11d: filtro nomeado, leg de mutação (T01–T05), assertir qpdf --check | P | S11d | [ ] |
+| S11da | Correção da revisão S11d: filtro nomeado, leg de mutação (I01–I05), asserir qpdf --check | P | S11d | [x] |
 | S14c | UI: imagem no overlay — seleção, mover, redimensionar, excluir, dpi | G | S14b, S09 | [x] |
 | S14d | UI: trocar, inserir e extrair imagem pelos diálogos de arquivo | M/G | S14c | [x] |
 
@@ -205,10 +205,16 @@ S24/S25 podem vir logo após S12.
   métodos fica de fora porque o nome não contém "S11d") — mesma família de S11b/S11c.
   **R2 (MÉDIO):** `run.sh` tem caso `s11c` mas **não** `s11d`, então a cobertura de
   mutação do planner (recusa ignorada, arrasto invertido, sequência `p0/new{n}`,
-  caixa vazia, stream reescrito) é **não verificada**. **R3 (BAIXO):** `qpdf --check` /
+  caixa vazia, stream reescrito) é **não verificada**.  **R3 (BAIXO):** `qpdf --check` /
   `check-pdf-invariants.py` é **documentado mas nunca assertido** — nenhum teste xUnit
   o executa. Correção em `SESSOES/S11da_UI_Inserir_Correcao.md` e
-  `SESSOES/REVISAO_S11d.md`.
+  `SESSOES/REVISAO_S11d.md`. **Entregue em 2026-09-18** (a janela anterior parou por
+  queda de energia sem tocar em código): filtro explícito registrado (41 testes, medido),
+  **5 mutantes I01–I05, 5 mortos** (I02 virou "tirar a ordenação" porque trocar os cantos
+  seria mutante equivalente — `FromEdges` ordena), e o `S11dInvariantsTests` executa e
+  asserta o `qpdf --check` no PDF salvo (veredito como frase, não como "sem error" —
+  a frase de sucesso do qpdf contém a palavra "errors"), com controle negativo de
+  arquivo quebrado e SKIP visível por `FactAttribute`. Suíte: **1348 verdes**.
 - `S20b` a fiação de UI que a Fase 5 nunca teve e que a `REVISAO_GERAL` chamava
   de "S27 (ou S20b)". É mais que "falta o painel": **nenhum projeto de `src/`
   referencia `PDFStudio.OCR`** — o motor nunca é instanciado no aplicativo e o

@@ -102,6 +102,21 @@ case "$SESSION" in
     IDS="E01 E02 E03 E04 E05 E06 E07"
     FILTER='FullyQualifiedName~TextStyleTests|FullyQualifiedName~TextInsertionTests|FullyQualifiedName~TextStylePixelTests|FullyQualifiedName~InsertionLayoutTests|FullyQualifiedName~S11bEvidenceTests'
     ;;
+  s11d)
+    # Insercao de texto novo (S11d) — fechamento da revisao (S11da).
+    #
+    # ARMADILHA MEDIDA (S11da, R1): o filtro natural `~S11d` casa **4** testes
+    # (so o `S11dEvidenceTests`) e sai verde — pior que casar zero, porque
+    # *parece* cobertura. O filtro e a lista explicita das duas classes que a
+    # revisao usou para reproduzir os 41 testes (medido em 2026-09-18:
+    # 41 testes, todos verdes no baseline).
+    #
+    # I05 (a referencia original no array de /Contents) e pega pela EVIDENCIA:
+    # quem afirma a byte-identidade do stream 0 do hard-12 depois de gravar e
+    # o `S11dEvidenceTests`, nao um teste de planejador.
+    IDS="I01 I02 I03 I04 I05"
+    FILTER='FullyQualifiedName~S11dEvidenceTests|FullyQualifiedName~TextInsertionPlannerTests'
+    ;;
   s14c)
     # O filtro cobre as QUATRO classes que medem as decisoes desta sessao. A
     # evidencia de documento real entra de proposito, pelo mesmo motivo da S11c.
@@ -361,7 +376,7 @@ case "$SESSION" in
     IDS="G01 G02 G03 G04 G05 G06 G07 G08 G09 G10 G11 G12 G13 G14 G15 G16"
     FILTER='FullyQualifiedName~S25'
     ;;
-  *)    echo "sessao desconhecida: $SESSION (use s14b, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25 ou s26)"
+  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25 ou s26)"
     exit 2
     ;;
 esac
@@ -387,6 +402,9 @@ declare -A ALVO=(
   [T05]=TextStylePlannerTests      [T06]=TextStylePlannerTests
   [T07]=TextStylePlannerTests      [T08]=TextStylePlannerTests
   [T09]=TextStylePlannerTests
+  [I01]=TextInsertionPlannerTests [I02]=TextInsertionPlannerTests
+  [I03]=TextInsertionPlannerTests [I04]=TextInsertionPlannerTests
+  [I05]="S11dEvidenceTests (byte-identidade do stream 0)"
   [C01]=ImageObjectHitTesterTests  [C02]=ImageObjectHitTesterTests
   [C03]=ImageObjectHitTesterTests  [C04]=ImageObjectHitTesterTests
   [C05]=ImageDragPlannerTests      [C06]=ImageDragPlannerTests
@@ -708,6 +726,12 @@ declare -A ARQUIVO=(
   [E05]=src/PDFStudio.Core/Editing/InsertionLayout.cs
   [E06]=src/PDFStudio.Core/Editing/TextEngine.cs
   [E07]=src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
+  # S11da — o planejador de insercao (I01..I04) e o writer (I05).
+  [I01]=src/PDFStudio.Core/Editing/TextInsertionPlanner.cs
+  [I02]=src/PDFStudio.Core/Editing/TextInsertionPlanner.cs
+  [I03]=src/PDFStudio.Core/Editing/TextInsertionPlanner.cs
+  [I04]=src/PDFStudio.Core/Editing/TextInsertionPlanner.cs
+  [I05]=src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
   # S20a — o portao da rotacao. Ficaram SEM mapeamento quando a S23a reusou
   # as chaves R01..R03: o mapa so tinha o PowerPointExporter, e `run.sh s20a`
   # morria em `ARQUIVO[$id]: unbound variable` antes de mutar qualquer coisa.
