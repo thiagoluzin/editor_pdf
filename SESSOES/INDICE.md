@@ -68,6 +68,7 @@ interface **antes** da Fase 4. Quatro sessões, cada uma verificável sozinha.
 | # | Sessão | Tam. | Depende | Status |
 |---|---|---|---|---|
 | S11c | UI: painel de estilo de texto editável (fonte, corpo, cor) | M | S11b, S09, S12b | [x] |
+| S11ca | Correção da revisão S11c: evidência do painel, legibilidade das telas, recusa mensurável | P | S11c | [ ] |
 | S11d | UI: modo "inserir texto novo" (arrastar caixa e digitar) | M | S11c | [x] |
 | S14c | UI: imagem no overlay — seleção, mover, redimensionar, excluir, dpi | G | S14b, S09 | [x] |
 | S14d | UI: trocar, inserir e extrair imagem pelos diálogos de arquivo | M/G | S14c | [x] |
@@ -184,6 +185,18 @@ S24/S25 podem vir logo após S12.
   deliberada e vem da S14, mas o texto da tarefa nunca foi reconciliado), e o item
   "abre em outro leitor" tem **dois** leitores (PdfPig + PDFium) na inserção e nenhum
   no estilo. Ver   `SESSOES/S11ba_Estilo_Insercao_Mutacao.md` e `SESSOES/REVISAO_S11b.md`.
+- `S11ca` correção da revisão S11c: a S11c é uma sessão de UI **excepcionalmente
+  documentada** (10 armadilhas, medição de terreno antes de executar, 4 telas versionadas
+  como evidência) e o que falta é **durabilidade da evidência** e um **filtro de mutação
+  nomeado**. O `9/9` que o commit afirmava era **verdadeiro** — re-executei o harness
+  (`bash artifacts/mut/run.sh s11c`) e veio **9/9 PEGA**, `RESTAURACAO: identica` (md5
+  `3743ca75…`), build final 0 erros, suíte **1307/1307**. Mas **não havia log** para
+  provar — `artifacts/` é ignorado pelo git, então a execução da mutação não é
+  versionada e o número vivia só no commit. Ressalva: o teste de evidência do painel ancora
+  um defeito nomeado no `BLOQUEIOS.md` (a correção é sessão própria); e o DoD
+  "conte tudo, conte uma linha por vizinho" é honrado literalmente (`RedDominantCount` = 0
+  em cada vizinho, com asserção de que ≥3 vizinhos existem — não passa por vacuidade).
+  Ver `SESSOES/S11ca_UI_Estilo_Evidencia.md` e `SESSOES/REVISAO_S11c.md`.
 - `S20b` a fiação de UI que a Fase 5 nunca teve e que a `REVISAO_GERAL` chamava
   de "S27 (ou S20b)". É mais que "falta o painel": **nenhum projeto de `src/`
   referencia `PDFStudio.OCR`** — o motor nunca é instanciado no aplicativo e o
@@ -266,8 +279,8 @@ oposto, sempre `qpdf` em subprocesso com `ArgumentList`. Ver `MAPA_ESTADO.md`
 *(Parágrafo histórico — a Fase 4 já fechou; ver o "Resumo em 2026-09-17" acima.)*
 Fases 0 a 5 entregues. **Atenção:** "entregue" **não** é "revisada" neste projeto.
 As revisões existentes são S01–S03, S04–S06, S07, S08, S09, **S10**, S11, **S11b**, S12,
-S12b, S13, S14, **S19**, S20, **S20a**, **S21**, **S22** e **S23**. **Nove sessões
-entregues nunca foram revisadas** — S11c, S11d, S14b, S14c, S14d, S15, S16, S17 e S18.
+S12b, S13, S14, **S19**, S20, **S20a**, **S21**, **S22** e **S23**. **Oito sessões
+entregues nunca foram revisadas** — S11d, S14b, S14c, S14d, S15, S16, S17 e S18.
 A dívida, o estado medido e o plano de continuação estão em
 `SESSOES/REVISAO_GERAL_2026-09-17.md`. S07, S08 e S09 aprovadas com ressalvas —
 `REVISAO_S07.md`, `REVISAO_S08.md`, `REVISAO_S09.md`. Corpus real
