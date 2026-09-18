@@ -221,6 +221,60 @@ motivo na tela** em vez de desabilitar o botão em silêncio.
 - **Não** unificar `SkiaBitmapBridge` com `SkiaInterop` (pendência de
   arquitetura registrada, decisão que não é de sessão).
 
+## Execução parcial (2026-09-18) — o lado do motor
+
+Feitas as **tarefas 1 e 2**, que são as que têm teste. A regra da casa vale
+aqui: *a decisão vai para o motor, a tela só liga e notifica* — porque
+`PDFStudio.UI`/`App` são `net10.0-windows` e a suíte é `net10.0`, nada na tela
+tem teste.
+
+**1. Localizador de modelos** — `src/PDFStudio.OCR/OcrModelLocator.cs`
+(namespace `PDFStudio.OCR`, dentro do projeto certificado pelos testes). Sobe de
+`AppContext.BaseDirectory` testando `<dir>/models/ocr` em cada ancestral, e
+depois os extras (o `AppPaths.ModelsDirectory` legado). Devolve
+`OcrAvailability(Disponivel, Caminho, Motivo, Procurados)`; o `Motivo` é sempre
+preenchido e, quando não acha, **lista os caminhos procurados**. Não confere
+SHA256 de propósito: `OcrModelSet.Verify` hasheia 14 MB e não entra em caminho
+quente (modelo truncado passa e falha depois, dentro do ONNX — registrado em
+`PENDENCIAS.md`).
+
+**2. Plano de raster** — `src/PDFStudio.ScannedEdit/OcrRasterPlan.cs`.
+`Escolher(PageModel, IReadOnlyList<ImageObject>)` devolve a maior imagem
+**redefinível** da página (`CanReplaceInPlace`), a escala do render
+(`amostras / larguraPt`), o tamanho esperado em pixels, e recusa **antes** do
+render quando a grade não fecha (a diferença passa da tolerância de 1 px do
+planejador). Renderizar um scan de 300 dpi custa segundos e dezenas de MB:
+descobrir no fim que o planejador vai recusar por 8 px é o pior desenho
+possível. Este tipo é o elo que faltava na Fase 5 — nada no sistema dizia em que
+escala renderizar, e os testes da S20 nunca sentiram falta porque **desenham** o
+scan (`S20Support.Desenhar`) e nunca renderizam um PDF de verdade.
+
+**Testes** — `OCR/OcrModelLocatorTests.cs` (8) e
+`ScannedEdit/S20bRasterPlanTests.cs` (13), 21 no total. Os "modelos" dos testes
+são quatro arquivos com os nomes certos num diretório temporário: o localizador
+só confere existência, e hashear 14 MB por teste não mediria nada que ele
+decidiu.
+
+**Mutação** — leg `s20b` nova no `run.sh`, 11 mutantes (`N01..N11`).
+
+**Defeito do harness achado no caminho:** `apply.py` tinha `R01/R02/R03`
+declarados **duas vezes** — na S20a (portão da rotação, `ScannedEditPlanner`) e
+na S23a (proporção do slide, `PowerPointExporter`). Em Python a última definição
+ganha, então `apply.py R01` mutava o arquivo **errado**; e como as chaves da S20a
+não tinham entrada no mapa `ARQUIVO` do `run.sh`, `run.sh s20a` morria em
+`ARQUIVO[$id]: unbound variable` **antes de mutar qualquer coisa** — ou seja, a
+leg da S20a estava morta desde a S23a e ninguém viu. Corrigido: as três da S20a
+viraram `Y01..Y03` (com entrada no mapa), e `apply.py` ganhou a guarda
+`_ids_repetidos()`, que lê o próprio fonte com `ast` e aborta — conferir as
+chaves depois de construído o dict não vê a colisão, porque o Python já a
+resolveu em silêncio.
+
+**O que falta** (tarefas 3 a 8): o serviço de OCR da página, a barra de
+progresso e o cancelamento na janela, a camada pesquisável no mesmo patch, a
+recusa com motivo na tela, o destino do `ImagePreprocessPanel` órfão e o
+registro em `PENDENCIAS.md`. Tudo isso é fiação de UI e se prova por
+**screenshot** (`ui-verify-ctypes`).
+
 ## Commit
 
 `git commit -m "S20b: OCR da pagina na interface (modelos, progresso, camada pesquisavel)"`
