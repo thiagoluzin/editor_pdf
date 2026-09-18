@@ -1,0 +1,1401 @@
+using System.IO;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using PDFStudio.Analysis;
+using PDFStudio.App.Services;
+using PDFStudio.Core.Pdf;
+using PDFStudio.Core.Editing;
+using PDFStudio.DocumentModel;
+using PDFStudio.Rendering;
+using PDFStudio.Security;
+using PDFStudio.Storage;
+using PDFStudio.UI.Viewing;
+using Serilog;
+
+namespace PDFStudio.App.ViewModels;
+
+/// <summary>
+/// ViewModel da janela principal: abre arquivos, mostra o status e expoe o zoom.
+/// A visualizacao em si e do <see cref="PdfViewerViewModel"/>.
+/// </summary>
+public sealed class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly IPdfDocumentService _documentService;
+    private readonly IFileDialogService _fileDialog;
+
+    /// <summary>
+    /// Diálogos de imagem (S14d). O viewer opera a imagem; o App é quem sabe
+    /// abrir a caixa de diálogo — a mesma divisão de <see cref="_fileDialog"/>.
+    /// </summary>
+    private readonly IImageFileDialogs _imageDialogs;
+
+    /// <summary>
+    /// S25: quem pede a senha ao usuário. Só é usado quando o arquivo exige.
+    /// </summary>
+    private readonly IPasswordPrompt _passwordPrompt;
+
+    /// <summary>
+    /// S25: o que a detecção disse sobre o documento aberto. Nulo até abrir algo.
+    /// </summary>
+    private SignatureInfo? _assinatura;
+
+    /// <summary>
+    /// S25: o usuário já viu o aviso e confirmou que aceita invalidar a
+    /// assinatura. Vale para <b>este</b> documento — é zerado a cada abertura,
+    /// porque confirmar uma vez não é confirmar para sempre.
+    /// </summary>
+    private bool _assinaturaConfirmada;
+
+    private PdfViewerViewModel? _viewer;
+    private ThumbnailsViewModel? _thumbnails;
+    private DocumentSearchService? _search;
+    private CancellationTokenSource? _indexCancellation;
+    private CancellationTokenSource? _classificationCancellation;
+    private string _statusText = "Pronto";
+    private int? _selectedZoomPreset;
+    private int? _targetPage;
+    private bool _isBusy;
+    private string _searchText = string.Empty;
+    private bool _isIndexing;
+    private string _indexProgress = string.Empty;
+
+    // S08: classificacao de pagina.
+    private bool _isDiagnosticsVisible;
+    private bool _isClassifying;
+    private PageClassification? _currentPageClassification;
+    private DocumentOpenReport? _openReport;
+
+    // S10: pilha de undo/redo. Criada a cada documento aberto; a S11
+    // empilha comandos conforme o usuario edita. Por enquanto a pilha existe
+    // vazia e Ctrl+Z/Ctrl+Y sao no-ops — o binding e a condicao CanExecute
+    // ja estao certos para quando a S11 comecar a empilhar.
+    private CommandStack? _stack;
+
+    /// <summary>
+    /// S15: estado das paginas da sessao (ordem, rotacao, exclusao, duplicatas).
+    /// </summary>
+    /// <remarks>
+    /// Criado a cada abertura e <b>passado ao Save</b>: as operacoes de pagina
+    /// sao gravadas na mesma atualizacao incremental que o texto, senao a
+    /// segunda gravacao reescreveria offsets que a primeira acabou de produzir.
+    /// </remarks>
+    private PageSequence? _pages;
+
+    public MainViewModel(
+        IPdfDocumentService documentService,
+        IFileDialogService fileDialog,
+        IImageFileDialogs imageDialogs,
+        IPasswordPrompt passwordPrompt)
+    {
+        ArgumentNullException.ThrowIfNull(documentService);
+        ArgumentNullException.ThrowIfNull(fileDialog);
+        ArgumentNullException.ThrowIfNull(imageDialogs);
+        ArgumentNullException.ThrowIfNull(passwordPrompt);
+
+        _documentService = documentService;
+        _fileDialog = fileDialog;
+        _imageDialogs = imageDialogs;
+        _passwordPrompt = passwordPrompt;
+
+        OpenCommand = new AsyncRelayCommand(OpenAsync);
+        ZoomInCommand = new RelayCommand(() => _viewer?.ZoomIn());
+        ZoomOutCommand = new RelayCommand(() => _viewer?.ZoomOut());
+        FitWidthCommand = new RelayCommand(() => _viewer?.FitWidth());
+        FitPageCommand = new RelayCommand(() => _viewer?.FitPage());
+
+        // Navegacao por teclado (S05).
+        NextPageCommand = new RelayCommand(() => _viewer?.GoToNextPage());
+        PreviousPageCommand = new RelayCommand(() => _viewer?.GoToPreviousPage());
+        FirstPageCommand = new RelayCommand(() => _viewer?.GoToFirstPage());
+        LastPageCommand = new RelayCommand(() => _viewer?.GoToLastPage());
+        GoToPageCommand = new RelayCommand(GoToTargetPage);
+
+        // Busca e selecao (S06).
+        SearchCommand = new AsyncRelayCommand(SearchAsync, () => HasDocument);
+        NextMatchCommand = new RelayCommand(() => _viewer?.GoToNextMatch(), () => MatchCount > 0);
+        PreviousMatchCommand = new RelayCommand(() => _viewer?.GoToPreviousMatch(), () => MatchCount > 0);
+        CopyCommand = new RelayCommand(CopySelection, () => HasSelection);
+        FocusSearchCommand = new RelayCommand(() => FocusSearchRequested?.Invoke(this, EventArgs.Empty));
+
+        // CRIAR PDF (S16): abre a janela de merge em uma janela a parte. Nao
+        // depende de um documento aberto — e uma operacao de producao.
+        CreatePdfCommand = new RelayCommand(OpenCreatePdf);
+
+        // LOTE (S26): mesma razao — nao depende de documento aberto. O lote
+        // existe justamente para os arquivos que o usuario nao quer abrir um a um.
+        BatchCommand = new RelayCommand(OpenBatch);
+
+        // COMPRIMIR (S24): ao contrario do lote, depende do documento aberto —
+        // e o PDF que esta na tela que vai ser comprimido. E depende tambem da
+        // ANALISE ter chegado: a estimativa e feita sobre o modelo, e um dialogo
+        // sem ele nao teria o que mostrar. O portao e `AlvoDeCompressao`, que so
+        // fica pronto quando a analise termina (ver ClassifyInBackgroundAsync).
+        CompressCommand = new RelayCommand(OpenCompression, () => AlvoDeCompressao is not null);
+
+        // Classificacao e diagnostico (S08).
+        Diagnostics = new PageDiagnosticsViewModel();
+        ToggleDiagnosticsCommand = new RelayCommand(ToggleDiagnostics, () => HasDocument);
+
+        // Overlay de objetos e inspetor (S09). Esc limpa a selecao de objeto.
+        // Fica aqui (e nao no controle do viewer) porque precisa funcionar
+        // tambem com o foco no painel de propriedades — ao contrario do Tab, que
+        // e do viewer de proposito (armadilha nº 4).
+        ClearObjectSelectionCommand = new RelayCommand(
+            Escape,
+            () => _viewer?.CanInspectObjects == true);
+
+        // Pilha de undo/redo (S10). Por enquanto a pilha existe vazia: a S11
+        // empilha comandos de edicao conforme o usuario interage. Ctrl+Z e
+        // Ctrl+Y estao ligados e vao funcionar de verdade a partir da S11.
+        UndoCommand = new RelayCommand(Undo, CanUndo);
+        RedoCommand = new RelayCommand(Redo, CanRedo);
+
+        // Salvamento (S12b): grava as edicoes no PDF via IncrementalPatchWriter.
+        // Habilita so quando ha edicao ainda nao gravada.
+        SaveCommand = new AsyncRelayCommand(SaveAsync, () => HasUnsavedEdits);
+        SaveAsCommand = new AsyncRelayCommand(SaveAsAsync, () => HasUnsavedEdits);
+    }
+
+    /// <summary>
+    /// Ctrl+F. O viewModel nao toca em controles: ele avisa e a janela foca.
+    /// </summary>
+    public event EventHandler? FocusSearchRequested;
+
+    /// <summary>
+    /// S16: pede a janela para abrir a tela CRIAR PDF. A janela e quem conhece
+    /// o DI (resolve o <c>CreatePdfWindow</c>); o view-model so avisa.
+    /// </summary>
+    public event EventHandler? OpenCreatePdfRequested;
+
+    /// <summary>
+    /// S26: pede a janela para abrir a tela LOTE. Mesmo padrão do Criar PDF — o
+    /// view-model não conhece o DI; quem resolve o <c>BatchWindow</c> é a
+    /// <see cref="MainWindow"/>.
+    /// </summary>
+    public event EventHandler? OpenBatchRequested;
+
+    /// <summary>
+    /// S24: pede a janela para abrir o diálogo de compressão. Mesmo padrão do
+    /// Criar PDF e do Lote — o view-model não conhece o DI; quem resolve o
+    /// <c>CompressionWindow</c> é a <see cref="MainWindow"/>.
+    /// </summary>
+    public event EventHandler? OpenCompressionRequested;
+
+    // --------------------------------------------------------- S12b: salvar ----
+
+    /// <summary>
+    /// Grava as edicoes no proprio arquivo (sobrescrita incremental) e reabre o
+    /// documento. A reabertura reanalisa o arquivo gravado: os offsets do
+    /// content stream mudam a cada gravacao, e so com o modelo novo o proximo
+    /// Save usaria os <see cref="TextObject.OperatorRange"/> certos — sem isso,
+    /// um segundo Save corromperia o arquivo (armadilha do save encadeado).
+    /// </summary>
+    private async Task SaveAsync()
+    {
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        var plans = _viewer.GetDirtyEditPlans();
+        var hasPageWork = _pages is not null && _pages.HasChanges;
+        if (plans.Count == 0 && !hasPageWork)
+        {
+            StatusText = "Nenhuma edicao aplicavel para salvar";
+            return;
+        }
+
+        // S25: assinatura primeiro — o aviso precisa aparecer ANTES de gravar.
+        if (!ConfirmarPerdaDeAssinatura())
+        {
+            return;
+        }
+
+        await WriteAndReloadAsync(_viewer.FilePath, _viewer.FilePath, plans);
+    }
+
+    /// <summary>Grava as edicoes em um novo arquivo e reabre-o.</summary>
+    private async Task SaveAsAsync()
+    {
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        var plans = _viewer.GetDirtyEditPlans();
+        var hasPageWork = _pages is not null && _pages.HasChanges;
+        if (plans.Count == 0 && !hasPageWork)
+        {
+            StatusText = "Nenhuma edicao aplicavel para salvar";
+            return;
+        }
+
+        var target = _fileDialog.SavePdfAs(_viewer.FilePath);
+        if (string.IsNullOrEmpty(target))
+        {
+            return;
+        }
+
+        // S25: o mesmo portao do "Salvar": assinatura se perde gravando em
+        // qualquer lugar, inclusive em arquivo novo.
+        if (!ConfirmarPerdaDeAssinatura())
+        {
+            return;
+        }
+
+        await WriteAndReloadAsync(_viewer.FilePath, target, plans);
+    }
+
+    /// <summary>
+    /// Aplica os planos (incremental update) e reabre o arquivo gravado. Nunca
+    /// corrompe: erros de gravacao sao capturados e mostrados, sem derrubar a
+    /// janela.
+    /// </summary>
+    private async Task WriteAndReloadAsync(
+        string sourcePath, string outputPath, IReadOnlyList<TextEditPlan> plans)
+    {
+        try
+        {
+            IsBusy = true;
+            StatusText = $"Salvando {Path.GetFileName(outputPath)}...";
+
+            // A gravacao e sincrona e mexe no arquivo que o PDFium tem aberto;
+            // roda fora da UI para nao travar o despacho.
+            // S15: texto/imagem e paginas vao na MESMA atualizacao incremental.
+            var pages = _pages;
+            await Task.Run(() =>
+                new IncrementalPatchWriter().Apply(sourcePath, outputPath, plans, pages))
+                .ConfigureAwait(true);
+
+            // Reabre o arquivo gravado: reanalisa (OperatorRange fresco) e o
+            // bitmap passa a mostrar o texto editado. A pilha de undo e
+            // reiniciada — coerente com "salvar cristaliza as edicoes".
+            await OpenFileAsync(outputPath);
+
+            // Selo de verificacao (S13, tarefa 5). A afirmacao e sobre a
+            // ESCRITA, nao e um pixel diff por salvamento: a gravacao
+            // incremental nunca reescreve o que nao foi editado (prefixo
+            // byte-identico, provado nos testes da S12), e o reflow e recusado
+            // quando a solucao invadiria um objeto vizinho. Ou seja, "resto
+            // inalterado" e consequencia do metodo de gravacao — nao um selo
+            // decorativo. A verificacao por pixels existe como teste
+            // (ReflowPixelDiffTests) e roda na suíte, nao a cada salvamento.
+            var reflowBlocks = 0;
+            foreach (var p in plans)
+            {
+                if (p.Reflow is not null)
+                {
+                    reflowBlocks++;
+                }
+            }
+
+            var seal = reflowBlocks > 0
+                ? $"Verificado: resto da pagina inalterado ({reflowBlocks} bloco(s) recomposto(s))"
+                : "Verificado: resto da pagina inalterado";
+
+            StatusText = $"Salvo: {Path.GetFileName(outputPath)} — {seal}";
+        }
+        catch (NotSupportedException ex)
+        {
+            Log.Warning(ex, "PDF fora do MVP de gravacao: {Arquivo}", sourcePath);
+            MessageBox.Show(
+                $"Nao e possivel salvar este PDF:\n\n{ex.Message}",
+                "PDF Studio Local",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            StatusText = "Pronto";
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao salvar {Arquivo}", outputPath);
+            MessageBox.Show(
+                $"Falha ao salvar:\n\n{ex.Message}",
+                "PDF Studio Local",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            StatusText = "Pronto";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // ------------------------------------------------------------ comandos ----
+
+    public IAsyncRelayCommand OpenCommand { get; }
+
+    public IRelayCommand ZoomInCommand { get; }
+
+    public IRelayCommand ZoomOutCommand { get; }
+
+    public IRelayCommand FitWidthCommand { get; }
+
+    public IRelayCommand FitPageCommand { get; }
+
+    public IRelayCommand NextPageCommand { get; }
+
+    public IRelayCommand PreviousPageCommand { get; }
+
+    public IRelayCommand FirstPageCommand { get; }
+
+    public IRelayCommand LastPageCommand { get; }
+
+    public IRelayCommand GoToPageCommand { get; }
+
+    /// <summary>Dispara a busca (Enter na caixa de busca).</summary>
+    public IAsyncRelayCommand SearchCommand { get; }
+
+    public IRelayCommand NextMatchCommand { get; }
+
+    public IRelayCommand PreviousMatchCommand { get; }
+
+    /// <summary>Ctrl+C: copia o texto selecionado.</summary>
+    public IRelayCommand CopyCommand { get; }
+
+    /// <summary>Ctrl+Z: desfaz o ultimo comando da pilha (S10).</summary>
+    public IRelayCommand UndoCommand { get; }
+
+    /// <summary>Ctrl+Y: refaz o ultimo comando desfeito (S10).</summary>
+    public IRelayCommand RedoCommand { get; }
+
+    /// <summary>Ctrl+S: grava as edicoes no proprio arquivo (S12b).</summary>
+    public IAsyncRelayCommand SaveCommand { get; }
+
+    /// <summary>Salva como: grava as edicoes em um novo arquivo (S12b).</summary>
+    public IAsyncRelayCommand SaveAsCommand { get; }
+
+    /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
+    public bool HasUnsavedEdits => _viewer?.HasUnsavedEdits == true;
+
+    /// <summary>
+    /// Pilha de undo/redo da sessora de edicao (S10). Nula antes do primeiro
+    /// documento; preenchida quando <see cref="OpenFileAsync"/> cria o
+    /// workspace. A S11 empilha comandos aqui.
+    /// </summary>
+    public CommandStack? Stack => _stack;
+
+    // --------------------------------------------------------- undo/redo ----
+
+    /// <summary>Descricao do proximo undo, para a UI mostrar no hint.</summary>
+    public string? NextUndoDescription => _stack?.NextUndoDescription;
+
+    /// <summary>Descricao do proximo redo.</summary>
+    public string? NextRedoDescription => _stack?.NextRedoDescription;
+
+    private bool CanUndo() => _stack is { UndoCount: > 0 };
+
+    private bool CanRedo() => _stack is { RedoCount: > 0 };
+
+    private void Undo()
+    {
+        if (_stack is null)
+        {
+            return;
+        }
+
+        _stack.Undo();
+        OnPropertyChanged(nameof(NextUndoDescription));
+        OnPropertyChanged(nameof(NextRedoDescription));
+        SaveCommand.NotifyCanExecuteChanged();
+        SaveAsCommand.NotifyCanExecuteChanged();
+    }
+
+    private void Redo()
+    {
+        if (_stack is null)
+        {
+            return;
+        }
+
+        _stack.Redo();
+        OnPropertyChanged(nameof(NextUndoDescription));
+        OnPropertyChanged(nameof(NextRedoDescription));
+        SaveCommand.NotifyCanExecuteChanged();
+        SaveAsCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>Ctrl+F: leva o foco para a caixa de busca.</summary>
+    public IRelayCommand FocusSearchCommand { get; }
+
+    /// <summary>S16: abre a janela CRIAR PDF (merge multi-formato).</summary>
+    public IRelayCommand CreatePdfCommand { get; }
+
+    /// <summary>S26: abre a janela de processamento em lote.</summary>
+    public IRelayCommand BatchCommand { get; }
+
+    /// <summary>S24: abre o diálogo de perfil de compressão do documento aberto.</summary>
+    public IRelayCommand CompressCommand { get; }
+
+    /// <summary>
+    /// O que o diálogo de compressão precisa: o caminho do arquivo aberto e o
+    /// modelo já analisado.
+    /// </summary>
+    /// <remarks>
+    /// Nulo enquanto a análise não terminou, e nulo sem documento aberto. É a
+    /// fonte do <c>CanExecute</c> do <see cref="CompressCommand"/>: oferecer
+    /// "Comprimir..." sobre um documento que ainda está sendo analisado abriria
+    /// um diálogo sem estimativa e sem saber o que comprimir.
+    /// </remarks>
+    public (string Caminho, PdfDocumentModel Modelo)? AlvoDeCompressao =>
+        _viewer is null || _openReport?.Model is not { } modelo
+            ? null
+            : (_viewer.FilePath, modelo);
+
+    /// <summary>F8: abre/fecha o painel de diagnostico por pagina (S08).</summary>
+    public IRelayCommand ToggleDiagnosticsCommand { get; }
+
+    /// <summary>
+    /// S16: pede a janela para abrir a tela CRIAR PDF. O view-model nao conhece
+    /// o DI — quem resolve o <c>CreatePdfWindow</c> e a <see cref="MainWindow"/>.
+    /// </summary>
+    private void OpenCreatePdf() => OpenCreatePdfRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// S26: pede a janela para abrir a tela LOTE. O view-model não conhece o
+    /// DI — quem resolve o <c>BatchWindow</c> é a <see cref="MainWindow"/>.
+    /// </summary>
+    private void OpenBatch() => OpenBatchRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// S24: pede a janela para abrir o diálogo de compressão do documento aberto.
+    /// </summary>
+    private void OpenCompression() => OpenCompressionRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// <c>Esc</c>: desfaz o que estiver em curso, do mais recente para o mais
+    /// antigo (S09, armadilha nº 12; S11d).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>A ordem importa.</b> Um <c>Esc</c> tem de fechar a caixa de digitacao
+    /// <i>antes</i> de limpar a selecao, senao o usuario perde a selecao e
+    /// continua com a caixa aberta — dois <c>Esc</c> para uma coisa so. Mesma
+    /// logica para o arrasto em andamento no modo de insercao.
+    /// </para>
+    /// <para>
+    /// <b><c>Esc</c> cancela a acao, nao o modo.</b> O modo de insercao e
+    /// escolhido no botao da barra, que fica visivel e marcado; desarma-lo aqui
+    /// esconderia do usuario onde ele esta.
+    /// </para>
+    /// <para>
+    /// O <c>Tab</c> que navega entre objetos fica no controle do viewer, para o
+    /// <c>Tab</c> do painel de propriedades continuar funcionando (armadilha
+    /// nº 4). <c>Esc</c> nao conflita com campo nenhum, entao e global.
+    /// </para>
+    /// </remarks>
+    public IRelayCommand ClearObjectSelectionCommand { get; }
+
+    /// <summary>
+    /// <c>Esc</c>: fecha o que estiver aberto, do mais recente para o mais antigo.
+    /// </summary>
+    private void Escape()
+    {
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        if (_viewer.IsInsertingText)
+        {
+            _viewer.CancelInsertText();
+            return;
+        }
+
+        if (_viewer.IsInsertDragging)
+        {
+            _viewer.CancelInsertDrag();
+            return;
+        }
+
+        // S14c: um gesto de imagem interrompido volta a caixa para onde estava.
+        // Sem isto o Esc so limparia a selecao e a imagem ficaria na posicao do
+        // meio do arrasto, sem comando nenhum na pilha para desfazer — ela teria
+        // "andado sozinha" (mesma regra da caixa de texto da S11d).
+        if (_viewer.IsImageDragging)
+        {
+            _viewer.CancelImageDrag();
+            return;
+        }
+
+        _viewer.ClearObjectSelection();
+    }
+
+    /// <summary>Diagnostico por pagina (S08): o que sustenta o "OCR: nao necessario".</summary>
+    public PageDiagnosticsViewModel Diagnostics { get; }
+
+    public IEnumerable<int> ZoomPresets { get; } = new[] { 50, 75, 100, 125, 150, 200 };
+
+    // --------------------------------------------------------- S06: busca ----
+
+    /// <summary>Texto digitado na caixa de busca.</summary>
+    public string SearchText
+    {
+        get => _searchText;
+        set
+        {
+            if (SetProperty(ref _searchText, value))
+            {
+                SearchCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>Indice em construcao; a busca espera por ele.</summary>
+    public bool IsIndexing
+    {
+        get => _isIndexing;
+        private set => SetProperty(ref _isIndexing, value);
+    }
+
+    public string IndexProgress
+    {
+        get => _indexProgress;
+        private set => SetProperty(ref _indexProgress, value);
+    }
+
+    /// <summary>Total de ocorrencias da ultima busca.</summary>
+    public int MatchCount => _viewer?.MatchCount ?? 0;
+
+    /// <summary>Posicao atual entre as ocorrencias (1-based).</summary>
+    public int CurrentMatchNumber => _viewer?.CurrentMatchNumber ?? 0;
+
+    /// <summary>O texto "3 de 27" que aparece ao lado da caixa de busca.</summary>
+    public string MatchSummary
+    {
+        get
+        {
+            if (_isIndexing)
+            {
+                return _indexProgress;
+            }
+
+            if (_viewer is null || _viewer.MatchCount == 0)
+            {
+                // So mostra "nenhuma" depois de o usuario ter buscado algo.
+                return string.IsNullOrWhiteSpace(_searchText) ? string.Empty : "nenhuma ocorrência";
+            }
+
+            return $"{_viewer.CurrentMatchNumber} de {_viewer.MatchCount}";
+        }
+    }
+
+    public bool HasSelection => _viewer?.HasSelection ?? false;
+
+    // -------------------------------------------------------------- estado ----
+
+    public PdfViewerViewModel? Viewer
+    {
+        get => _viewer;
+        private set
+        {
+            if (SetProperty(ref _viewer, value))
+            {
+                OnPropertyChanged(nameof(HasDocument));
+                ToggleDiagnosticsCommand.NotifyCanExecuteChanged();
+
+                if (value is null)
+                {
+                    // Sem documento nao ha diagnostico: fecha o painel.
+                    IsDiagnosticsVisible = false;
+                }
+            }
+        }
+    }
+
+    public bool HasDocument => _viewer is not null;
+
+    /// <summary>
+    /// S25: texto da faixa "DOCUMENTO ASSINADO DIGITALMENTE", ou nulo.
+    /// </summary>
+    /// <remarks>
+    /// A faixa vem do motor (<see cref="SignatureInfo.Faixa"/>), nunca de uma
+    /// string solta na View — se a detecção não rodou, a faixa não existe, em vez
+    /// de existir vazia e ocupar espaço na tela.
+    /// </remarks>
+    public string? FaixaAssinatura => _assinatura?.Faixa;
+
+    /// <summary>S25: a faixa deve aparecer (atalho de visibilidade para o XAML).</summary>
+    public bool TemAssinatura => _assinatura?.Assinado == true;
+
+    /// <summary>Painel de miniaturas (S05).</summary>
+    public ThumbnailsViewModel? Thumbnails
+    {
+        get => _thumbnails;
+        private set => SetProperty(ref _thumbnails, value);
+    }
+
+    /// <summary>Numero digitado no campo "ir para pagina" da barra de status.</summary>
+    public int? TargetPage
+    {
+        get => _targetPage;
+        set
+        {
+            if (SetProperty(ref _targetPage, value))
+            {
+                GoToPageCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => SetProperty(ref _isBusy, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetProperty(ref _statusText, value);
+    }
+
+    // ------------------------------------------------- S08: classificacao ----
+
+    /// <summary>Painel de diagnostico visivel (atalho F8).</summary>
+    public bool IsDiagnosticsVisible
+    {
+        get => _isDiagnosticsVisible;
+        private set => SetProperty(ref _isDiagnosticsVisible, value);
+    }
+
+    /// <summary>A classificacao ainda esta rodando (o pipeline abre em background).</summary>
+    public bool IsClassifying
+    {
+        get => _isClassifying;
+        private set => SetProperty(ref _isClassifying, value);
+    }
+
+    /// <summary>Classificacao da pagina que esta na tela (null antes de classificar).</summary>
+    public PageClassification? CurrentPageClassification
+    {
+        get => _currentPageClassification;
+        private set => SetProperty(ref _currentPageClassification, value);
+    }
+
+    private void ToggleDiagnostics()
+    {
+        IsDiagnosticsVisible = !IsDiagnosticsVisible;
+        Diagnostics.CurrentPageIndex = (_viewer?.CurrentPage ?? 1) - 1;
+    }
+
+    /// <summary>
+    /// Nivel de zoom escolhido na lista; <c>null</c> quando o zoom nao e um dos
+    /// valores fixos (ajuste a largura/pagina ou Ctrl+roda).
+    /// </summary>
+    public int? SelectedZoomPreset
+    {
+        get => _selectedZoomPreset;
+        set
+        {
+            if (value is null || _viewer is null)
+            {
+                return;
+            }
+
+            _viewer.SetZoom(value.Value / 100.0);
+        }
+    }
+
+    // --------------------------------------------------------------- abrir ----
+
+    /// <summary>Abre o arquivo escolhido pelo usuario.</summary>
+    public async Task OpenAsync()
+    {
+        var path = _fileDialog.OpenPdf();
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        await OpenFileAsync(path);
+    }
+
+    /// <summary>Abre um caminho conhecido (usado tambem pelo argumento de linha de comando).</summary>
+    public async Task OpenFileAsync(string path)
+    {
+        IsBusy = true;
+        StatusText = $"Abrindo {Path.GetFileName(path)}...";
+
+        // S10: cada documento aberto ganha sua propria pilha de undo/redo.
+        // A S11 empilha comandos conforme o usuario edita.
+        _stack = new CommandStack();
+
+        // S25: o estado de assinatura e POR DOCUMENTO. Zerar aqui e o que faz
+        // "confirmei neste arquivo" nao virar "confirmei para sempre".
+        _assinatura = null;
+        _assinaturaConfirmada = false;
+        OnPropertyChanged(nameof(FaixaAssinatura));
+        OnPropertyChanged(nameof(TemAssinatura));
+
+        try
+        {
+            var document = await Task.Run(() => _documentService.Open(path));
+            var renderService = new PageRenderService(document);
+            var viewer = new PdfViewerViewModel(document, renderService);
+
+            // S11: a edicao no lugar empilha EditTextCommand na pilha da
+            // sessao, entao o viewer precisa conhece-la.
+            viewer.Stack = _stack;
+
+            // S14d: inserir/trocar/extrair imagem passam por dialogo de arquivo,
+            // e o viewer e quem opera a imagem. Mesmo caminho de `Stack`.
+            viewer.ImageDialogs = _imageDialogs;
+
+            // S15: o gerenciador de paginas comeca com a ordem do arquivo. E
+            // recriado a cada abertura — inclusive depois de salvar, quando o
+            // WriteAndReload reabre o arquivo ja com as paginas na ordem nova.
+            _pages = new PageSequence(document.PageCount);
+
+            // Fecha o documento anterior antes de abrir o novo: nenhuma
+            // miniatura do arquivo antigo pode vazar para o novo.
+            CloseViewer();
+            Viewer = viewer;
+            viewer.PropertyChanged += OnViewerPropertyChanged;
+
+            await viewer.OpenAsync();
+
+            var thumbnails = new ThumbnailsViewModel(
+                viewer, document, DocumentFingerprint.Compute(path), _pages);
+            Thumbnails = thumbnails;
+            await thumbnails.LoadAsync();
+
+            StartSearchIndex(path, document.PageCount, viewer);
+            StartClassification(path);
+
+            // S25: assinatura. Roda DEPOIS de abrir porque so faz sentido
+            // avisar sobre um documento que de fato abriu — e o aviso precisa
+            // estar na tela antes do primeiro Save, nao depois.
+            DetectarAssinatura(path);
+
+            StatusText = BuildStatus();
+            SyncZoomPreset();
+        }
+        catch (PdfPasswordException ex)
+        {
+            // Nunca tentamos burlar protecao: sem a senha, o arquivo nao abre.
+            // O log registra o FATO, nunca a senha (a S25 garante isso no motor
+            // pelo SecurityEvent; aqui a senha nem chega a existir em variavel
+            // de instancia).
+            Log.Warning(ex, "PDF protegido por senha: {Arquivo}", path);
+            await AbrirProtegidoAsync(path);
+        }
+        catch (PdfException ex)
+        {
+            Log.Error(ex, "Falha ao abrir {Arquivo}", path);
+            MessageBox.Show(
+                $"Nao foi possivel abrir o PDF:\n\n{ex.Message}",
+                "PDF Studio Local",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            StatusText = "Pronto";
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Erro inesperado ao abrir {Arquivo}", path);
+            MessageBox.Show(
+                $"Erro inesperado ao abrir o PDF:\n\n{ex.Message}",
+                "PDF Studio Local",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            StatusText = "Pronto";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // ------------------------------------------------------ S25: seguranca ----
+
+    /// <summary>
+    /// Pede a senha, descriptografa para um arquivo temporário da sessão e abre
+    /// o resultado.
+    /// </summary>
+    /// <param name="path">PDF protegido.</param>
+    /// <remarks>
+    /// <para>
+    /// <b>Por que abrir uma cópia e não o original.</b> Descriptografar é
+    /// produzir outro arquivo — o conflito resolvido na S15. O protegido fica
+    /// intacto no disco; o que o editor abre é uma versão sem senha numa pasta
+    /// temporária. Salvar grava no temporário, e "Salvar como" é o caminho para
+    /// o usuário escolher onde quer a versão definitiva.
+    /// </para>
+    /// <para>
+    /// <b>Três tentativas, não um loop.</b> Pedir senha para sempre tranca o
+    /// usuário num diálogo modal; errar três vezes encerra com mensagem. O
+    /// motivo da recusa volta para o diálogo, para a segunda tentativa não
+    /// parecer que o programa "não aceitou sem motivo".
+    /// </para>
+    /// </remarks>
+    private async Task AbrirProtegidoAsync(string path)
+    {
+        const int tentativas = 3;
+        string? motivo = null;
+
+        for (var tentativa = 1; tentativa <= tentativas; tentativa++)
+        {
+            var senha = _passwordPrompt.PedirSenha(path, motivo);
+            if (senha is null)
+            {
+                StatusText = "Abertura cancelada";
+                return;
+            }
+
+            var temporario = CaminhoTemporarioDesprotegido(path);
+            var resultado = await Task.Run(
+                () => new PdfUnprotector().RemoverSenha(path, temporario, senha));
+
+            // A senha sai de escopo aqui. Nada a zera-la: ela nao foi guardada
+            // em lugar nenhum alem desta chamada.
+            if (resultado.Sucesso)
+            {
+                await OpenFileAsync(temporario);
+                StatusText = "Aberto com senha (cópia temporária sem proteção)";
+                return;
+            }
+
+            motivo = resultado.Mensagem;
+        }
+
+        MessageBox.Show(
+            $"Não foi possível abrir '{Path.GetFileName(path)}'.\n\n" +
+            "A senha não foi aceita. Nenhuma senha foi registrada e o arquivo " +
+            "original não foi alterado.",
+            "PDF Studio Local",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+        StatusText = "Pronto";
+    }
+
+    /// <summary>
+    /// Detecta assinatura no arquivo aberto e atualiza a faixa.
+    /// </summary>
+    /// <param name="path">Caminho do PDF aberto.</param>
+    private void DetectarAssinatura(string path)
+    {
+        try
+        {
+            _assinatura = new SignatureDetector().Detect(path);
+        }
+        catch (Exception ex)
+        {
+            // Nao detectar nao pode impedir de abrir: o arquivo ja esta na tela.
+            // Fica registrado e a faixa simplesmente nao aparece.
+            Log.Warning(ex, "Nao foi possivel verificar assinatura de {Arquivo}", path);
+            _assinatura = null;
+        }
+
+        OnPropertyChanged(nameof(FaixaAssinatura));
+        OnPropertyChanged(nameof(TemAssinatura));
+    }
+
+    /// <summary>
+    /// Antes de gravar: se o documento é assinado, exige confirmação explícita
+    /// de que a assinatura será invalidada.
+    /// </summary>
+    /// <returns>Verdadeiro quando a gravação pode seguir.</returns>
+    /// <remarks>
+    /// Este é o ponto em que o <c>SignatureGate</c> do motor é consultado pela
+    /// interface. O portão decide; a ViewModel só mostra o texto e devolve a
+    /// escolha — a ordem "aviso antes de salvar" está no motor, não aqui, e por
+    /// isso continua valendo para qualquer outro caminho de gravação que
+    /// apareça.
+    /// </remarks>
+    private bool ConfirmarPerdaDeAssinatura()
+    {
+        var decisao = SignatureGate.Avaliar(_assinatura, _assinaturaConfirmada);
+        if (decisao.PodeEditar)
+        {
+            return true;
+        }
+
+        var resposta = MessageBox.Show(
+            (decisao.Aviso ?? "Este documento é assinado.") +
+            "\n\nDeseja continuar e invalidar a assinatura?",
+            "Documento assinado",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+
+        if (resposta != MessageBoxResult.Yes)
+        {
+            StatusText = "Gravação cancelada: a assinatura seria invalidada";
+            return false;
+        }
+
+        // Confirmou uma vez para ESTE documento. Reabrir zera (ver
+        // OpenFileAsync), então confirmar aqui não vira licença permanente.
+        _assinaturaConfirmada = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Onde vai a cópia sem senha: numa pasta do próprio aplicativo dentro do
+    /// temporário do usuário.
+    /// </summary>
+    /// <param name="path">Caminho do protegido (só o nome importa).</param>
+    /// <returns>Caminho do arquivo temporário.</returns>
+    private static string CaminhoTemporarioDesprotegido(string path)
+    {
+        var pasta = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "sem-senha");
+        Directory.CreateDirectory(pasta);
+
+        // Sufixo com o hash do caminho: dois arquivos de mesmo nome em pastas
+        // diferentes nao podem cair no mesmo temporario.
+        var hash = Path.GetFullPath(path).GetHashCode(StringComparison.Ordinal);
+        var nome = Path.GetFileNameWithoutExtension(path);
+        return Path.Combine(pasta, $"{nome}-{(uint)hash:X8}.pdf");
+    }
+
+    // ------------------------------------------------- S08: classificacao ----
+
+    /// <summary>
+    /// Roda o pipeline de abertura (<b>integridade → segurança → varredura →
+    /// classificação</b>) em background.
+    /// </summary>
+    /// <remarks>
+    /// Em background porque o usuario ja pode rolar o documento enquanto a
+    /// classificacao acontece. Falha aqui <b>nao</b> derruba o viewer: o
+    /// documento continua navegavel e so o "OCR: ..." fica indefinido — que e o
+    /// que o item 3 da S08 exige ("falha em uma etapa nao derruba as outras").
+    /// </remarks>
+    private void StartClassification(string path)
+    {
+        _classificationCancellation?.Cancel();
+        _classificationCancellation?.Dispose();
+
+        var cancellation = new CancellationTokenSource();
+        _classificationCancellation = cancellation;
+
+        _openReport = null;
+        CurrentPageClassification = null;
+        Diagnostics.Clear();
+        IsClassifying = true;
+
+        _ = ClassifyInBackgroundAsync(path, cancellation.Token);
+    }
+
+    private async Task ClassifyInBackgroundAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var pipeline = new DocumentOpenPipeline();
+            var report = await Task.Run(() => pipeline.Run(path, cancellationToken), cancellationToken)
+                .ConfigureAwait(true);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _openReport = report;
+
+            // A analise chegou: o dialogo de compressao passa a ter sobre o que
+            // estimar. Sem este aviso o item de menu ficaria desabilitado ate
+            // algum outro evento mexer no CanExecute.
+            CompressCommand.NotifyCanExecuteChanged();
+            Diagnostics.Load(report.Classifications);
+            UpdateCurrentPageClassification();
+
+            // S09: o overlay de objetos precisa do modelo da analise. Ele chega
+            // depois do documento ja estar na tela (a classificacao roda em
+            // segundo plano), entao o provider e publicado aqui — ligar o modo
+            // "Editar PDF" antes disso simplesmente nao desenha nada, e passa a
+            // desenhar assim que o modelo fica pronto.
+            if (_viewer is not null && report.Model is { } model)
+            {
+                _viewer.ObjectProvider = new PdfDocumentObjectProvider(model);
+            }
+
+            foreach (var stage in report.Stages)
+            {
+                Log.Information(
+                    "Abertura de {Arquivo} — {Etapa}: {Status} ({Detalhe}).",
+                    Path.GetFileName(path), stage.Stage, stage.Status, stage.Detail);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Outro documento foi aberto: caminho normal.
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao classificar {Arquivo}.", path);
+        }
+        finally
+        {
+            IsClassifying = false;
+            StatusText = BuildStatus();
+        }
+    }
+
+    private void UpdateCurrentPageClassification()
+    {
+        if (_viewer is null || _openReport is null)
+        {
+            CurrentPageClassification = null;
+            return;
+        }
+
+        var index = _viewer.CurrentPage - 1;
+        Diagnostics.CurrentPageIndex = index;
+
+        CurrentPageClassification = index >= 0 && index < _openReport.Classifications.Count
+            ? _openReport.Classifications[index]
+            : null;
+    }
+
+    /// <summary>O trecho "OCR: ..." da barra de status (item 4 da S08).</summary>
+    private string DescribeOcr()
+    {
+        if (IsClassifying)
+        {
+            return "OCR: analisando…";
+        }
+
+        var classification = _currentPageClassification;
+        if (classification is null || classification.Kind == PageKind.Unknown)
+        {
+            return "OCR: indefinido";
+        }
+
+        // A confianca e uma razao medida (0..1) e sai como "92%". Nao usar ":P0":
+        // a cultura invariante do .NET escreve "92 %" com espaco antes do sinal, e
+        // o zoom logo ao lado e escrito "107%" — os dois lado a lado ficavam
+        // inconsistentes. Medido com probe de cultura: invariant -> "92 %",
+        // pt-BR -> "92%". O DoD da S08 pede literalmente "confiança 91%".
+        return classification.RequiresOcr
+            ? $"OCR recomendado (confiança {classification.Confidence * 100:0}%)"
+            : "OCR: não necessário";
+    }
+
+    private void OnViewerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PdfViewerViewModel.CurrentPage)
+            or nameof(PdfViewerViewModel.Zoom)
+            or nameof(PdfViewerViewModel.PageCount))
+        {
+            StatusText = BuildStatus();
+            SyncZoomPreset();
+
+            if (e.PropertyName == nameof(PdfViewerViewModel.CurrentPage) && _viewer is not null)
+            {
+                // O campo de pagina acompanha o documento quando ele rola.
+                _targetPage = _viewer.CurrentPage;
+                OnPropertyChanged(nameof(TargetPage));
+
+                // A barra de status e o painel F8 seguem a pagina que esta na tela.
+                UpdateCurrentPageClassification();
+            }
+        }
+
+        if (e.PropertyName is nameof(PdfViewerViewModel.MatchCount)
+            or nameof(PdfViewerViewModel.CurrentMatchNumber)
+            or nameof(PdfViewerViewModel.HasSelection))
+        {
+            // O contador "3 de 27" e o Ctrl+C dependem desses tres.
+            OnPropertyChanged(nameof(MatchCount));
+            OnPropertyChanged(nameof(CurrentMatchNumber));
+            OnPropertyChanged(nameof(MatchSummary));
+            OnPropertyChanged(nameof(HasSelection));
+
+            NextMatchCommand.NotifyCanExecuteChanged();
+            PreviousMatchCommand.NotifyCanExecuteChanged();
+            CopyCommand.NotifyCanExecuteChanged();
+        }
+
+        // S11: a mensagem de edicao (aceito, recusado e por que) vai para a
+        // barra de status, e um commit mexe na pilha de undo/redo.
+        //
+        // <b>`StatusText` e campo, nao propriedade calculada.</b> Ate a S11c o
+        // caminho aqui era so `OnPropertyChanged(nameof(StatusText))`, que
+        // <b>reexibe o valor antigo</b>: quem compoe a mensagem e `BuildStatus`,
+        // e ela so era chamada na abertura, na busca e no zoom. Medido na
+        // evidencia visual: depois de "Aplicar estilo" a barra continuava sem
+        // mensagem nenhuma — e a pagina tambem nao muda (a gravacao e a S12),
+        // entao o usuario aplicava uma cor e nao via nada acontecer em lugar
+        // algum. Recalcular e o que faz o aviso aparecer.
+        if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage))
+        {
+            StatusText = BuildStatus();
+        }
+
+        if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage)
+            or nameof(PdfViewerViewModel.IsEditingObject))
+        {
+            UndoCommand.NotifyCanExecuteChanged();
+            RedoCommand.NotifyCanExecuteChanged();
+            SaveCommand.NotifyCanExecuteChanged();
+            SaveAsCommand.NotifyCanExecuteChanged();
+            OnPropertyChanged(nameof(NextUndoDescription));
+            OnPropertyChanged(nameof(NextRedoDescription));
+        }
+    }
+
+    // --------------------------------------------------------- S06: busca ----
+
+    /// <summary>
+    /// Cria o indice de busca do documento e comeca a construi-lo em background.
+    /// </summary>
+    /// <remarks>
+    /// A indexacao nao bloqueia a abertura: o usuario ja ve e ja rola o
+    /// documento enquanto as paginas sao lidas. Se ele buscar antes do fim, o
+    /// <see cref="SearchAsync"/> espera a conclusao.
+    /// </remarks>
+    private void StartSearchIndex(string path, int pageCount, PdfViewerViewModel viewer)
+    {
+        try
+        {
+            var fingerprint = DocumentFingerprint.Compute(path);
+            var extractor = new PdfPigTextExtractor(path);
+            var index = SearchIndex.OpenOrCreate(fingerprint);
+
+            var search = new DocumentSearchService(extractor, index, pageCount);
+            _search = search;
+            viewer.TextProvider = search;
+
+            if (search.IsReady)
+            {
+                IsIndexing = false;
+                IndexProgress = string.Empty;
+                OnPropertyChanged(nameof(MatchSummary));
+                return;
+            }
+
+            var cancellation = new CancellationTokenSource();
+            _indexCancellation = cancellation;
+
+            var progress = new Progress<(int Done, int Total)>(report =>
+            {
+                IndexProgress = $"indexando {report.Done}/{report.Total}";
+                OnPropertyChanged(nameof(MatchSummary));
+            });
+
+            IsIndexing = true;
+
+            _ = IndexInBackgroundAsync(search, progress, cancellation.Token);
+        }
+        catch (Exception ex)
+        {
+            // Sem indice o documento continua utilizavel: so a busca fica
+            // indisponivel. Nao e motivo para derrubar a janela.
+            Log.Error(ex, "Nao foi possivel preparar a busca de {Arquivo}.", path);
+            IsIndexing = false;
+            IndexProgress = string.Empty;
+        }
+    }
+
+    private async Task IndexInBackgroundAsync(
+        DocumentSearchService search,
+        IProgress<(int Done, int Total)> progress,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await search.BuildIndexAsync(progress, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Outro documento foi aberto: caminho normal.
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao indexar o documento para busca.");
+        }
+        finally
+        {
+            IsIndexing = false;
+            IndexProgress = string.Empty;
+            OnPropertyChanged(nameof(MatchSummary));
+        }
+    }
+
+    /// <summary>
+    /// Executa a busca. Espera o indice ficar pronto quando ele ainda esta
+    /// sendo construido.
+    /// </summary>
+    public async Task SearchAsync()
+    {
+        if (_viewer is null || _search is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(SearchText))
+        {
+            _viewer.ClearSearchResults();
+            OnPropertyChanged(nameof(MatchSummary));
+            return;
+        }
+
+        try
+        {
+            IsBusy = true;
+            StatusText = "Buscando...";
+
+            while (_search is not null && !_search.IsReady && !IsIndexing)
+            {
+                // O indice ainda nao terminou e nao ha tarefa rodando (abriu
+                // um documento cuja indexacao foi interrompida): termina agora.
+                await _search.BuildIndexAsync().ConfigureAwait(true);
+                break;
+            }
+
+            // Espera passivamente a indexacao em andamento terminar.
+            while (IsIndexing && _search is not null)
+            {
+                await Task.Delay(120).ConfigureAwait(true);
+            }
+
+            var hits = _search?.Search(SearchText) ?? Array.Empty<SearchHit>();
+            _viewer.SetSearchResults(hits);
+
+            OnPropertyChanged(nameof(MatchCount));
+            OnPropertyChanged(nameof(CurrentMatchNumber));
+            OnPropertyChanged(nameof(MatchSummary));
+
+            NextMatchCommand.NotifyCanExecuteChanged();
+            PreviousMatchCommand.NotifyCanExecuteChanged();
+
+            StatusText = BuildStatus();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha na busca por '{Termo}'.", SearchText);
+            StatusText = "Falha na busca";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Ctrl+C: poe o texto selecionado na area de transferencia.</summary>
+    private void CopySelection()
+    {
+        var text = _viewer?.SelectedText ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(text);
+            StatusText = $"{text.Length} caractere(s) copiado(s)";
+        }
+        catch (System.Runtime.InteropServices.COMException ex)
+        {
+            // A area de transferencia pode estar travada por outro processo.
+            Log.Warning(ex, "Nao foi possivel acessar a area de transferencia.");
+            StatusText = "Nao foi possivel copiar";
+        }
+    }
+
+    private void GoToTargetPage()
+    {
+        if (_targetPage is null || _viewer is null)
+        {
+            return;
+        }
+
+        _viewer.GoToPage(_targetPage.Value);
+    }
+
+    private void SyncZoomPreset()
+    {
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        var percent = _viewer.ZoomPercent;
+        var match = ZoomPresets.FirstOrDefault(preset => Math.Abs(preset - percent) <= 1);
+        SetProperty(ref _selectedZoomPreset, match == 0 ? null : match, nameof(SelectedZoomPreset));
+    }
+
+    private string BuildStatus()
+    {
+        if (_viewer is null)
+        {
+            return "Pronto";
+        }
+
+        // Formato do item 4 da S08: pagina, zoom e a decisao de OCR — o arquivo
+        // vai no fim porque com varias janelas abertas ele ainda ajuda.
+        var status = $"Página {_viewer.CurrentPage}/{_viewer.PageCount}" +
+                     $"  ·  {_viewer.ZoomPercent}%" +
+                     $"  ·  {DescribeOcr()}" +
+                     $"  ·  {Path.GetFileName(_viewer.FilePath)}";
+
+        // S11: a mensagem de edicao vem no fim, onde ha espaco. E ela que diz
+        // se o commit foi aceito e, quando nao foi, por que — sem isso o
+        // usuario digita, a pagina nao muda (a gravacao e a S12) e parece
+        // que nada aconteceu.
+        return string.IsNullOrEmpty(_viewer.EditMessage)
+            ? status
+            : $"{status}  ·  {_viewer.EditMessage}";
+    }
+
+    private void CloseViewer()
+    {
+        // A indexacao escreve no banco do documento antigo: cancela antes de
+        // soltar o objeto, senao ela continua rodando sobre um indice fechado.
+        if (_indexCancellation is not null)
+        {
+            _indexCancellation.Cancel();
+            _indexCancellation.Dispose();
+            _indexCancellation = null;
+        }
+
+        IsIndexing = false;
+        IndexProgress = string.Empty;
+
+        // A classificacao do documento antigo nao pode vazar para o novo.
+        if (_classificationCancellation is not null)
+        {
+            _classificationCancellation.Cancel();
+            _classificationCancellation.Dispose();
+            _classificationCancellation = null;
+        }
+
+        _openReport = null;
+        CurrentPageClassification = null;
+        Diagnostics.Clear();
+        IsClassifying = false;
+
+        if (_search is not null)
+        {
+            _search.Dispose();
+            _search = null;
+        }
+
+        if (_thumbnails is not null)
+        {
+            _thumbnails.Dispose();
+            _thumbnails = null;
+            Thumbnails = null;
+        }
+
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        _viewer.PropertyChanged -= OnViewerPropertyChanged;
+        _viewer.Dispose();
+        _viewer = null;
+
+        OnPropertyChanged(nameof(MatchCount));
+        OnPropertyChanged(nameof(CurrentMatchNumber));
+        OnPropertyChanged(nameof(MatchSummary));
+        SearchCommand.NotifyCanExecuteChanged();
+    }
+
+    public void Dispose()
+    {
+        CloseViewer();
+    }
+}

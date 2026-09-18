@@ -1,0 +1,199 @@
+{
+  "file": "hard-01-form-xobject.pdf",
+  "pages": 1,
+  "pdfVersion": 1.7,
+  "encrypted": false,
+  "diagnostics": [],
+  "pageModels": [
+    {
+      "index": 0,
+      "widthPt": 595,
+      "heightPt": 842,
+      "rotation": 0,
+      "mediaBox": {
+        "left": 0,
+        "bottom": 0,
+        "width": 595,
+        "height": 842
+      },
+      "resources": {
+        "inherited": false,
+        "inheritanceDepth": 0,
+        "fonts": [
+          {
+            "resourceName": "F1",
+            "baseFont": "Helvetica",
+            "subtype": "Type1",
+            "encoding": "WinAnsiEncoding",
+            "toUnicode": false,
+            "subset": false,
+            "embedded": false,
+            "embeddedFile": null,
+            "standard14": true,
+            "weight": 400,
+            "italic": false
+          }
+        ],
+        "xobjects": [
+          {
+            "resourceName": "Fm1",
+            "subtype": "Form",
+            "reference": "5 0 R"
+          }
+        ]
+      },
+      "contentStreams": [
+        "p0/c0"
+      ],
+      "texts": [
+        {
+          "id": "p0/t1",
+          "operator": "[106..134)",
+          "text": "Dentro do Form XObject",
+          "currentText": "Dentro do Form XObject",
+          "bounds": {
+            "left": 61.782,
+            "bottom": 185.38,
+            "width": 236.17000000000002,
+            "height": 26.620000000000005
+          },
+          "matrix": "[22 0 0 22 60 190]",
+          "resourceName": "FX",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 22,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#334D8C",
+          "streamId": "p0/c0/Fm1",
+          "letters": 22,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        },
+        {
+          "id": "p0/t2",
+          "operator": "[160..192)",
+          "text": "Recurso proprio do XObject",
+          "currentText": "Recurso proprio do XObject",
+          "bounds": {
+            "left": 61.056,
+            "bottom": 137.48000000000002,
+            "width": 146.748,
+            "height": 14.519999999999982
+          },
+          "matrix": "[12 0 0 12 60 140]",
+          "resourceName": "FX",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 12,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#334D8C",
+          "streamId": "p0/c0/Fm1",
+          "letters": 26,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        },
+        {
+          "id": "p0/t3",
+          "operator": "[52..80)",
+          "text": "Texto direto na pagina",
+          "currentText": "Texto direto na pagina",
+          "bounds": {
+            "left": 40.252,
+            "bottom": 776.04,
+            "width": 178.38000000000002,
+            "height": 21.960000000000036
+          },
+          "matrix": "[18 0 0 18 40 780]",
+          "resourceName": "F1",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 18,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 22,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        }
+      ],
+      "images": [],
+      "paths": [
+        {
+          "id": "p0/v0",
+          "bounds": {
+            "left": 40,
+            "bottom": 40,
+            "width": 400,
+            "height": 200
+          },
+          "filled": true,
+          "stroked": false,
+          "clipping": false,
+          "fill": "#D9E6FA",
+          "stroke": "#000000",
+          "lineWidth": 0,
+          "segments": 5
+        },
+        {
+          "id": "p0/v1",
+          "bounds": {
+            "left": 40,
+            "bottom": 40,
+            "width": 400,
+            "height": 200
+          },
+          "filled": false,
+          "stroked": true,
+          "clipping": false,
+          "fill": "#000000",
+          "stroke": "#334D8C",
+          "lineWidth": 2,
+          "segments": 5
+        }
+      ],
+      "diagnostics": []
+    }
+  ]
+}

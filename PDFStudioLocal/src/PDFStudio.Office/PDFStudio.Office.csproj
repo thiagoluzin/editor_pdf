@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.Office (S21) — escrita de arquivos Office a partir do que o PDF tem.
+
+    POR QUE UM PROJETO PROPRIO, e nao codigo dentro do LayoutEngine:
+    ler o PDF e escrever DOCX sao dois trabalhos com dependencias diferentes. O
+    motor de layout e leitura pura — recebe o modelo e devolve linhas, colunas,
+    paragrafos, tabelas; nao conhece formato de arquivo nenhum. A escrita traz o
+    `DocumentFormat.OpenXml` (uma dependencia grande, de terceiro) e, no modo
+    Fidelidade, o render (PDFium, DLL nativa com estado global). Se as duas
+    morassem no mesmo projeto, todo teste de ordem de leitura carregaria o SDK do
+    Office — e o projeto folha da S21 deixaria de ser testavel sem nativa, que foi
+    a razao de ele existir.
+
+    DIVISAO DE RESPONSABILIDADE (nao inverter):
+      PDFStudio.LayoutEngine -> leitura: o PDF vira um LayoutDocument
+      PDFStudio.Office       -> escrita: o LayoutDocument vira DOCX
+      PDFStudio.Rendering    -> rasteriza a pagina (so o modo Fidelidade usa)
+
+    Este projeto e tambem o lar natural do XLSX (S22) e do PPTX (S23): os tres
+    exportadores compartilham o SDK e a fiacao com o render.
+
+    S16a: e daqui tambem o `LibreOfficeConverter` — a implementacao da porta
+    `IExternalConverter` (que mora no Core, porque e o MergePipeline quem a
+    consome). A PORTA fica no Core e a IMPLEMENTACAO aqui pelo mesmo motivo que
+    separou leitura de escrita: se o Core referenciasse este projeto, o
+    `DocumentFormat.OpenXml` entraria no Core pela porta dos fundos. O
+    `Microsoft.Win32.Registry` usado para descobrir o soffice.exe NAO e pacote:
+    a DLL ja vem no ref pack do net10.0.
+
+    Nenhuma chamada de rede, nenhum modelo.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Office</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\PDFStudio.LayoutEngine\PDFStudio.LayoutEngine.csproj" />
+    <ProjectReference Include="..\PDFStudio.Tables\PDFStudio.Tables.csproj" />
+    <ProjectReference Include="..\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
+  </ItemGroup>
+
+</Project>

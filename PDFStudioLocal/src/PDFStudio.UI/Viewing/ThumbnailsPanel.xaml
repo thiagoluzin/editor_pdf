@@ -1,0 +1,124 @@
+<UserControl x:Class="PDFStudio.UI.Viewing.ThumbnailsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
+             Background="#EFEFEF">
+
+    <!--
+        Painel de miniaturas. Lista virtualizada: 500 paginas nao viram 500
+        controles. A miniatura e gerada em background pelo ThumbnailsViewModel;
+        enquanto nao chega, o espaco ja esta reservado (Width/Height conhecidos),
+        entao a lista nao "pula" conforme as imagens chegam.
+
+        S15: o painel tambem e o gerenciador de paginas — selecao multipla
+        (Ctrl/Shift), menu de contexto e arrastar para reordenar.
+    -->
+    <UserControl.Resources>
+        <!-- Rotacao da pagina (S15). O angulo vem do PageEntry; o giro e em
+             torno do centro para a miniatura nao sair do lugar. -->
+        <Style x:Key="Miniatura" TargetType="Image">
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+            <Setter Property="RenderTransform">
+                <Setter.Value>
+                    <RotateTransform Angle="{Binding Rotation}" />
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <ListBox x:Name="ThumbList"
+             ItemsSource="{Binding Items}"
+             SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
+             SelectionMode="Extended"
+             AllowDrop="True"
+             PreviewMouseLeftButtonDown="OnPreviewMouseLeftButtonDown"
+             PreviewMouseMove="OnPreviewMouseMove"
+             DragOver="OnDragOver"
+             Drop="OnDrop"
+             VirtualizingPanel.IsVirtualizing="True"
+             VirtualizingPanel.VirtualizationMode="Recycling"
+             VirtualizingPanel.ScrollUnit="Pixel"
+             ScrollViewer.CanContentScroll="True"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             ScrollViewer.VerticalScrollBarVisibility="Auto"
+             HorizontalContentAlignment="Center"
+             Background="Transparent"
+             BorderThickness="0"
+             Padding="4">
+
+        <!--
+            A selecao vive no ITEM, nao no ListBox (armadilha 10 da S15): depois
+            de reordenar, o conjunto selecionado continua sendo os mesmos
+            objetos.
+
+            O ContextMenu usa PlacementTarget porque o menu NAO herda o
+            DataContext do item — o PlacementTarget e o proprio ListBoxItem.
+        -->
+        <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+                <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                <Setter Property="ContextMenu">
+                    <Setter.Value>
+                        <ContextMenu>
+                            <MenuItem Header="Girar 90° horário"
+                                      Command="{Binding PlacementTarget.DataContext.RotateClockwiseCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Girar 90° anti-horário"
+                                      Command="{Binding PlacementTarget.DataContext.RotateCounterClockwiseCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <Separator />
+                            <MenuItem Header="Duplicar página"
+                                      Command="{Binding PlacementTarget.DataContext.DuplicateCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Inserir página em branco"
+                                      Command="{Binding PlacementTarget.DataContext.InsertBlankCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <Separator />
+                            <MenuItem Header="Excluir página"
+                                      Command="{Binding PlacementTarget.DataContext.DeleteCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        </ContextMenu>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ListBox.ItemContainerStyle>
+
+        <ListBox.ItemTemplate>
+            <DataTemplate DataType="{x:Type viewing:ThumbnailItemViewModel}">
+                <Border x:Name="Frame"
+                        BorderThickness="2"
+                        BorderBrush="Transparent"
+                        Background="White"
+                        Margin="0,3"
+                        Padding="3"
+                        SnapsToDevicePixels="True">
+                    <StackPanel>
+                        <!-- O espaco e reservado mesmo sem imagem: Width/Height
+                             vem do tamanho real da pagina. -->
+                        <Image Source="{Binding Image}"
+                               Width="{Binding Width}"
+                               Height="{Binding Height}"
+                               Stretch="Fill"
+                               Style="{StaticResource Miniatura}"
+                               RenderOptions.BitmapScalingMode="LowQuality" />
+                        <!-- DisplayNumber: a posicao atual, nao o indice no
+                             arquivo — as duas divergem depois de reordenar. -->
+                        <TextBlock Text="{Binding DisplayNumber}"
+                                   HorizontalAlignment="Center"
+                                   FontSize="11"
+                                   Margin="0,2,0,0"
+                                   Foreground="#404040" />
+                    </StackPanel>
+                </Border>
+
+                <DataTemplate.Triggers>
+                    <!-- Indicador da pagina atual. -->
+                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                        <Setter TargetName="Frame" Property="BorderBrush" Value="#2A6DB0" />
+                        <Setter TargetName="Frame" Property="Background" Value="#E4EFFA" />
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+        </ListBox.ItemTemplate>
+    </ListBox>
+</UserControl>

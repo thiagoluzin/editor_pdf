@@ -1,0 +1,18 @@
+<Window x:Class="PDFStudio.App.BatchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:batch="clr-namespace:PDFStudio.UI.Batch;assembly=PDFStudio.UI"
+        Title="Processar em lote — PDF Studio Local"
+        Width="760" Height="660"
+        MinWidth="560" MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource ShellBackgroundBrush}">
+
+    <!--
+        Tela LOTE (S26). A janela so hospeda o painel; o dono e a MainViewModel,
+        que a abre via evento. O X (fechar) do titulo ja dispoe o view-model em
+        OnClosed — nao e preciso botao extra.
+    -->
+    <batch:BatchPanel />
+
+</Window>

@@ -1,0 +1,26 @@
+<Project>
+
+  <!--
+    Propriedades compartilhadas por todos os projetos da solucao.
+    Cada csproj individual fica enxuto: nada de repetir o que vale para todos.
+  -->
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Versao centralizada: um unico lugar para bump de release. -->
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Authors>PDF Studio Local</Authors>
+    <Product>PDF Studio Local</Product>
+
+    <!-- O editor e local e pessoal: sem telemetria, sem simbolos na nuvem. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>

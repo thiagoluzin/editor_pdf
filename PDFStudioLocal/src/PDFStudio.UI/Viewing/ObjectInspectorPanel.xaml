@@ -1,0 +1,389 @@
+<UserControl x:Class="PDFStudio.UI.Viewing.ObjectInspectorPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
+             Background="#F5F5F5">
+
+    <!--
+        Inspetor de propriedades do objeto selecionado (S09, tarefa 3).
+
+        O DataContext e o PdfViewerViewModel; todos os campos vem de
+        Description, que e um TextObjectDescription produzido no MODELO
+        (PDFStudio.DocumentModel.TextObjectDescription). Nao ha regra de negocio
+        neste arquivo: se houvesse, as armadilhas nº 10 (cor nao resolvida) e
+        nº 11 (estado de fonte) ficariam sem teste, porque o projeto de teste de
+        unidade nao referencia WPF.
+    -->
+
+    <UserControl.Resources>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="#707070" />
+            <Setter Property="Margin" Value="0,6,0,0" />
+        </Style>
+
+        <Style x:Key="FieldValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#1F1F1F" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="FieldValueMono" TargetType="TextBlock" BasedOn="{StaticResource FieldValue}">
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top"
+                Background="#E8E8E8"
+                BorderBrush="#D0D0D0"
+                BorderThickness="0,0,0,1"
+                Padding="6,4">
+            <StackPanel>
+                <TextBlock Text="Propriedades do objeto"
+                           FontWeight="SemiBold"
+                           FontSize="12"
+                           Foreground="#303030" />
+                <TextBlock Text="{Binding SelectedObjectId}"
+                           FontSize="11"
+                           Margin="0,2,0,0"
+                           Foreground="#505050" />
+            </StackPanel>
+        </Border>
+
+        <!-- Legenda: explica as cores do overlay sem exigir que o usuario clique. -->
+        <Border DockPanel.Dock="Bottom"
+                Background="#EFEFEF"
+                BorderBrush="#D8D8D8"
+                BorderThickness="0,1,0,0"
+                Padding="6,4">
+            <StackPanel>
+                <TextBlock Text="Legenda do overlay"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="#505050" />
+                <TextBlock FontSize="10" Foreground="#606060" TextWrapping="Wrap" Margin="0,2,0,0"
+                           Text="Borda fina = objeto de texto. Laranja = selecionado. Azul = sob o cursor. Hachura cinza = não editável nativamente. Moldura com alças = imagem selecionada." />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="6,2,6,6">
+            <StackPanel>
+
+                <!-- Objeto selecionado ou estado vazio. A visibilidade e
+                     HasAnySelection (texto OU imagem), e nao HasObjectSelection:
+                     com uma imagem selecionada aquela propriedade e falsa, e a
+                     mensagem de "nada selecionado" apareceria junto da secao de
+                     imagem, descrevendo o contrario do que esta na tela. -->
+                <TextBlock Style="{StaticResource FieldValue}"
+                           Foreground="#707070"
+                           Margin="0,6,0,0"
+                           Text="{Binding Description.Text}"
+                           Visibility="{Binding HasAnySelection,
+                                        Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+
+                <StackPanel Visibility="{Binding HasObjectSelection,
+                                         Converter={StaticResource BooleanToVisibilityConverter}}">
+
+                    <!-- Selo de nao-editavel (armadilha nº 13: com motivo legivel). -->
+                    <Border Background="#FDECEA"
+                            BorderBrush="#E0A9A2"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="6,4"
+                            Margin="0,6,0,0"
+                            Visibility="{Binding Description.IsNonEditable,
+                                         Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <StackPanel>
+                            <TextBlock Text="NÃO EDITÁVEL NATIVAMENTE"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="#B02A1F" />
+                            <TextBlock Text="{Binding Description.Reason}"
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0"
+                                       Foreground="#7A241C" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ================= Estilo editavel (S11c) =================
+
+                         O DataContext aqui e o TextStylePanelViewModel, nao o
+                         PdfViewerViewModel: os controles sao estado do painel.
+
+                         Nao ha regra de negocio neste bloco. Quem decide se a
+                         troca e aplicavel, qual o nivel e qual o motivo da
+                         recusa e o TextStylePlanner, no Core, onde ha teste de
+                         unidade. Um "if" aqui decidindo o que pode nasceria sem
+                         teste (o projeto de testes nao referencia WPF) e seria a
+                         armadilha nº 8 da S09 de novo.
+
+                         R/G/B sao caixas numericas e nao sliders de proposito:
+                         o valor que vai para o arquivo e exato, e um slider so
+                         permite chegar nele com o mouse. -->
+                    <Border Background="#EEF4FB"
+                            BorderBrush="#B9CFE6"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="6,5"
+                            Margin="0,8,0,0"
+                            DataContext="{Binding TextStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Estilo do bloco"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="#22456B" />
+
+                            <TextBlock Text="Fonte" Style="{StaticResource FieldLabel}" />
+                            <ComboBox ItemsSource="{Binding Families}"
+                                      SelectedValue="{Binding Family}"
+                                      SelectedValuePath="Family"
+                                      DisplayMemberPath="Family"
+                                      FontSize="11"
+                                      MaxDropDownHeight="240" />
+
+                            <TextBlock Text="Tamanho (pt)" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SizePt, UpdateSourceTrigger=LostFocus}"
+                                     FontSize="11" />
+
+                            <TextBlock Text="Cor (R, G, B)" Style="{StaticResource FieldLabel}" />
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="22" Height="22"
+                                           Fill="{Binding ColorBrush}"
+                                           Stroke="#808080" StrokeThickness="1" />
+                                <TextBlock Text="{Binding ColorHex}"
+                                           FontFamily="Consolas"
+                                           FontSize="11"
+                                           VerticalAlignment="Center"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                <TextBox Text="{Binding Red, UpdateSourceTrigger=LostFocus}"
+                                         Width="46" FontSize="11" />
+                                <TextBox Text="{Binding Green, UpdateSourceTrigger=LostFocus}"
+                                         Width="46" FontSize="11" Margin="4,0,0,0" />
+                                <TextBox Text="{Binding Blue, UpdateSourceTrigger=LostFocus}"
+                                         Width="46" FontSize="11" Margin="4,0,0,0" />
+                            </StackPanel>
+
+                            <!-- Recusa: o motor nao aceita, com o motivo. -->
+                            <Border Background="#FDECEA"
+                                    BorderBrush="#E0A9A2"
+                                    BorderThickness="1"
+                                    CornerRadius="2"
+                                    Padding="5,3"
+                                    Margin="0,6,0,0"
+                                    Visibility="{Binding IsRefused,
+                                                 Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding Message}"
+                                           FontSize="10"
+                                           TextWrapping="Wrap"
+                                           Foreground="#7A241C" />
+                            </Border>
+
+                            <!-- Aviso: o motor aceita, com ressalva. -->
+                            <Border Background="#FFF7E0"
+                                    BorderBrush="#E3CE86"
+                                    BorderThickness="1"
+                                    CornerRadius="2"
+                                    Padding="5,3"
+                                    Margin="0,6,0,0"
+                                    Visibility="{Binding ShowsWarning,
+                                                 Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding Message}"
+                                           FontSize="10"
+                                           TextWrapping="Wrap"
+                                           Foreground="#6B5200" />
+                            </Border>
+
+                            <TextBlock Text="{Binding PreviewDescription}"
+                                       Style="{StaticResource FieldValue}"
+                                       FontSize="11"
+                                       Margin="0,4,0,0" />
+
+                            <Button Content="Aplicar estilo"
+                                    Command="{Binding ApplyCommand}"
+                                    HorizontalAlignment="Left"
+                                    Padding="10,4"
+                                    Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="Texto" Style="{StaticResource FieldLabel}" />
+                    <Border Background="White" BorderBrush="#DDDDDD" BorderThickness="1" Padding="4,3">
+                        <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Text}" />
+                    </Border>
+
+                    <TextBlock Text="Fonte" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.FontName}" />
+
+                    <TextBlock Text="Arquivo da fonte" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.FontEmbedding}" />
+
+                    <TextBlock Text="Tamanho" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.FontSize}" />
+
+                    <TextBlock Text="Encoding" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Encoding}" />
+
+                    <!-- Cor (armadilha nº 10): quando nao ha RGB, mostra o
+                         operador original em vez de um hexadecimal inventado. -->
+                    <TextBlock Text="Cor de preenchimento" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Color}" />
+
+                    <StackPanel Visibility="{Binding Description.IsColorUnresolved,
+                                             Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="Operador de cor no arquivo" Style="{StaticResource FieldLabel}" />
+                        <Border Background="White" BorderBrush="#DDDDDD" BorderThickness="1" Padding="4,3">
+                            <TextBlock Style="{StaticResource FieldValueMono}"
+                                       Text="{Binding Description.ColorOperator}" />
+                        </Border>
+                    </StackPanel>
+
+                    <TextBlock Text="Edição prevista" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Capability}" />
+
+                    <TextBlock Text="Confiança" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Confidence}" />
+
+                    <TextBlock Text="Observações" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Notes}" />
+
+                </StackPanel>
+
+                <!-- ================= Imagem selecionada (S14c) =================
+
+                     Nao ha regra de negocio neste bloco: dpi efetivo, aviso de
+                     resolucao e estado pendente saem do ImageEngine e do
+                     ImageObject, no Core e no modelo, onde ha teste de unidade.
+                     Uma conta de dpi aqui seria um segundo numero para a mesma
+                     coisa (o projeto de teste nao referencia WPF).
+
+                     A secao e visivel por HasImageSelection, e nao por
+                     HasObjectSelection: as duas selecoes sao exclusivas. -->
+                <StackPanel Visibility="{Binding HasImageSelection,
+                                         Converter={StaticResource BooleanToVisibilityConverter}}">
+
+                    <TextBlock Text="Imagem" Style="{StaticResource FieldLabel}" />
+                    <Border Background="White" BorderBrush="#DDDDDD" BorderThickness="1" Padding="4,3">
+                        <TextBlock Style="{StaticResource FieldValueMono}" Text="{Binding SelectedImageId}" />
+                    </Border>
+
+                    <TextBlock Text="Amostras" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageSamplesText}" />
+
+                    <TextBlock Text="Resolução efetiva" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageDpiText}" />
+
+                    <TextBlock Text="Espaço de cor" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageColorSpaceText}" />
+
+                    <TextBlock Text="Filtros" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageFiltersText}" />
+
+                    <TextBlock Text="Caixa na página" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageBoundsText}" />
+
+                    <TextBlock Text="Estado" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageStateText}" />
+
+                    <!-- Selo de nao-transformavel: mesma linguagem do selo de
+                         texto (armadilha nº 13: com o motivo legivel). O motivo
+                         vem do proprio ImageStateText. -->
+                    <Border Background="#FDECEA"
+                            BorderBrush="#E0A9A2"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="6,4"
+                            Margin="0,6,0,0"
+                            Visibility="{Binding ShowsImageTransformWarning,
+                                         Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="NÃO ACEITA MOVER NEM REDIMENSIONAR"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   TextWrapping="Wrap"
+                                   Foreground="#B02A1F" />
+                    </Border>
+
+                    <!-- Aviso do motor: dpi abaixo do recomendado na caixa NOVA.
+                         Nao e recusa — a imagem pode ser um placeholder de
+                         proposito, e recusar seria decidir pelo usuario. -->
+                    <Border Background="#FFF7E0"
+                            BorderBrush="#E3CE86"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="5,3"
+                            Margin="0,6,0,0"
+                            Visibility="{Binding HasImageWarning,
+                                         Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="{Binding ImageWarning}"
+                                   FontSize="10"
+                                   TextWrapping="Wrap"
+                                   Foreground="#6B5200" />
+                    </Border>
+
+                    <!-- Mensagem do gesto: confirmacao, dica ou motivo da recusa. -->
+                    <Border Background="#EEF4FB"
+                            BorderBrush="#B9CFE6"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="5,3"
+                            Margin="0,6,0,0"
+                            Visibility="{Binding HasImageMessage,
+                                         Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="{Binding ImageMessage}"
+                                   FontSize="10"
+                                   TextWrapping="Wrap"
+                                   Foreground="#22456B" />
+                    </Border>
+
+                    <!-- ============ Arquivo: trocar e extrair (S14d) ============
+
+                         Os dois botoes NAO decidem nada: o CanExecute vem de
+                         ImageObject.CanReplaceInPlace / IsInserted, no modelo, e
+                         quem recusa de verdade e o ImageEngine. Um `if` aqui
+                         seria a segunda regra de editabilidade (armadilha nº 8
+                         da S09 e nº 10 da S14d).
+
+                         Os dois checkboxes sao as duas unicas decisoes que sao
+                         do usuario e nao do motor: distorcer de proposito, e
+                         aceitar que a troca atinja toda pagina que desenha o
+                         mesmo XObject. -->
+                    <TextBlock Text="Arquivo" Style="{StaticResource FieldLabel}" />
+
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Button Content="Trocar imagem…"
+                                Command="{Binding ReplaceSelectedImageCommand}"
+                                Padding="8,3" />
+                        <Button Content="Extrair imagem…"
+                                Command="{Binding ExtractSelectedImageCommand}"
+                                Padding="8,3"
+                                Margin="6,0,0,0" />
+                    </StackPanel>
+
+                    <CheckBox Content="Manter a proporção"
+                              IsChecked="{Binding PreserveImageAspectRatio, Mode=TwoWay}"
+                              Margin="0,6,0,0"
+                              FontSize="11" />
+
+                    <CheckBox IsChecked="{Binding AllowSharedImageReplacement, Mode=TwoWay}"
+                              Margin="0,4,0,0">
+                        <TextBlock FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Text="Trocar também nas outras páginas que usam esta imagem" />
+                    </CheckBox>
+
+                    <TextBlock FontSize="10"
+                               Foreground="#606060"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0"
+                               Text="Clique para selecionar. Arraste a imagem para mover; puxe uma alça para redimensionar. Delete apaga." />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

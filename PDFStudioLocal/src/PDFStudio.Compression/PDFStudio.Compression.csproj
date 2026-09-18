@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.Compression (S24) — reduzir o tamanho do arquivo com controle de
+    qualidade, analisando o que realmente pesa.
+
+    POR QUE UM PROJETO PROPRIO: a compressao decide SOBRE O MODELO (qual imagem
+    reamostrar, para qual dpi, com qual codec) e essa decisao e pura — nao abre
+    arquivo, nao escreve PDF, nao conhece qpdf. Isolar permite testar a regra de
+    decisao sem gerar um PDF de 45 MB, que e justamente a lacuna de corpus desta
+    sessao (ver BLOQUEIOS).
+
+    DIVISAO (nao inverter):
+      PDFStudio.Compression -> DECISAO: modelo vira plano (o que comprimir, como)
+      qpdf (via PDFStudio.Core) -> EXECUCAO: object streams, linearizacao
+      SkiaSharp -> reamostragem dos pixels, quando o plano mandar
+
+    O namespace e PDFStudio.Compression de proposito: conferido que NAO existe
+    classe Compression/Compress em PDFStudio.Core, entao nao ha a colisao que
+    obrigou PDFStudio.Imaging (S18) e PDFStudio.Layout (S21) a desviar o nome.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Compression</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
+  </ItemGroup>
+
+  <!--
+    PDFStudio.Core entra SÓ AGORA, para o penúltimo passo: o writer incremental
+    (S12/S14b) e o ImageEngine. A gravação reusa o caminho já testado de troca
+    de imagem em vez de reimplementar escrita de PDF — reabrir o writer seria
+    violar o contrato §6.2 e duplicar uma lógica que já lida com xref, /Length e
+    content stream.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    SkiaSharp entra aqui por um unico motivo: reamostrar pixels (a tarefa 3).
+    O NativeAssets.Win32 e obrigatorio — sem ele o SkiaSharp managed carrega e
+    estoura em runtime ao criar o primeiro bitmap, com uma mensagem que nao diz
+    que falta o nativo.
+  -->
+  <!--
+    PdfPig entra so para LER os pixels da imagem (ImagePixelReader). Ele ja
+    devolve a imagem decodificada — JPEG cru ou um PNG montado por ele — o que
+    evita reimplementar Flate, CCITT e Indexed dentro desta sessao.
+  -->
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.152.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.152.0" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+  </ItemGroup>
+
+</Project>

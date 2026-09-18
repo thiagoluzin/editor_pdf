@@ -1,0 +1,180 @@
+<UserControl x:Class="PDFStudio.UI.Merge.CreatePdfPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:merge="clr-namespace:PDFStudio.UI.Merge"
+             Background="White">
+
+    <!--
+        Tela CRIAR PDF (S16). Lista virtualizada: 50 arquivos nao viram 50
+        controles, e miniatura nenhuma e carregada — so o nome e o tipo
+        (armadilha 20).
+
+        A ordem da lista e a ordem do merge. Ela vive na colecao do
+        view-model, nao na ordem dos containers: com virtualizacao, um item
+        fora da tela pode nao estar realizado (armadilha 27).
+    -->
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Cabeçalho -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Text="CRIAR PDF"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       DockPanel.Dock="Left" />
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        DockPanel.Dock="Right">
+                <Button Content="Adicionar arquivos..."
+                        Command="{Binding AddFilesCommand}"
+                        Padding="12,5"
+                        Margin="0,0,6,0" />
+                <Button Content="Limpar"
+                        Command="{Binding ClearCommand}"
+                        Padding="12,5" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Lista -->
+        <Border Grid.Row="1"
+                BorderBrush="#D0D0D0"
+                BorderThickness="1"
+                AllowDrop="True"
+                DragOver="OnDragOver"
+                Drop="OnDrop">
+            <ListBox x:Name="FileList"
+                     ItemsSource="{Binding Items}"
+                     SelectionMode="Extended"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     ScrollViewer.CanContentScroll="True"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     HorizontalContentAlignment="Stretch"
+                     BorderThickness="0">
+
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="4" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
+
+                <ListBox.ItemTemplate>
+                    <DataTemplate DataType="{x:Type merge:CreatePdfItemViewModel}">
+                        <DockPanel>
+                            <!-- Botões de ordem e remoção. -->
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button Content="↑"
+                                        Command="{Binding DataContext.MoveUpCommand,
+                                                  RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                        CommandParameter="{Binding}"
+                                        Width="24" Padding="0" Margin="1,0"
+                                        ToolTip="Subir" />
+                                <Button Content="↓"
+                                        Command="{Binding DataContext.MoveDownCommand,
+                                                  RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                        CommandParameter="{Binding}"
+                                        Width="24" Padding="0" Margin="1,0"
+                                        ToolTip="Descer" />
+                                <Button Content="✕"
+                                        Command="{Binding DataContext.RemoveCommand,
+                                                  RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                        CommandParameter="{Binding}"
+                                        Width="24" Padding="0" Margin="1,0"
+                                        ToolTip="Remover" />
+                            </StackPanel>
+
+                            <StackPanel>
+                                <TextBlock Text="{Binding FileName}" />
+                                <!-- Falha ou aviso aparecem embaixo do nome:
+                                     o item nao desaparece da lista (armadilha 22). -->
+                                <TextBlock Text="{Binding FailureReason}"
+                                           Foreground="#C00000"
+                                           FontSize="11"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding FailureReason}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding Warning}"
+                                           Foreground="#8A6D00"
+                                           FontSize="11"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Warning}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+
+        <!-- Progresso -->
+        <StackPanel Grid.Row="2" Margin="0,8,0,0">
+            <ProgressBar Value="{Binding Current, Mode=OneWay}"
+                         Maximum="{Binding Total, Mode=OneWay}"
+                         Height="6"
+                         Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <TextBlock Text="{Binding StatusText}"
+                       Margin="0,4,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="#404040" />
+
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="CRIAR PDF"
+                        Command="{Binding CreateCommand}"
+                        Padding="16,6"
+                        FontWeight="SemiBold"
+                        Margin="0,0,6,0" />
+                <Button Content="Cancelar"
+                        Command="{Binding CancelCommand}"
+                        Padding="12,6" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Relatório -->
+        <TextBox Grid.Row="3"
+                 Text="{Binding Report, Mode=OneWay}"
+                 Margin="0,8,0,0"
+                 MaxHeight="120"
+                 IsReadOnly="True"
+                 TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto"
+                 AcceptsReturn="True"
+                 FontFamily="Consolas"
+                 FontSize="11">
+            <TextBox.Style>
+                <Style TargetType="TextBox">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Report}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBox.Style>
+        </TextBox>
+    </Grid>
+</UserControl>

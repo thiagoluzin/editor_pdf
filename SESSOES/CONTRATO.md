@@ -1,0 +1,118 @@
+# CONTRATO — regras obrigatórias para TODA janela de execução
+
+Cole isto junto com o arquivo da sessão. Nenhuma sessão pode violar estas regras.
+
+## 1. O projeto
+
+Editor de PDF desktop, **local e pessoal**, Windows 10/11 x64, C#/.NET 10 + WPF.
+Objetivo: chegar perto de um Acrobat Pro local. Nada de nuvem.
+
+Repositório: `D:\editor_pdf\PDFStudioLocal`
+Documento mestre: `D:\editor_pdf\PLANO_IMPLEMENTACAO.md`
+
+## 2. Regra de ouro do PDF
+
+> **O editor NUNCA reescreve o arquivo durante a edição.**
+
+- O original fica intocado em `workspace/document-{GUID}/source.pdf`.
+- Edições vão para um **journal** de deltas (`edits.jsonl`).
+- Salvar = **incremental update** (append de objetos + novo xref). Nunca reescrever tudo.
+- Consequência: regiões não editadas permanecem **byte-idênticas**. Isso é testado.
+
+Divisão de responsabilidade (não inverter):
+
+| Componente | Faz | Não faz |
+|---|---|---|
+| PDFium | render, geometria, coordenadas, links, annotations | salvar/editar (`FPDF_SaveAsCopy` é proibido) |
+| PdfPig | parsing, análise, fontes, encodings | escrever |
+| qpdf | merge, split, rotate, repair, encrypt (subprocesso) | editar conteúdo |
+| SkiaSharp | medição, shaping, raster de pixels novos | UI do dia a dia |
+| Nosso código | modelo, decisão de edição, escrita incremental | parser do zero |
+
+## 3. Stack fixa
+
+.NET 10 · WPF · MVVM (CommunityToolkit.Mvvm) · PDFium (bblanchon, BSD-3, P/Invoke próprio) ·
+PdfPig (Apache-2.0) · SkiaSharp (MIT) · OpenCvSharp · ONNX Runtime (CPU; DirectML opcional) ·
+DocumentFormat.OpenXml (MIT) · SQLite + FTS5 · Serilog · xUnit · qpdf (subprocesso).
+
+## 3b. Armadilha conhecida de ambiente (leia antes de perder tempo)
+
+Alguns shells de execução não herdam as variáveis de pastas do Windows
+(`PROGRAMDATA`, `APPDATA`, `PROGRAMFILES`). Sem elas o NuGet aborta **antes de
+restaurar qualquer pacote**:
+
+```
+NuGet.targets(782,5): error : Value cannot be null. (Parameter 'path1')
+```
+
+**Isso não é defeito do código.** Antes de suspeitar da solução, rode:
+
+```bash
+cd PDFStudioLocal
+source tools/env-win.sh     # completa as variáveis que faltam
+dotnetw build -c Release -warnaserror
+dotnetw test
+```
+
+Em cmd/PowerShell/Terminal normais essas variáveis já existem e `dotnet build`
+funciona direto. Se mesmo com o helper o restore falhar, registre em
+`D:\editor_pdf\BLOQUEIOS.md` — não tente "consertar" o projeto por causa disso.
+
+## 4. Regras de código
+
+- C# 14, `<Nullable>enable</Nullable>`, `TreatWarningsAsErrors` nos projetos de domínio.
+- Nada de lógica de negócio em code-behind. View → ViewModel → Service.
+- Operações longas: `async` + `CancellationToken` + progresso. **Nunca travar a UI.**
+- Nomes de código em inglês; textos de interface em pt-BR; comentários em pt-BR.
+- Todo serviço nativo (PDFium, qpdf, ONNX) atrás de interface, com wrapper isolado.
+- Erros: nunca engolir exceção. Logar com Serilog e mostrar falha na UI.
+- `native/` e `models/` não vão para o git (ver `.gitignore`).
+
+## 5. Dependências
+
+- Toda dependência nova (NuGet, binário, modelo) deve ser registrada em
+  `D:\editor_pdf\DEPENDENCIAS.md`: nome, versão, licença, por que, quem adicionou (sessão).
+- **Proibido no núcleo:** licença AGPL, Python embutido, qualquer chamada de rede,
+  telemetria, conta de usuário, servidor local exposto.
+- Em caso de dúvida de licença: não adicione, reporte.
+
+## 6. Regras da sessão
+
+1. Faça **somente** o que está no arquivo da sessão. Nada de "enquanto isso aproveitei para...".
+2. **Não refatore** código de outras sessões. Se achar um problema, anote em `PENDENCIAS`.
+3. **Não altere testes nem golden files** para fazer algo passar.
+4. **Não mude a arquitetura.** Se o plano estiver errado: **pare**, escreva o problema em
+   `D:\editor_pdf\SESSOES\BLOQUEIOS.md` e encerre. Não improvise uma solução nova.
+5. Se não conseguir completar: pare e registre até onde foi + o travamento em `BLOQUEIOS.md`.
+   É melhor uma sessão incompleta e honesta que uma sessão que finge que funcionou.
+6. Nunca invente dado de teste que não exista; se faltar PDF de teste, peça ao usuário.
+
+## 7. Commits
+
+- Um commit por sessão: `git commit -m "S07: PdfAnalyzer — extração de objetos"`.
+- Nunca commitar: `bin/`, `obj/`, `native/`, `models/`, `workspace/`, `.vs/`.
+- O `git status` deve ficar limpo ao final (sem arquivos esquecidos).
+
+## 8. Só diga "pronto" quando
+
+- `dotnet build` passa **sem warnings novos**;
+- os critérios de "Definição de pronto" da sessão foram **executados**, não presumidos;
+- o commit foi feito.
+
+## 9. Relatório final (sempre entregue ao terminar)
+
+1. O que foi feito (bullets curtos).
+2. Arquivos criados/alterados (caminhos).
+3. Decisões técnicas tomadas e por quê.
+4. Riscos / pontos que o revisor deve olhar.
+5. Pendências (o que ficou de fora e por quê).
+
+## 10. Como abrir a janela de execução
+
+```
+Leia D:\editor_pdf\SESSOES\CONTRATO.md e D:\editor_pdf\SESSOES\SXX_Nome.md.
+Execute APENAS a sessão SXX, seguindo o contrato. Não invente escopo extra.
+Se algo do plano estiver errado, pare e registre em
+D:\editor_pdf\SESSOES\BLOQUEIOS.md. Ao terminar, entregue o relatório final
+do item 9 do contrato.
+```

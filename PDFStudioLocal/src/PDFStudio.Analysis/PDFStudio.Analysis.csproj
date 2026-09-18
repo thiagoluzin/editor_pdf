@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Leitura e interpretacao de PDF.
+    Somente leitura: este projeto nunca escreve PDF.
+  -->
+  <!--
+  PdfPig 0.1.16 sobe ate lib/net9.0. Um projeto net10.0 consome esse asset sem
+  problema (NuGet resolve por compatibilidade de TFM), entao nao ha motivo para
+  rebaixar este projeto — rebaxar obrigaria Core/Rendering/UI a net9.0 tambem.
+-->
+<PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Analysis</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.Storage\PDFStudio.Storage.csproj" />
+  </ItemGroup>
+
+</Project>

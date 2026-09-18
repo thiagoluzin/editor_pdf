@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.Batch (S26) — aplicar uma operação em muitos arquivos de uma vez.
+
+    POR QUE UM PROJETO PROPRIO: a decisão do lote (para onde vai cada saída, o
+    que entra, o que sai) é PURA — não abre PDF, não conhece OCR nem compressão.
+    Isolar permite testar "nunca sobrescrever o original" e "cancelar não deixa
+    arquivo pela metade" sem gerar cem arquivos de verdade.
+
+    DEPENDENCIAS: o NUCLEO (planejador + runner, em BatchModel/BatchPlanner/
+    BatchRunner) nao depende de nada — e por isso e testavel sem um unico PDF.
+    So o `BatchOperations` referencia `PDFStudio.Compression` (S24), para o lote
+    ter ao menos uma operacao real. As outras (OCR, mesclar, proteger) entram
+    quando as sessoes correspondentes estiverem ligadas a interface.
+
+    DIVISAO (nao inverter):
+      PDFStudio.Batch  -> ORQUESTRACAO: fila, paralelismo, relatório
+      quem chama       -> OPERACAO: o que acontece com cada arquivo
+
+    Nome conferido: NAO existe classe Batch/Lote em src/ (a S19 tem um
+    `OcrBatch`, mas é estático e dentro de PDFStudio.OCR — não colide).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Batch</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+  </ItemGroup>
+
+</Project>

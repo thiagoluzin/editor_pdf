@@ -1,0 +1,103 @@
+﻿using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
+using PDFStudio.App.ViewModels;
+
+namespace PDFStudio.App;
+
+/// <summary>
+/// Janela principal (shell). Nao tem logica: apenas liga os comandos do
+/// <see cref="MainViewModel"/> aos controles.
+/// </summary>
+public partial class MainWindow : Window
+{
+    private readonly IServiceProvider _services;
+
+    public MainWindow(MainViewModel viewModel, IServiceProvider services)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(services);
+
+        _services = services;
+
+        InitializeComponent();
+        DataContext = viewModel;
+        viewModel.FocusSearchRequested += OnFocusSearchRequested;
+        viewModel.OpenCreatePdfRequested += OnOpenCreatePdfRequested;
+        viewModel.OpenBatchRequested += OnOpenBatchRequested;
+        viewModel.OpenCompressionRequested += OnOpenCompressionRequested;
+    }
+
+    private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+    private void OnExitClick(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+    /// <summary>Ctrl+F: foca a caixa de busca e seleciona o que ja estava la.</summary>
+    private void OnFocusSearchRequested(object? sender, EventArgs e)
+    {
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+
+    /// <summary>
+    /// S16: abre a janela CRIAR PDF. E transient no DI — cada abertura recebe um
+    /// <c>CreatePdfViewModel</c> fresco; fechar a janela o descarta (OnClosed).
+    /// </summary>
+    private void OnOpenCreatePdfRequested(object? sender, EventArgs e)
+    {
+        var window = _services.GetRequiredService<CreatePdfWindow>();
+        window.Owner = this;
+        window.ShowDialog();
+    }
+
+    /// <summary>
+    /// S26: abre a janela de processamento em lote. Também transient no DI —
+    /// cada abertura recebe um <c>BatchViewModel</c> fresco, e fechar a janela
+    /// cancela o lote em andamento (OnClosed).
+    /// </summary>
+    private void OnOpenBatchRequested(object? sender, EventArgs e)
+    {
+        var window = _services.GetRequiredService<BatchWindow>();
+        window.Owner = this;
+        window.ShowDialog();
+    }
+
+    /// <summary>
+    /// S24: abre o diálogo de compressão do documento que está aberto.
+    /// </summary>
+    /// <remarks>
+    /// Ao contrário das outras janelas, esta precisa do <b>alvo</b>: o caminho do
+    /// arquivo e o modelo analisado. O alvo chega por método (e não pelo
+    /// construtor) porque a janela é resolvida pelo DI, e o documento só existe
+    /// depois. Sem alvo não há o que abrir — o <c>CanExecute</c> do comando já
+    /// barra o caso, e o teste aqui é a rede de segurança.
+    /// </remarks>
+    private void OnOpenCompressionRequested(object? sender, EventArgs e)
+    {
+        if (ViewModel?.AlvoDeCompressao is not { } alvo)
+        {
+            return;
+        }
+
+        var window = _services.GetRequiredService<CompressionWindow>();
+        window.Inicializar(alvo.Caminho, alvo.Modelo.Pages);
+        window.Owner = this;
+        window.ShowDialog();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.FocusSearchRequested -= OnFocusSearchRequested;
+            ViewModel.OpenCreatePdfRequested -= OnOpenCreatePdfRequested;
+            ViewModel.OpenBatchRequested -= OnOpenBatchRequested;
+            ViewModel.OpenCompressionRequested -= OnOpenCompressionRequested;
+        }
+
+        ViewModel?.Dispose();
+        base.OnClosed(e);
+    }
+}

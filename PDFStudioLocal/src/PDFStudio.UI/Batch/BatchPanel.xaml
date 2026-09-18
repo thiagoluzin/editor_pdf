@@ -1,0 +1,277 @@
+<UserControl x:Class="PDFStudio.UI.Batch.BatchPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:batch="clr-namespace:PDFStudio.UI.Batch"
+             Background="White">
+
+    <!--
+        Tela LOTE (S26). Escolher a operação, juntar arquivos, acompanhar, pausar
+        e cancelar.
+
+        Nada aqui decide nada: a lista de operações vem do BatchCatalog (com as
+        indisponíveis marcadas e explicadas), o que entra no lote vem do
+        BatchPlanner e o texto do relatório vem do BatchReport. É o que permite
+        essa tela ser fina — e uma tela fina pode estar errada sobre pouca coisa.
+    -->
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Cabeçalho -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Text="PROCESSAR EM LOTE"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       DockPanel.Dock="Left" />
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        DockPanel.Dock="Right">
+                <Button Content="Adicionar arquivos..."
+                        Command="{Binding AddFilesCommand}"
+                        Padding="12,5"
+                        Margin="0,0,6,0" />
+                <Button Content="Adicionar pasta..."
+                        Command="{Binding AddFolderCommand}"
+                        Padding="12,5"
+                        Margin="0,0,6,0" />
+                <Button Content="Limpar"
+                        Command="{Binding ClearCommand}"
+                        Padding="12,5" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Configuração -->
+        <Grid Grid.Row="1" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0"
+                       Text="Operação" VerticalAlignment="Center" Margin="0,0,8,4" />
+            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,4">
+                <ComboBox ItemsSource="{Binding Operacoes}"
+                          SelectedItem="{Binding OperacaoEscolhida}"
+                          DisplayMemberPath="Titulo"
+                          HorizontalAlignment="Left"
+                          MinWidth="240">
+                    <!--
+                        As indisponíveis ficam apagadas, com o motivo no tooltip.
+                        Oferecer uma operação que falha em TODOS os arquivos é
+                        pior que não oferecê-la: o relatório final culparia os
+                        PDFs por uma falta que é do programa.
+                    -->
+                    <ComboBox.ItemContainerStyle>
+                        <Style TargetType="ComboBoxItem">
+                            <Setter Property="ToolTip" Value="{Binding IndisponivelPorque}" />
+                            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Disponivel}" Value="False">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ComboBox.ItemContainerStyle>
+                </ComboBox>
+                <TextBlock Text="{Binding OperacaoEscolhida.Descricao}"
+                           Foreground="#666666"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           Margin="0,2,0,0" />
+            </StackPanel>
+
+            <!-- Senha: só para a proteção. -->
+            <TextBlock Grid.Row="1" Grid.Column="0"
+                       Text="Senha"
+                       VerticalAlignment="Center"
+                       Margin="0,0,8,4"
+                       Visibility="{Binding ExigeSenha,
+                                    Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <PasswordBox x:Name="CaixaSenha"
+                         Grid.Row="1" Grid.Column="1"
+                         HorizontalAlignment="Left"
+                         MinWidth="240"
+                         Margin="0,0,0,4"
+                         PasswordChanged="OnPasswordChanged"
+                         Visibility="{Binding ExigeSenha,
+                                      Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <!-- Perfil de compressão: só para comprimir. -->
+            <TextBlock Grid.Row="2" Grid.Column="0"
+                       Text="Qualidade"
+                       VerticalAlignment="Center"
+                       Margin="0,0,8,4"
+                       Visibility="{Binding ExigePerfil,
+                                    Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <StackPanel Grid.Row="2" Grid.Column="1"
+                        Margin="0,0,0,4"
+                        Visibility="{Binding ExigePerfil,
+                                     Converter={StaticResource BooleanToVisibilityConverter}}">
+                <ComboBox ItemsSource="{Binding Perfis}"
+                          SelectedItem="{Binding Perfil}"
+                          HorizontalAlignment="Left"
+                          MinWidth="240" />
+                <!--
+                    O perfil que degrada exige confirmação explícita (S24). Aplicá-lo
+                    a cem arquivos sem que ninguém tenha dito "eu sei que piora a
+                    imagem" é a forma mais rápida de estragar um acervo de uma vez.
+                -->
+                <CheckBox Content="Entendo que este perfil piora a qualidade das imagens"
+                          IsChecked="{Binding AvisoDeDegradacaoAceito}"
+                          Foreground="#8A6D00"
+                          Margin="0,4,0,0"
+                          Visibility="{Binding ExigeAvisoDeDegradacao,
+                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
+            </StackPanel>
+
+            <!-- Pasta de saída: por padrão, ao lado do original com sufixo. -->
+            <TextBlock Grid.Row="3" Grid.Column="0"
+                       Text="Saída" VerticalAlignment="Center" Margin="0,0,8,4" />
+            <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,0,0,4">
+                <CheckBox Content="Gravar numa pasta separada"
+                          IsChecked="{Binding UsarPastaDeSaida}" />
+                <DockPanel Margin="0,4,0,0"
+                           Visibility="{Binding UsarPastaDeSaida,
+                                        Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Button Content="Escolher pasta..."
+                            Command="{Binding BrowseOutputCommand}"
+                            Padding="10,3"
+                            Margin="6,0,0,0"
+                            DockPanel.Dock="Right" />
+                    <TextBox Text="{Binding PastaSaida, Mode=OneWay}"
+                             IsReadOnly="True"
+                             VerticalAlignment="Center" />
+                </DockPanel>
+            </StackPanel>
+
+            <TextBlock Grid.Row="4" Grid.Column="0"
+                       Text="Em paralelo" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBox Grid.Row="4" Grid.Column="1"
+                     Text="{Binding Paralelismo, UpdateSourceTrigger=PropertyChanged}"
+                     HorizontalAlignment="Left"
+                     Width="60"
+                     ToolTip="Quantos arquivos ao mesmo tempo. Zero volta ao padrão: metade dos núcleos." />
+        </Grid>
+
+        <!-- Lista -->
+        <Border Grid.Row="2"
+                BorderBrush="#D0D0D0"
+                BorderThickness="1"
+                AllowDrop="True"
+                DragOver="OnDragOver"
+                Drop="OnDrop">
+            <ListBox ItemsSource="{Binding Arquivos}"
+                     SelectionMode="Extended"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     ScrollViewer.CanContentScroll="True"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     HorizontalContentAlignment="Stretch"
+                     BorderThickness="0">
+
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="4" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
+
+                <ListBox.ItemTemplate>
+                    <DataTemplate DataType="{x:Type batch:BatchFileItem}">
+                        <DockPanel>
+                            <Button Content="✕"
+                                    Command="{Binding DataContext.RemoveCommand,
+                                              RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                    CommandParameter="{Binding}"
+                                    Width="24" Padding="0"
+                                    DockPanel.Dock="Right"
+                                    ToolTip="Remover" />
+                            <TextBlock Text="{Binding FileName}" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+
+        <!-- Progresso e ações -->
+        <StackPanel Grid.Row="3" Margin="0,8,0,0">
+            <ProgressBar Value="{Binding Current, Mode=OneWay}"
+                         Maximum="{Binding Total, Mode=OneWay}"
+                         Height="6"
+                         Visibility="{Binding IsBusy,
+                                      Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <TextBlock Text="{Binding StatusText}"
+                       Margin="0,4,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="#404040" />
+
+            <!-- O impedimento fica ao lado do botão que ele bloqueia. -->
+            <TextBlock Text="{Binding Aviso}"
+                       Margin="0,4,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="#C00000">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Aviso}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="EXECUTAR"
+                        Command="{Binding RunCommand}"
+                        Padding="16,6"
+                        FontWeight="SemiBold"
+                        Margin="0,0,6,0" />
+                <Button Content="{Binding TextoDoBotaoDePausa}"
+                        Command="{Binding PauseCommand}"
+                        Padding="12,6"
+                        Margin="0,0,6,0" />
+                <Button Content="Cancelar"
+                        Command="{Binding CancelCommand}"
+                        Padding="12,6" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Relatório -->
+        <TextBox Grid.Row="4"
+                 Text="{Binding Report, Mode=OneWay}"
+                 Margin="0,8,0,0"
+                 MaxHeight="140"
+                 IsReadOnly="True"
+                 TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto"
+                 AcceptsReturn="True"
+                 FontFamily="Consolas"
+                 FontSize="11">
+            <TextBox.Style>
+                <Style TargetType="TextBox">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Report}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBox.Style>
+        </TextBox>
+    </Grid>
+</UserControl>

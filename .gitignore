@@ -1,0 +1,37 @@
+# Build
+bin/
+obj/
+artifacts/
+.vs/
+*.user
+*.suo
+*.userprefs
+
+# Projeto temporario do compilador de XAML (WPF). Nasce ao lado do .csproj e
+# normalmente e apagado no fim do build — quando o build e interrompido ele fica,
+# e aparecia como arquivo novo de 38 KB a cada `git status`.
+*_wpftmp.csproj
+
+# Nativos e modelos (obtidos por tools/fetch-native.ps1)
+native/
+models/
+
+# Workspace de edicao (documentos do usuario)
+workspace/
+
+# Workspace do agente
+.workbuddy-ai/
+
+# Lixos comuns
+Thumbs.db
+desktop.ini
+*.tmp
+
+# Logs locais de scripts de ferramentas
+**/tools/_*
+
+# Lixo criado por ferramentas que nao expandem variaveis de ambiente
+/%ProgramData%/
+
+# Repositorio danificado em 2026-09-18 (guardado para possivel recuperacao)
+.git-quebrado-20260918/

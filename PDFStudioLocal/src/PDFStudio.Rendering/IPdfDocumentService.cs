@@ -1,0 +1,19 @@
+namespace PDFStudio.Rendering;
+
+/// <summary>
+/// Abertura de documentos PDF. E a porta de entrada de toda a cadeia nativa:
+/// se este servico funciona, PDFium, build e resolucao de binario funcionam.
+/// </summary>
+public interface IPdfDocumentService
+{
+    /// <summary>
+    /// Abre um PDF local.
+    /// </summary>
+    /// <param name="path">Caminho completo do arquivo.</param>
+    /// <param name="password">Senha, quando o documento for protegido.</param>
+    /// <exception cref="FileNotFoundException">Arquivo inexistente.</exception>
+    /// <exception cref="PDFStudio.Core.Pdf.PdfPasswordException">Protegido por senha.</exception>
+    /// <exception cref="PDFStudio.Core.Pdf.PdfCorruptedException">PDF invalido.</exception>
+    /// <exception cref="PDFStudio.Core.Pdf.PdfUnsupportedException">Recurso nao suportado.</exception>
+    IPdfDocument Open(string path, string? password = null);
+}

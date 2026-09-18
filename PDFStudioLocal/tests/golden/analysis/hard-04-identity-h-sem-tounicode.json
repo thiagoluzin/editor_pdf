@@ -1,0 +1,144 @@
+{
+  "file": "hard-04-identity-h-sem-tounicode.pdf",
+  "pages": 1,
+  "pdfVersion": 1.7,
+  "encrypted": false,
+  "diagnostics": [],
+  "pageModels": [
+    {
+      "index": 0,
+      "widthPt": 595,
+      "heightPt": 842,
+      "rotation": 0,
+      "mediaBox": {
+        "left": 0,
+        "bottom": 0,
+        "width": 595,
+        "height": 842
+      },
+      "resources": {
+        "inherited": false,
+        "inheritanceDepth": 0,
+        "fonts": [
+          {
+            "resourceName": "F0",
+            "baseFont": "ABCDEF\u002BSourceHanSans",
+            "subtype": "Type0",
+            "encoding": "Identity-H",
+            "toUnicode": false,
+            "subset": true,
+            "embedded": false,
+            "embeddedFile": null,
+            "standard14": false,
+            "weight": 400,
+            "italic": false
+          },
+          {
+            "resourceName": "F1",
+            "baseFont": "Helvetica",
+            "subtype": "Type1",
+            "encoding": "WinAnsiEncoding",
+            "toUnicode": false,
+            "subset": false,
+            "embedded": false,
+            "embeddedFile": null,
+            "standard14": true,
+            "weight": 400,
+            "italic": false
+          }
+        ],
+        "xobjects": []
+      },
+      "contentStreams": [
+        "p0/c0"
+      ],
+      "texts": [
+        {
+          "id": "p0/t1",
+          "operator": "[23..45)",
+          "text": "",
+          "currentText": "",
+          "bounds": {
+            "left": 60,
+            "bottom": 695.2,
+            "width": 96,
+            "height": 26.399999999999977
+          },
+          "matrix": "[24 0 0 24 60 700]",
+          "resourceName": "F0",
+          "baseFont": "ABCDEF\u002BSourceHanSans",
+          "subtype": "Type0",
+          "encoding": "Identity-H",
+          "toUnicode": false,
+          "fontSize": 24,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 4,
+          "confidence": 0,
+          "confidenceReason": "cid-sem-tounicode",
+          "capability": "Unknown"
+        },
+        {
+          "id": "p0/t2",
+          "operator": "[71..119)",
+          "text": "Controle WinAnsi - nao confundir com o CID",
+          "currentText": "Controle WinAnsi - nao confundir com o CID",
+          "bounds": {
+            "left": 60.616,
+            "bottom": 619.734,
+            "width": 274.1339999999999,
+            "height": 14.265999999999963
+          },
+          "matrix": "[14 0 0 14 60 620]",
+          "resourceName": "F1",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 14,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 42,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        }
+      ],
+      "images": [],
+      "paths": [],
+      "diagnostics": [
+        {
+          "severity": "Warning",
+          "code": "cid-sem-tounicode",
+          "message": "Fonte CID /F0 (Identity-H) sem /ToUnicode: o texto nao pode ser lido.",
+          "page": 0,
+          "context": "ABCDEF\u002BSourceHanSans"
+        }
+      ]
+    }
+  ]
+}

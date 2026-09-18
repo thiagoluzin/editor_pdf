@@ -1,0 +1,266 @@
+﻿<Window x:Class="PDFStudio.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
+        Title="PDF Studio Local"
+        Height="760" Width="1180"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource ShellBackgroundBrush}">
+
+    <Window.InputBindings>
+        <KeyBinding Key="O" Modifiers="Ctrl" Command="{Binding OpenCommand}" />
+        <!-- Navegacao por teclado (S05): pagina inteira, nao pixel. -->
+        <KeyBinding Key="Next" Command="{Binding NextPageCommand}" />
+        <KeyBinding Key="Prior" Command="{Binding PreviousPageCommand}" />
+        <KeyBinding Key="Home" Command="{Binding FirstPageCommand}" />
+        <KeyBinding Key="End" Command="{Binding LastPageCommand}" />
+        <!-- Busca e selecao (S06). -->
+        <KeyBinding Key="F" Modifiers="Ctrl" Command="{Binding FocusSearchCommand}" />
+        <KeyBinding Key="C" Modifiers="Ctrl" Command="{Binding CopyCommand}" />
+        <!-- Undo/redo (S10). Wired na pilha; a S11 empilha comandos. -->
+        <KeyBinding Key="Z" Modifiers="Ctrl" Command="{Binding UndoCommand}" />
+        <KeyBinding Key="Y" Modifiers="Ctrl" Command="{Binding RedoCommand}" />
+        <!-- Salvar (S12b): grava as edicoes no PDF. -->
+        <KeyBinding Key="S" Modifiers="Ctrl" Command="{Binding SaveCommand}" />
+        <!-- Diagnostico por pagina (S08). -->
+        <KeyBinding Key="F8" Command="{Binding ToggleDiagnosticsCommand}" />
+
+        <!-- Esc limpa a selecao de objeto (S09). Global de proposito: precisa
+             funcionar tambem com o foco no painel de propriedades. O Tab NAO
+             fica aqui — ele e tratado no controle do viewer, senao roubaria o
+             Tab dos campos do painel (armadilha nº 4). -->
+        <KeyBinding Key="Escape" Command="{Binding ClearObjectSelectionCommand}" />
+    </Window.InputBindings>
+
+    <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="Arquivo">
+                <MenuItem Header="Abrir..." InputGestureText="Ctrl+O" Command="{Binding OpenCommand}" />
+                <MenuItem Header="Salvar" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
+                <MenuItem Header="Salvar como..." Command="{Binding SaveAsCommand}" />
+                <Separator />
+                <MenuItem Header="Sair" InputGestureText="Alt+F4" Click="OnExitClick" />
+            </MenuItem>
+            <MenuItem Header="Editar" IsEnabled="False">
+                <MenuItem Header="Desfazer" InputGestureText="Ctrl+Z" />
+                <MenuItem Header="Refazer" InputGestureText="Ctrl+Y" />
+            </MenuItem>
+            <MenuItem Header="Exibir" IsEnabled="{Binding HasDocument}">
+                <MenuItem Header="Ajustar a largura" Command="{Binding FitWidthCommand}" />
+                <MenuItem Header="Ajustar a pagina" Command="{Binding FitPageCommand}" />
+                <Separator />
+                <MenuItem Header="Ampliar" Command="{Binding ZoomInCommand}" />
+                <MenuItem Header="Reduzir" Command="{Binding ZoomOutCommand}" />
+                <Separator />
+                <!-- Diagnostico por pagina (S08): mesma janela, sem dialogo extra. -->
+                <MenuItem Header="Diagnóstico por página" InputGestureText="F8"
+                          Command="{Binding ToggleDiagnosticsCommand}" />
+            </MenuItem>
+            <MenuItem Header="Documento" IsEnabled="False" />
+            <MenuItem Header="Criar PDF..." Command="{Binding CreatePdfCommand}" />
+            <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
+            <!-- S24: só vale com o documento analisado (AlvoDeCompressao). -->
+            <MenuItem Header="Comprimir..." Command="{Binding CompressCommand}" />
+            <MenuItem Header="Ferramentas" IsEnabled="False" />
+        </Menu>
+
+        <!-- S25: faixa de documento assinado. Fica ENTRE o menu e o conteudo, e
+             nao em cima dele: um aviso que cobre a pagina seria fechado por
+             reflexo e ninguem leria. O texto vem do motor (SignatureInfo.Faixa)
+             e some sozinho quando o arquivo nao e assinado. -->
+        <Border DockPanel.Dock="Top"
+                Background="#FFF3CD"
+                BorderBrush="#E0A800"
+                BorderThickness="0,0,0,1"
+                Padding="10,6"
+                Visibility="{Binding TemAssinatura,
+                             Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock Text="{Binding FaixaAssinatura}"
+                       FontWeight="SemiBold"
+                       Foreground="#6B5200"
+                       HorizontalAlignment="Center" />
+        </Border>
+
+        <ToolBarTray DockPanel.Dock="Top" IsLocked="True">
+            <ToolBar>
+                <Button Content="Abrir" Command="{Binding OpenCommand}" Padding="8,2" />
+                <Separator />
+                <Button Content="-" Command="{Binding ZoomOutCommand}" Width="26"
+                        IsEnabled="{Binding HasDocument}" />
+                <ComboBox Width="76" Margin="2,0"
+                          IsEditable="False"
+                          ItemsSource="{Binding ZoomPresets}"
+                          SelectedItem="{Binding SelectedZoomPreset, Mode=OneWay}"
+                          IsEnabled="{Binding HasDocument}" />
+                <Button Content="+" Command="{Binding ZoomInCommand}" Width="26"
+                        IsEnabled="{Binding HasDocument}" />
+                <Separator />
+                <Button Content="Ajustar a largura" Command="{Binding FitWidthCommand}"
+                        IsEnabled="{Binding HasDocument}" Padding="8,2" />
+                <Button Content="Ajustar a pagina" Command="{Binding FitPageCommand}"
+                        IsEnabled="{Binding HasDocument}" Padding="8,2" />
+                <Separator />
+                <!--
+                    Busca (S06). O Enter dispara a busca; Shift+Enter volta uma
+                    ocorrencia. Os atalhos ficam no TextBox porque a janela
+                    tambem usa Enter para a navegacao por pagina.
+                -->
+                <TextBlock Text="Buscar:" Margin="6,0,4,0" VerticalAlignment="Center" />
+                <TextBox x:Name="SearchBox"
+                         Width="180"
+                         VerticalContentAlignment="Center"
+                         IsEnabled="{Binding HasDocument}"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
+                    <TextBox.InputBindings>
+                        <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
+                        <KeyBinding Key="Enter" Modifiers="Shift" Command="{Binding PreviousMatchCommand}" />
+                    </TextBox.InputBindings>
+                </TextBox>
+                <Button Content="&lt;" Width="26" ToolTip="Ocorrência anterior (Shift+Enter)"
+                        Command="{Binding PreviousMatchCommand}" />
+                <Button Content="&gt;" Width="26" ToolTip="Próxima ocorrência (Enter)"
+                        Command="{Binding NextMatchCommand}" />
+                <TextBlock Text="{Binding MatchSummary}"
+                           MinWidth="130"
+                           Margin="6,0,0,0"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource ShellForegroundBrush}" />
+                <Separator />
+                <!--
+                    Modo "Editar PDF" (S09). O toggle liga o overlay de objetos e
+                    o inspetor; nao edita nada ainda (edicao de texto e a S11).
+                -->
+                <ToggleButton x:Name="EditModeToggle"
+                              Content="Editar PDF"
+                              Padding="8,2"
+                              IsEnabled="{Binding HasDocument}"
+                              IsChecked="{Binding Viewer.IsEditMode, Mode=TwoWay}"
+                              ToolTip="Mostra o contorno de cada objeto de texto e o inspetor de propriedades (Tab navega, Esc limpa)." />
+                <!--
+                    Modo "Inserir texto" (S11d). E um SEGUNDO modo, e nao uma
+                    variacao do "Editar PDF": aqui um ARRASTO cria um bloco que
+                    ainda nao existe, enquanto la um clique seleciona um que ja
+                    existe.
+
+                    (S14d) Os dois modos de insercao — texto e imagem — sao
+                    MUTUAMENTE EXCLUSIVOS: os dois usam o botao esquerdo e a
+                    mesma borracha, entao o roteamento nao tem como adivinhar a
+                    qual deles o arrasto pertence. Armar um desarma o outro. O
+                    que o arrasto NAO dispensa e o modo "Editar PDF": e ele que
+                    hospeda o overlay e o inspetor.
+                -->
+                <ToggleButton x:Name="InsertModeToggle"
+                              Content="Inserir texto"
+                              Padding="8,2"
+                              IsEnabled="{Binding HasDocument}"
+                              IsChecked="{Binding Viewer.IsInsertMode, Mode=TwoWay}"
+                              ToolTip="Arraste uma caixa sobre a página para criar um bloco de texto novo. Esc cancela o gesto." />
+                <!--
+                    Modo "Inserir imagem" (S14d). Mesmo desenho do "Inserir
+                    texto": arrastar define a caixa e, ao soltar, o dialogo de
+                    arquivo traz a imagem. Armar este modo liga o "Editar PDF"
+                    junto, porque e la que o bloco novo aparece.
+                -->
+                <ToggleButton x:Name="InsertImageModeToggle"
+                              Content="Inserir imagem"
+                              Padding="8,2"
+                              IsEnabled="{Binding HasDocument}"
+                              IsChecked="{Binding Viewer.IsImageInsertMode, Mode=TwoWay}"
+                              ToolTip="Arraste uma caixa sobre a página e escolha o arquivo da imagem. Esc cancela o gesto." />
+            </ToolBar>
+        </ToolBarTray>
+
+        <!--
+            Ordem importa: o DockPanel doca os filhos na ordem em que aparecem e
+            o ULTIMO filho sempre preenche o que sobrar (LastChildFill=true por
+            padrao), ignorando o Dock dele. A barra de status tem que vir ANTES
+            do Grid que preenche; com ela por ultimo o Grid ficava com todo o
+            espaco e a barra sumia (altura zero). Ficou assim desde a S02 e so
+            foi notado na S08, quando a barra passou a ter conteudo obrigatorio.
+        -->
+        <StatusBar DockPanel.Dock="Bottom" Style="{StaticResource ShellStatusBarStyle}">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusText}" />
+            </StatusBarItem>
+            <Separator />
+            <StatusBarItem Visibility="{Binding HasDocument,
+                                        Converter={StaticResource BooleanToVisibilityConverter}}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Ir para:" Margin="0,0,4,0" VerticalAlignment="Center" />
+                    <TextBox Width="52"
+                             VerticalContentAlignment="Center"
+                             Text="{Binding TargetPage, UpdateSourceTrigger=PropertyChanged}">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Command="{Binding GoToPageCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                </StackPanel>
+            </StatusBarItem>
+        </StatusBar>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="146" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Miniaturas (S05). -->
+            <viewing:ThumbnailsPanel Grid.Column="0"
+                                     DataContext="{Binding Thumbnails}"
+                                     Visibility="{Binding HasDocument,
+                                                  Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <GridSplitter Grid.Column="1" Width="3" HorizontalAlignment="Center"
+                          Background="{StaticResource ShellBorderBrush}"
+                          Visibility="{Binding HasDocument,
+                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <TextBlock Grid.Column="2"
+                       Text="Nenhum documento aberto"
+                       Style="{StaticResource EmptyStateTextStyle}"
+                       Visibility="{Binding HasDocument,
+                                    Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+
+            <viewing:PdfViewerControl Grid.Column="2"
+                                      DataContext="{Binding Viewer}"
+                                      Visibility="{Binding HasDocument,
+                                                   Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <!-- Diagnostico por pagina (S08), alternado com F8. A coluna e Auto:
+                 quando o painel esta colapsado, ela nao ocupa espaco. -->
+            <viewing:PageDiagnosticsPanel Grid.Column="3"
+                                          Width="320"
+                                          DataContext="{Binding Diagnostics}"
+                                          Visibility="{Binding DataContext.IsDiagnosticsVisible,
+                                                       RelativeSource={RelativeSource AncestorType={x:Type Window}},
+                                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <!-- Inspetor de propriedades do objeto (S09). Coluna propria para
+                 poder conviver com o diagnostico do F8. So aparece no modo
+                 "Editar PDF" — fora dele nao ha objeto selecionado para mostrar. -->
+            <viewing:ObjectInspectorPanel Grid.Column="4"
+                                          Width="300"
+                                          DataContext="{Binding Viewer}"
+                                          Visibility="{Binding IsEditMode,
+                                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <!-- Painel do bloco de texto novo (S11d). Coluna propria para
+                 conviver com o inspetor do modo edicao: o modo "Inserir texto"
+                 nao desliga o "Editar PDF" (S14d — o que e mutuamente exclusivo
+                 e o par texto/imagem, nao o par insercao/edicao). A
+                 visibilidade e lida na janela (o DataContext do painel e o
+                 ViewModel dele, nao o do viewer). -->
+            <viewing:InsertTextPanel Grid.Column="5"
+                                     Width="300"
+                                     DataContext="{Binding Viewer.Insertion}"
+                                     Visibility="{Binding DataContext.Viewer.IsInsertMode,
+                                                  RelativeSource={RelativeSource AncestorType={x:Type Window}},
+                                                  Converter={StaticResource BooleanToVisibilityConverter}}" />
+        </Grid>
+
+    </DockPanel>
+</Window>

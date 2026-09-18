@@ -1,0 +1,211 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace PDFStudio.Core.Editing.Commands;
+
+/// <summary>
+/// Base dos comandos de pagina: memento da <see cref="PageSequence"/> inteira.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>S15.</b> As cinco operacoes de pagina tem a mesma forma — capturam o
+/// estado no construtor, aplicam em <c>Execute</c> e devolvem o retrato em
+/// <c>Undo</c>. O retrato e a <b>sequencia inteira</b>, nao o inverso da
+/// operacao: o undo de um <c>Move</c> tem de devolver a ordem exata, e
+/// recalcular "o inverso do movimento" e exatamente o replay inverso que a
+/// armadilha 1 da S10 proibe.
+/// </para>
+/// <para>
+/// Nenhum deles coalesce. Diferente de digitar texto, cada gesto de pagina e
+/// discreto e intencional — juntar dois <c>Move</c> faria o <c>Ctrl+Z</c>
+/// pular uma operacao que o usuario viu acontecer.
+/// </para>
+/// </remarks>
+public abstract class PageCommandBase : ICommand
+{
+    protected PageCommandBase(PageSequence sequence)
+    {
+        ArgumentNullException.ThrowIfNull(sequence);
+        Sequence = sequence;
+        Before = sequence.Snapshot();
+    }
+
+    protected PageSequence Sequence { get; }
+
+    protected IReadOnlyList<PageEntry> Before { get; }
+
+    public abstract string Description { get; }
+
+    public abstract void Execute();
+
+    public void Undo() => Sequence.Restore(Before);
+
+    public abstract CommandRecord Serialize();
+
+    protected CommandRecord Record(string objectHash, object payload) => new(
+        CommandRecordConstants.CurrentVersion,
+        DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+        GetType().FullName!,
+        objectHash,
+        JsonSerializer.Serialize(payload, CommandJson.Options));
+}
+
+/// <summary>Gira paginas em passos de 90°, acumulando a rotacao.</summary>
+/// <remarks>
+/// A rotacao <b>efetiva</b> e a do arquivo mais o delta; gravar so o delta e o
+/// que faz "girar 4 vezes" voltar ao dicionario original (armadilha 3 da S15).
+/// </remarks>
+public sealed class RotatePageCommand : PageCommandBase
+{
+    private readonly IReadOnlyList<int> _ids;
+    private readonly int _quarters;
+
+    public RotatePageCommand(PageSequence sequence, IEnumerable<int> ids, int quarters)
+        : base(sequence)
+    {
+        _ids = ids?.ToList() ?? throw new ArgumentNullException(nameof(ids));
+        if (_ids.Count == 0)
+        {
+            throw new ArgumentException("Nenhuma pagina para girar.", nameof(ids));
+        }
+
+        _quarters = quarters % 4;
+    }
+
+    public int Quarters => _quarters;
+
+    public override string Description =>
+        $"Girar {_ids.Count} pagina(s) {_quarters * 90}°";
+
+    public override void Execute() => Sequence.ApplyRotate(_ids, _quarters);
+
+    public override CommandRecord Serialize() =>
+        Record(string.Join(',', _ids), new Payload(_ids, _quarters));
+
+    private sealed record Payload(IReadOnlyList<int> Ids, int Quarters);
+}
+
+/// <summary>Exclui paginas (marcando, nao removendo — o undo devolve a posicao).</summary>
+public sealed class DeletePageCommand : PageCommandBase
+{
+    private readonly IReadOnlyList<int> _ids;
+
+    public DeletePageCommand(PageSequence sequence, IEnumerable<int> ids)
+        : base(sequence)
+    {
+        _ids = ids?.ToList() ?? throw new ArgumentNullException(nameof(ids));
+        if (_ids.Count == 0)
+        {
+            throw new ArgumentException("Nenhuma pagina para excluir.", nameof(ids));
+        }
+    }
+
+    public override string Description =>
+        _ids.Count == 1 ? "Excluir 1 pagina" : $"Excluir {_ids.Count} paginas";
+
+    public override void Execute() => Sequence.ApplyDelete(_ids);
+
+    public override CommandRecord Serialize() =>
+        Record(string.Join(',', _ids), new Payload(_ids));
+
+    private sealed record Payload(IReadOnlyList<int> Ids);
+}
+
+/// <summary>Move uma pagina (ou o conjunto selecionado) para outra posicao.</summary>
+/// <remarks>
+/// <b>Armadilha nº 11 da S15.</b> Com selecao multipla o arrasto move o
+/// <b>conjunto</b> mantendo a ordem relativa — nao so o item agarrado. O
+/// conjunto e passado pronto: quem decide a ordem relativa e a UI, que ja a tem.
+/// </remarks>
+public sealed class MovePageCommand : PageCommandBase
+{
+    private readonly IReadOnlyList<int> _orderedIds;
+    private readonly int _targetVisibleIndex;
+
+    public MovePageCommand(PageSequence sequence, IEnumerable<int> orderedIds, int targetVisibleIndex)
+        : base(sequence)
+    {
+        _orderedIds = orderedIds?.ToList() ?? throw new ArgumentNullException(nameof(orderedIds));
+        if (_orderedIds.Count == 0)
+        {
+            throw new ArgumentException("Nenhuma pagina para mover.", nameof(orderedIds));
+        }
+
+        _targetVisibleIndex = Math.Max(0, targetVisibleIndex);
+    }
+
+    public override string Description =>
+        _orderedIds.Count == 1
+            ? $"Mover pagina para {_targetVisibleIndex + 1}"
+            : $"Mover {_orderedIds.Count} paginas para {_targetVisibleIndex + 1}";
+
+    public override void Execute()
+    {
+        // Insere na ordem inversa para que o conjunto chegue na ordem relativa
+        // original: cada insercao empurra as anteriores para baixo.
+        for (var i = _orderedIds.Count - 1; i >= 0; i--)
+        {
+            Sequence.ApplyMove(_orderedIds[i], _targetVisibleIndex + i);
+        }
+    }
+
+    public override CommandRecord Serialize() =>
+        Record(string.Join(',', _orderedIds), new Payload(_orderedIds, _targetVisibleIndex));
+
+    private sealed record Payload(IReadOnlyList<int> OrderedIds, int TargetVisibleIndex);
+}
+
+/// <summary>Duplica uma pagina, inserindo a copia logo depois da original.</summary>
+/// <remarks>
+/// A copia ganha <b>content stream proprio</b> na gravacao (copy-on-write,
+/// armadilha 1 da S15): compartilhar o objeto faria uma edicao de texto numa das
+/// copias aparecer nas duas.
+/// </remarks>
+public sealed class DuplicatePageCommand : PageCommandBase
+{
+    private readonly int _sourceId;
+    private int _newId;
+
+    public DuplicatePageCommand(PageSequence sequence, int sourceId)
+        : base(sequence)
+    {
+        _sourceId = sourceId;
+    }
+
+    /// <summary>Id da copia. So tem significado depois de <see cref="Execute"/>.</summary>
+    public int NewId => _newId;
+
+    public override string Description => "Duplicar pagina";
+
+    public override void Execute() => _newId = Sequence.ApplyDuplicate(_sourceId);
+
+    public override CommandRecord Serialize() =>
+        Record(_sourceId.ToString(CultureInfo.InvariantCulture), new Payload(_sourceId, _newId));
+
+    private sealed record Payload(int SourceId, int NewId);
+}
+
+/// <summary>Insere uma pagina em branco.</summary>
+public sealed class InsertBlankPageCommand : PageCommandBase
+{
+    private readonly int _afterId;
+    private int _newId;
+
+    public InsertBlankPageCommand(PageSequence sequence, int afterId)
+        : base(sequence)
+    {
+        _afterId = afterId;
+    }
+
+    /// <summary>Id da pagina nova. So tem significado depois de <see cref="Execute"/>.</summary>
+    public int NewId => _newId;
+
+    public override string Description => "Inserir pagina em branco";
+
+    public override void Execute() => _newId = Sequence.ApplyInsertBlank(_afterId);
+
+    public override CommandRecord Serialize() =>
+        Record(_afterId.ToString(CultureInfo.InvariantCulture), new Payload(_afterId, _newId));
+
+    private sealed record Payload(int AfterId, int NewId);
+}

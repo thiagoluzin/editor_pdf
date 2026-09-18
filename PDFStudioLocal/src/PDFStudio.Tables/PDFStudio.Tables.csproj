@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.Tables (S22) — a tabela ja detectada vira uma planilha de verdade.
+
+    POR QUE UM PROJETO PROPRIO, e nao dentro do LayoutEngine nem do Office:
+    a deteccao de tabela e leitura (LayoutEngine, S21) e a escrita XLSX e
+    Office (S22). O que sobra no meio — traduzir a LayoutTable em celulas
+    tipadas, com cabecalho e mesclagens — e uma transformacao de dados que nao
+    conhece nem PDF nem arquivo: so o modelo de leitura. Isolar torna o
+    conversor testavel sem OpenXML e sem nativa.
+
+    DIVISAO (nao inverter):
+      PDFStudio.LayoutEngine -> leitura: PDF vira LayoutDocument (com LayoutTable)
+      PDFStudio.Tables       -> transformacao: LayoutTable vira SpreadsheetTable
+      PDFStudio.Office       -> escrita: SpreadsheetTable vira XLSX
+
+    O namespace e PDFStudio.Tables de proposito: ja existe a classe
+    PDFStudio.Core.Editing.LayoutEngine, e o projeto PDFStudio.LayoutEngine
+    usa o namespace PDFStudio.Layout para nao colidir com ela. Tables e um nome
+    novo e livre.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Tables</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.LayoutEngine\PDFStudio.LayoutEngine.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,229 @@
+{
+  "file": "hard-05-tr3-tr7.pdf",
+  "pages": 1,
+  "pdfVersion": 1.7,
+  "encrypted": false,
+  "diagnostics": [],
+  "pageModels": [
+    {
+      "index": 0,
+      "widthPt": 595,
+      "heightPt": 842,
+      "rotation": 0,
+      "mediaBox": {
+        "left": 0,
+        "bottom": 0,
+        "width": 595,
+        "height": 842
+      },
+      "resources": {
+        "inherited": false,
+        "inheritanceDepth": 0,
+        "fonts": [
+          {
+            "resourceName": "F1",
+            "baseFont": "Helvetica",
+            "subtype": "Type1",
+            "encoding": "WinAnsiEncoding",
+            "toUnicode": false,
+            "subset": false,
+            "embedded": false,
+            "embeddedFile": null,
+            "standard14": true,
+            "weight": 400,
+            "italic": false
+          }
+        ],
+        "xobjects": []
+      },
+      "contentStreams": [
+        "p0/c0"
+      ],
+      "texts": [
+        {
+          "id": "p0/t1",
+          "operator": "[28..51)",
+          "text": "Texto visivel Tr0",
+          "currentText": "Texto visivel Tr0",
+          "bounds": {
+            "left": 60.336,
+            "bottom": 779.544,
+            "width": 173.47199999999998,
+            "height": 24.456000000000017
+          },
+          "matrix": "[24 0 0 24 60 780]",
+          "resourceName": "F1",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 24,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 17,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        },
+        {
+          "id": "p0/t2",
+          "operator": "[82..107)",
+          "text": "Texto invisivel Tr3",
+          "currentText": "Texto invisivel Tr3",
+          "bounds": {
+            "left": 60.336,
+            "bottom": 729.544,
+            "width": 192.21599999999995,
+            "height": 24.456000000000017
+          },
+          "matrix": "[24 0 0 24 60 730]",
+          "resourceName": "F1",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 24,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Invisible",
+          "invisible": true,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 19,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        },
+        {
+          "id": "p0/t3",
+          "operator": "[140..150)",
+          "text": "CLIP",
+          "currentText": "CLIP",
+          "bounds": {
+            "left": 63.168,
+            "bottom": 498.632,
+            "width": 153.64799999999997,
+            "height": 54.43199999999996
+          },
+          "matrix": "[72 0 0 72 60 500]",
+          "resourceName": "F1",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 72,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "InvisibleAndClip",
+          "invisible": true,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 4,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        },
+        {
+          "id": "p0/t4",
+          "operator": "[221..245)",
+          "text": "Depois do clipping",
+          "currentText": "Depois do clipping",
+          "bounds": {
+            "left": 61.134,
+            "bottom": 376.92,
+            "width": 112.448,
+            "height": 17.079999999999984
+          },
+          "matrix": "[14 0 0 14 60 380]",
+          "resourceName": "F1",
+          "baseFont": "Helvetica",
+          "subtype": "Type1",
+          "encoding": "WinAnsiEncoding",
+          "toUnicode": false,
+          "fontSize": 14,
+          "fontWeight": 400,
+          "fontStyle": "Normal",
+          "renderMode": "Fill",
+          "invisible": false,
+          "horizScale": 100,
+          "rise": 0,
+          "letterSpacing": 0,
+          "wordSpacing": 0,
+          "lineSpacing": 0,
+          "writingMode": "Horizontal",
+          "alignment": "Unknown",
+          "fill": "#000000",
+          "stroke": "#000000",
+          "streamId": "p0/c0",
+          "letters": 18,
+          "confidence": 1,
+          "confidenceReason": null,
+          "capability": "Native"
+        }
+      ],
+      "images": [],
+      "paths": [
+        {
+          "id": "p0/v0",
+          "bounds": {
+            "left": 40,
+            "bottom": 460,
+            "width": 500,
+            "height": 140
+          },
+          "filled": true,
+          "stroked": false,
+          "clipping": false,
+          "fill": "#D94040",
+          "stroke": "#000000",
+          "lineWidth": 0,
+          "segments": 5
+        }
+      ],
+      "diagnostics": [
+        {
+          "severity": "Info",
+          "code": "texto-invisivel",
+          "message": "Texto invisivel (Tr 3); existe no arquivo mas nao aparece na pagina.",
+          "page": 0,
+          "context": "p0/c0@[82..107)"
+        },
+        {
+          "severity": "Info",
+          "code": "texto-invisivel",
+          "message": "Texto invisivel (Tr 7); existe no arquivo mas nao aparece na pagina.",
+          "page": 0,
+          "context": "p0/c0@[140..150)"
+        }
+      ]
+    }
+  ]
+}

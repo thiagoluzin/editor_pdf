@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.LayoutEngine (S21) — o PDF vira um modelo de LAYOUT (leitura pura).
+
+    POR QUE UM PROJETO PROPRIO, e nao codigo dentro do Core:
+    ler um PDF e decidir o que e paragrafo, o que e titulo, o que e tabela e o que
+    e cabecalho nao e trabalho do Core, que existe para decidir EDICAO. E nao e
+    trabalho da Analysis, que descreve objetos — aqui a pergunta e outra: como
+    esses objetos se agrupam em texto legivel. Entao a responsabilidade fica aqui,
+    num projeto folha, igual ao que a S18 fez com o ImageEngine, a S19 com o OCR e
+    a S20 com o ScannedEdit.
+
+    DIVISAO DE RESPONSABILIDADE (nao inverter):
+      DocumentModel          -> o que o PDF tem (objetos, caixas, fontes, cores)
+      PDFStudio.LayoutEngine -> leitura: linhas, colunas, paragrafos, titulos,
+                                tabelas, cabecalho/rodape (o PDF NAO e alterado)
+      PDFStudio.Office       -> escrita: o LayoutDocument vira DOCX
+
+    O QUE NAO ENTRA AQUI: nenhum pixel e nenhum formato de arquivo de saida. Nao
+    ha referencia ao Open XML SDK nem ao PDFium: este projeto e codigo gerenciado
+    puro, e da para testar a leitura inteira sem carregar uma DLL nativa.
+
+    POR QUE O NAMESPACE E `PDFStudio.Layout` E NAO `PDFStudio.LayoutEngine`
+    (segunda vez no projeto, ver S18/ImageEngine):
+    ja existe a CLASSE `PDFStudio.Core.Editing.LayoutEngine` (S13, o reflow de
+    nivel 2). Um namespace `PDFStudio.LayoutEngine` fica visivel como membro de
+    `PDFStudio` e, para quem escreve `LayoutEngine` dentro de um namespace que
+    comeca com `PDFStudio` (todo o codigo de teste), o namespace ANCESTRAL vence
+    o `using` da unidade de compilacao. Resultado: 14 erros CS0234 em
+    `LayoutEngine.Reflow` num codigo que nao mudou uma linha — o compilador
+    passou a achar o namespace em vez da classe. O projeto ja tinha resolvido
+    isso com `PDFStudio.ImageEngine` -> namespace `PDFStudio.Imaging`; aqui o
+    mesmo remedio: o nome do PROJETO continua `PDFStudio.LayoutEngine`, o
+    namespace e `PDFStudio.Layout`.
+
+    Nenhuma chamada de rede, nenhum modelo.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Layout</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
+  </ItemGroup>
+
+</Project>

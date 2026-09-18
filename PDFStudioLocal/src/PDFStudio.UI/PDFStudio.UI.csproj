@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Controles WPF, overlays de edicao, conversores e temas.
+    Nenhuma logica de negocio: View -> ViewModel -> Service.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>PDFStudio.UI</RootNamespace>
+    <!-- Copia direta do buffer do PDFium para o WriteableBitmap: sem unsafe
+         seria preciso um array temporario de varios MB por pagina. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <!-- O viewer converte SKBitmap (render) em BitmapSource (WPF). -->
+    <ProjectReference Include="..\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
+    <!-- Selecao de texto e busca dependem do extrator e do indice. -->
+    <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
+    <ProjectReference Include="..\PDFStudio.Storage\PDFStudio.Storage.csproj" />
+    <!-- S18: preview antes/depois do pre-processamento de imagem. -->
+    <ProjectReference Include="..\PDFStudio.ImageEngine\PDFStudio.ImageEngine.csproj" />
+    <!-- S26: a tela Lote. A UI recebe o PEDIDO (BatchRequest), a lista de
+         operacoes (BatchCatalog) e o relatorio (BatchReport) — nunca o motor de
+         protecao: quem sabe proteger e o aplicativo, via IBatchOperationFactory. -->
+    <ProjectReference Include="..\PDFStudio.Batch\PDFStudio.Batch.csproj" />
+    <!-- Os perfis de compressao aparecem no seletor da tela Lote. -->
+    <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+  </ItemGroup>
+
+</Project>

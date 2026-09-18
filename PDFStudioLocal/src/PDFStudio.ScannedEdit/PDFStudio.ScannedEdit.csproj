@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.ScannedEdit (S20) — edição de página escaneada por reconstrução de
+    região: o texto novo entra na FOTO, o resto da imagem fica intacto.
+
+    POR QUE UM PROJETO PRÓPRIO, e não código dentro do Core:
+    esta é a única sessão que precisa de OpenCV (máscara + inpaint) E do Core ao
+    mesmo tempo (writer incremental, camada pesquisável, ReplaceImageCommand).
+    Se a reconstrução morasse em `PDFStudio.Core`, o Core passaria a referenciar
+    `PDFStudio.ImageEngine` e o OpenCV nativo (opencv_world4.dll, dezenas de MB)
+    entraria por tabela em Analysis, Storage e UI — que não têm nada a ver com
+    imagem. O caminho inverso também não serve: o Core não pode depender de
+    OpenCV. Então a dependência fica aqui, num projeto folha, igual ao que a S18
+    fez com o ImageEngine e a S19 com o OCR.
+
+    DIVISÃO DE RESPONSABILIDADE (não inverter):
+      ImageEngine  -> passos puros de imagem (máscara, reconstrução do fundo)
+      Core         -> decisão de edição e escrita incremental (o PDF nunca é
+                      reescrito; a imagem é trocada redefinindo o XObject)
+      ScannedEdit  -> orquestra os dois: pixels da região + plano de gravação
+
+    Nenhuma chamada de rede, nenhum modelo: SkiaSharp para desenhar o texto novo
+    e OpenCV para reconstruir o fundo.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.ScannedEdit</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.152.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.152.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.ImageEngine\PDFStudio.ImageEngine.csproj" />
+  </ItemGroup>
+
+</Project>

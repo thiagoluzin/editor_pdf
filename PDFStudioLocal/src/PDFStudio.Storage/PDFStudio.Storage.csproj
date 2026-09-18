@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Persistencia de dados derivados (indices de busca, caches).
+    Nao guarda PDFs: o original sempre fica em disco, conforme o contrato §2.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Storage</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+  </ItemGroup>
+
+  <!-- SQLitePCLRaw.lib.e_sqlite3 vem por dependencia transitiva com aviso de
+       vulnerabilidade conhecido (GHSA-2m69-gcr7-jv3q). Suprimimos no escopo
+       do projeto ate a versao corrigida subir com o Microsoft.Data.Sqlite. -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);NU1903</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+  </ItemGroup>
+
+</Project>

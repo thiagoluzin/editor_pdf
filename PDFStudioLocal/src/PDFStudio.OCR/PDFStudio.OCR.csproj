@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.OCR (S19) — reconhecimento optico 100% local.
+
+    Nada aqui fala com a rede: os modelos .onnx ficam em models/ocr/ (fora do
+    git — ver DEPENDENCIAS.md para origem, versao, licenca e hashes) e a
+    inferencia roda no processo, em CPU.
+
+    Depende do PDFStudio.ImageEngine (S18) porque a pagina escaneada chega
+    suja (inclinada, ruidosa, sombreada) e o reconhecedor so presta com
+    pre-processamento; o wrapper OpenCV ja esta la e nao faz sentido duplicar.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.OCR</RootNamespace>
+  </PropertyGroup>
+
+  <!-- OCRObject/OcrPage/ModelColor sao o vocabulario de toda a solucao. -->
+  <ItemGroup>
+    <Using Include="PDFStudio.DocumentModel" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.30.0" />
+    <PackageReference Include="SkiaSharp" Version="4.152.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.ImageEngine\PDFStudio.ImageEngine.csproj" />
+  </ItemGroup>
+
+</Project>

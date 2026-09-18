@@ -1,0 +1,339 @@
+<UserControl x:Class="PDFStudio.UI.Viewing.PdfViewerControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
+             Background="#6E6E6E">
+
+    <UserControl.Resources>
+        <!--
+            (S11) A caixa de edicao no lugar.
+
+            O DataContext aqui e o proprio InlineTextEdit, entao as propriedades
+            sao ligadas direto — sem caminho e sem conversao. A rotacao usa o
+            angulo ja negado: no WPF o Y cresce para baixo, entao o angulo do
+            PDF (sentido anti-horario com Y para cima) tem o sinal trocado.
+        -->
+        <DataTemplate DataType="{x:Type viewing:InlineTextEdit}">
+            <TextBox Width="{Binding Width}"
+                     Height="{Binding Height}"
+                     Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                     FontFamily="{Binding FontFamily}"
+                     FontSize="{Binding FontSizePx}"
+                     FontWeight="{Binding Weight}"
+                     FontStyle="{Binding Style}"
+                     Foreground="{Binding ForegroundBrush}"
+                     Background="White"
+                     BorderBrush="#2A6DB0"
+                     BorderThickness="1"
+                     Padding="0"
+                     AcceptsReturn="False"
+                     SnapsToDevicePixels="True"
+                     Loaded="OnInlineEditorLoaded"
+                     LostFocus="OnInlineEditorLostFocus"
+                     PreviewKeyDown="OnInlineEditorKeyDown">
+                <TextBox.RenderTransform>
+                    <RotateTransform Angle="{Binding WpfRotationAngle}"
+                                     CenterX="0"
+                                     CenterY="0" />
+                </TextBox.RenderTransform>
+            </TextBox>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <!--
+        Lista de paginas virtualizada.
+
+        Usa-se ListBox (que e um ItemsControl) em vez de ItemsControl puro porque
+        o template do ListBox ja traz o ScrollViewer ligado ao
+        VirtualizingStackPanel. Com ItemsControl + ScrollViewer externo, a
+        virtualizacao depende do ScrollViewer encontrar o IScrollInfo do painel —
+        e quando isso nao acontece todas as paginas sao realizadas de uma vez.
+
+        O ListBoxItem perde o template de selecao: aqui a pagina nao e "selecionada",
+        ela e exibida.
+    -->
+    <ListBox x:Name="PageList"
+             ItemsSource="{Binding Pages}"
+             VirtualizingPanel.IsVirtualizing="True"
+             VirtualizingPanel.VirtualizationMode="Recycling"
+             VirtualizingPanel.ScrollUnit="Pixel"
+             ScrollViewer.CanContentScroll="True"
+             ScrollViewer.HorizontalScrollBarVisibility="Auto"
+             ScrollViewer.VerticalScrollBarVisibility="Auto"
+             ScrollViewer.ScrollChanged="OnScrollChanged"
+             HorizontalContentAlignment="Center"
+             Background="Transparent"
+             BorderThickness="0"
+             Focusable="True"
+             FocusVisualStyle="{x:Null}"
+             PreviewMouseWheel="OnPreviewMouseWheel"
+             PreviewMouseLeftButtonDown="OnPreviewMouseLeftButtonDown"
+             PreviewMouseMove="OnPreviewMouseMove"
+             PreviewMouseLeftButtonUp="OnPreviewMouseLeftButtonUp"
+             PreviewKeyDown="OnPreviewKeyDown">
+        <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <!--
+                    Sem este Background explicito, o item "selecionado" (que
+                    sempre sera o primeiro, por padrao) ficava com o azul de
+                    ListBox do tema padrao do WPF.
+                -->
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <ContentPresenter HorizontalAlignment="Center" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ListBox.ItemContainerStyle>
+
+        <ListBox.ItemTemplate>
+            <DataTemplate DataType="{x:Type viewing:PdfPageViewModel}">
+                <!-- A margem inferior tem que ser a mesma do PageLayout.DefaultPageMargin,
+                     senao os offsets calculados divergem do que a tela mostra. -->
+                <Border Margin="{Binding DataContext.PageMargin,
+                                         RelativeSource={RelativeSource AncestorType=ListBox}}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Background="White"
+                        BorderBrush="#404040"
+                        BorderThickness="1"
+                        SnapsToDevicePixels="True">
+                    <Grid>
+                        <!--
+                            O bitmap da pagina. O ponto do mouse e medido nele:
+                            o Image tem exatamente Width x Height (o tamanho da
+                            pagina no zoom atual), entao a posicao local ja e
+                            a coordenada dentro da pagina.
+                        -->
+                        <Image x:Name="PageImage"
+                               Source="{Binding Image}"
+                               Width="{Binding Width}"
+                               Height="{Binding Height}"
+                               Stretch="Fill"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               Cursor="IBeam"
+                               ToolTipService.InitialShowDelay="400"
+                               ToolTipService.ShowDuration="20000"
+                               ToolTip="{Binding DataContext.HoverTooltip,
+                                                 RelativeSource={RelativeSource AncestorType=ListBox}}" />
+
+                        <!--
+                            (S06) Selecao e ocorrencias de busca, desenhadas
+                            SOBRE o bitmap no mesmo espaco de coordenadas.
+                            IsHitTestVisible falso: o clique tem que chegar ao
+                            Image, senao o hit-test da selecao pega o retangulo
+                            e nao a pagina.
+                        -->
+                        <ItemsControl ItemsSource="{Binding Overlays}"
+                                      IsHitTestVisible="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type viewing:HighlightBox}">
+                                    <Rectangle Width="{Binding Width}"
+                                               Height="{Binding Height}"
+                                               Fill="{Binding Fill}"
+                                               Opacity="{Binding Opacity}"
+                                               RadiusX="1"
+                                               RadiusY="1"
+                                               SnapsToDevicePixels="True" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!--
+                            (S09) Quadrilateros dos objetos de texto, no modo
+                            "Editar PDF".
+
+                            Os pontos ja vem em pixels de dispositivo
+                            (ObjectOverlay.Points), entao o Canvas nao conhece
+                            zoom nem rotacao: nenhuma formula de coordenada
+                            mora aqui (armadilha nº 1).
+
+                            IsHitTestVisible falso pelo mesmo motivo da camada
+                            de cima: o clique tem que chegar ao Image para o
+                            hit-test por quadrilatero acontecer com a mesma
+                            geometria que desenhou. O tooltip do objeto NAO vem
+                            daqui — vem do ToolTip do Image, alimentado pelo
+                            objeto sob o cursor.
+                        -->
+                        <!--
+                            (S11) Caixa de edicao no lugar.
+
+                            O Canvas posiciona; o ContentControl liga ao
+                            InlineEdit da pagina; o TextBox em si mora no
+                            DataTemplate do InlineTextEdit (no topo do arquivo).
+                            Sem edicao ativa o Content e nulo e o DataTrigger
+                            esconde tudo.
+
+                            Nenhuma formula de coordenada aparece aqui: a
+                            posicao ja vem em pixels de dispositivo, calculada
+                            pela MESMA conversao que desenha o poligono do
+                            objeto — usar outra formula desalinharia a caixa do
+                            realce (armadilha nº 1 da S09).
+                        -->
+                        <Canvas>
+                            <!--
+                                (S11d) A borracha do arrasto no modo "inserir
+                                texto".
+
+                                A posicao ja vem em DIPs, medida no mesmo Image
+                                em que o mouse foi lido — nenhuma formula de
+                                coordenada aqui. A caixa que vai para o arquivo
+                                (em pontos da pagina) nasce no Core, de
+                                TextInsertionPlanner.BoxFromDrag, e nao deste
+                                retangulo.
+
+                                IsHitTestVisible falso pelo mesmo motivo das
+                                outras camadas: o clique tem de chegar ao Image.
+                                Sem arrasto o InsertBox e nulo e o DataTrigger
+                                esconde tudo.
+                            -->
+                            <Rectangle Canvas.Left="{Binding InsertBox.X}"
+                                       Canvas.Top="{Binding InsertBox.Y}"
+                                       Width="{Binding InsertBox.Width}"
+                                       Height="{Binding InsertBox.Height}"
+                                       Stroke="#2A6DB0"
+                                       StrokeThickness="1"
+                                       StrokeDashArray="4 2"
+                                       Fill="#182A6DB0"
+                                       IsHitTestVisible="False"
+                                       SnapsToDevicePixels="True">
+                                <Rectangle.Style>
+                                    <Style TargetType="Rectangle">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding InsertBox}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Rectangle.Style>
+                            </Rectangle>
+
+                            <ContentControl Content="{Binding InlineEdit}"
+                                            Canvas.Left="{Binding InlineEdit.X}"
+                                            Canvas.Top="{Binding InlineEdit.Y}">
+                                <ContentControl.Style>
+                                    <Style TargetType="ContentControl">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding InlineEdit}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ContentControl.Style>
+                            </ContentControl>
+                        </Canvas>
+
+                        <!--
+                            S14c — imagens ANTES do texto, de proposito: o PDF
+                            pinta a imagem e depois o texto por cima (medido no
+                            hard-15), entao a ordem de declaracao aqui tem de
+                            repetir a ordem de desenho. Invertendo, o poligono da
+                            imagem cobriria o do texto e a selecao de texto
+                            ficaria escondida embaixo.
+                        -->
+                        <ItemsControl ItemsSource="{Binding ImageOverlays}"
+                                      IsHitTestVisible="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type viewing:ObjectOverlay}">
+                                    <Polygon Points="{Binding Points}"
+                                             Stroke="{Binding Stroke}"
+                                             StrokeThickness="{Binding StrokeThickness}"
+                                             StrokeDashArray="{Binding StrokeDashArray}"
+                                             Fill="{Binding Fill}"
+                                             SnapsToDevicePixels="True" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <ItemsControl ItemsSource="{Binding ObjectOverlays}"
+                                      IsHitTestVisible="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type viewing:ObjectOverlay}">
+                                    <Polygon Points="{Binding Points}"
+                                             Stroke="{Binding Stroke}"
+                                             StrokeThickness="{Binding StrokeThickness}"
+                                             StrokeDashArray="{Binding StrokeDashArray}"
+                                             Fill="{Binding Fill}"
+                                             SnapsToDevicePixels="True" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!--
+                            Alcas da imagem selecionada (S14c). Por ultimo, para
+                            ficarem ACIMA dos poligonos: uma alca coberta pelo
+                            proprio retangulo nao pode ser pega com o mouse.
+                            A colecao fica vazia quando nao ha imagem selecionada
+                            ou quando ela nao aceita gesto.
+
+                            ARMADILHA (medida na captura da S14c): `Canvas.Left`
+                            no elemento do DataTemplate NAO posiciona nada. O
+                            filho do Canvas e o `ContentPresenter` que o
+                            ItemsControl cria por item, e as propriedades
+                            anexadas presas no Rectangle de dentro sao ignoradas
+                            pelo Canvas. Sintoma: as QUATRO alcas empilham no
+                            canto superior esquerdo da pagina e viram uma so —
+                            a zona de pega continua certa (ela vem do modelo),
+                            entao o teste de unidade passa e so a captura mostra.
+                            Por isso o posicionamento vai no `ItemContainerStyle`.
+                        -->
+                        <ItemsControl ItemsSource="{Binding ImageHandles}"
+                                      IsHitTestVisible="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding Left}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Top}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type viewing:ResizeHandle}">
+                                    <Rectangle Width="{Binding Size}"
+                                               Height="{Binding Size}"
+                                               Fill="#FFFFFFFF"
+                                               Stroke="#FFE03A00"
+                                               StrokeThickness="2"
+                                               SnapsToDevicePixels="True" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </Border>
+            </DataTemplate>
+        </ListBox.ItemTemplate>
+    </ListBox>
+</UserControl>

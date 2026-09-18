@@ -1,0 +1,12 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Objetos de documento puros (TextObject, ImageObject, Page, ...).
+    Nenhuma dependencia externa: e o vocabulario comum de todos os modulos.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.DocumentModel</RootNamespace>
+  </PropertyGroup>
+
+</Project>

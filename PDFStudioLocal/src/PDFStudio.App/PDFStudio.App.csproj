@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>PDFStudio.App</RootNamespace>
+    <AssemblyName>PDFStudio.App</AssemblyName>
+
+    <!-- Projeto de composicao (XAML + code-behind de bootstrap):
+         warnings do gerador de XAML nao devem quebrar o build. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
+    <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
+    <!-- S25: protecao por senha, deteccao de assinatura e o portao de edicao. -->
+    <ProjectReference Include="..\PDFStudio.Security\PDFStudio.Security.csproj" />
+    <!-- S26: o motor do lote (catalogo, validacao, fila, pausa, relatorio). A
+         tela vive na UI; e AQUI que o pedido validado vira operacao de verdade
+         (BatchOperationFactory), porque so o App conhece o PdfProtector. -->
+    <ProjectReference Include="..\PDFStudio.Batch\PDFStudio.Batch.csproj" />
+    <!-- S24: o motor da compressao. A tela vive na UI; e AQUI que o dialogo de
+         perfil vira operacao de verdade (CompressionService), porque so o App
+         conhece o Pdfium e o analisador. -->
+    <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+    <ProjectReference Include="..\PDFStudio.UI\PDFStudio.UI.csproj" />
+  </ItemGroup>
+
+</Project>

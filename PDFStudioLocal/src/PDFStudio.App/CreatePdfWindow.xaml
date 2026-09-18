@@ -1,0 +1,18 @@
+<Window x:Class="PDFStudio.App.CreatePdfWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:merge="clr-namespace:PDFStudio.UI.Merge;assembly=PDFStudio.UI"
+        Title="Criar PDF — PDF Studio Local"
+        Width="680" Height="580"
+        MinWidth="520" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource ShellBackgroundBrush}">
+
+    <!--
+        Tela CRIAR PDF (S16). A janela so hospeda o painel; o dono e a
+        MainViewModel, que a abre via evento. O X (fechar) do titulo ja
+        dispoe o view-model em OnClosed — nao e preciso botao extra.
+    -->
+    <merge:CreatePdfPanel />
+
+</Window>

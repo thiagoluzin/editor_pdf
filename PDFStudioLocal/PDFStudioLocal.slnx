@@ -1,0 +1,24 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PDFStudio.Analysis/PDFStudio.Analysis.csproj" />
+    <Project Path="src/PDFStudio.App/PDFStudio.App.csproj" />
+    <Project Path="src/PDFStudio.Batch/PDFStudio.Batch.csproj" />
+    <Project Path="src/PDFStudio.Compression/PDFStudio.Compression.csproj" />
+    <Project Path="src/PDFStudio.Core/PDFStudio.Core.csproj" />
+    <Project Path="src/PDFStudio.DocumentModel/PDFStudio.DocumentModel.csproj" />
+    <Project Path="src/PDFStudio.ImageEngine/PDFStudio.ImageEngine.csproj" />
+    <Project Path="src/PDFStudio.LayoutEngine/PDFStudio.LayoutEngine.csproj" />
+    <Project Path="src/PDFStudio.Tables/PDFStudio.Tables.csproj" />
+    <Project Path="src/PDFStudio.OCR/PDFStudio.OCR.csproj" />
+    <Project Path="src/PDFStudio.Office/PDFStudio.Office.csproj" />
+    <Project Path="src/PDFStudio.Rendering/PDFStudio.Rendering.csproj" />
+    <Project Path="src/PDFStudio.ScannedEdit/PDFStudio.ScannedEdit.csproj" />
+    <Project Path="src/PDFStudio.Storage/PDFStudio.Storage.csproj" />
+    <Project Path="src/PDFStudio.Security/PDFStudio.Security.csproj" />
+    <Project Path="src/PDFStudio.UI/PDFStudio.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/unit/">
+    <Project Path="tests/unit/PDFStudio.Tests.Unit/PDFStudio.Tests.Unit.csproj" />
+  </Folder>
+</Solution>

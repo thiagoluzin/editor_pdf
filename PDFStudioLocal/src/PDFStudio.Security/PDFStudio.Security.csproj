@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PDFStudio.Security (S25) — senha, permissoes e tratamento de assinatura.
+
+    POR QUE UM PROJETO PROPRIO: a regra de seguranca desta sessao nao e "chamar
+    o qpdf" — e decidir O QUE E HONESTO entregar. Um PDF que parece protegido e
+    abre sem senha e pior que nenhum PDF (medido: a flag allow-insecure do qpdf
+    com apenas senha de abertura gera exatamente isso). Isolar a decisao permite
+    testar "o arquivo gerado realmente exige senha" sem depender de UI.
+
+    DIVISAO (nao inverter):
+      PDFStudio.Security -> DECISAO + EXECUCAO via qpdf (subprocesso)
+      PDFStudio.UI       -> pedir a senha ao usuario, nunca guarda-la
+      qpdf               -> unico executer de criptografia; nao ha RC4/AES
+                            escrito a mao neste repositorio, de proposito
+
+    NENHUMA SENHA EM LOG: todo texto que sai daqui passa por SecretRedactor.
+    O unico lugar onde uma senha aparece e dentro do vetor de argumentos do
+    processo — nunca na linha reconstruida para diagnostico.
+
+    Nome conferido: NAO existe classe Security/Protect/Encrypt/Crypto em src/
+    (a colisao que obrigou PDFStudio.Imaging na S18 e PDFStudio.Layout na S21).
+
+    DEPENDENCIA: so Serilog (log) + System.Text.Json (net10, para ler a saida
+    json do qpdf na deteccao de assinatura). Nenhuma referencia a projetos: a
+    sessao
+    nao precisa do modelo de documento para decidir sobre protecao.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Security</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Serilog" Version="4.4.0" />
+  </ItemGroup>
+
+</Project>

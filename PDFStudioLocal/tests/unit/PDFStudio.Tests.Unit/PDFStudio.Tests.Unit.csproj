@@ -1,0 +1,36 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PDFStudio.Tests.Unit</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />
+    <PackageReference Include="coverlet.collector" Version="10.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.LayoutEngine\PDFStudio.LayoutEngine.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Office\PDFStudio.Office.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Tables\PDFStudio.Tables.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Batch\PDFStudio.Batch.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Storage\PDFStudio.Storage.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.ImageEngine\PDFStudio.ImageEngine.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.OCR\PDFStudio.OCR.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.ScannedEdit\PDFStudio.ScannedEdit.csproj" />
+    <ProjectReference Include="..\..\..\src\PDFStudio.Security\PDFStudio.Security.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

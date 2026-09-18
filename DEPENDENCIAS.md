@@ -1,0 +1,151 @@
+# Dependências — registro obrigatório
+
+Toda dependência nova (NuGet, binário nativo, modelo de IA) deve ser adicionada aqui pela
+sessão que a introduziu: **nome · versão · licença · por que · sessão**.
+
+## Regra
+
+- **Proibido no núcleo:** AGPL, Python embutido, chamadas de rede, telemetria, conta.
+- Licença desconhecida = não adiciona, reporta.
+- Versão deve ser **fixada** (não `*`), para build reproduzível.
+
+## Planejadas (a confirmar licença no momento de fixar a versão)
+
+| Nome | Uso | Licença declarada | Onde |
+|---|---|---|---|
+| PdfPig | parsing, análise, fontes, coordenadas | Apache-2.0 | `PDFStudio.Analysis` |
+| SkiaSharp | medição, shaping, raster | MIT | `PDFStudio.FontEngine`, composição |
+| DocumentFormat.OpenXml | DOCX/XLSX/PPTX | MIT | `PDFStudio.Office` |
+| CommunityToolkit.Mvvm | MVVM | MIT | `PDFStudio.UI` |
+| Serilog | logs locais | Apache-2.0 | `PDFStudio.Core` |
+| Microsoft.Data.Sqlite | storage + FTS5 | MIT | `PDFStudio.Storage` |
+| Microsoft.ML.OnnxRuntime | inferência OCR | MIT | `PDFStudio.OCR` |
+| ~~Microsoft.ML.OnnxRuntime.DirectML~~ | aceleração opcional | MIT | **não usado** — o pacote para na 1.24.4 e não casa com o runtime 1.30.0; ver nota da S19 |
+| OpenCvSharp4 + runtime win | pré-processamento, inpaint | Apache-2.0 (**verificado na S18**) | `PDFStudio.ImageEngine` (namespace `PDFStudio.Imaging` — ver BLOQUEIOS.md) |
+| xUnit | testes | Apache-2.0 | `tests/` |
+| PDFium (bblanchon/pdfium-binaries) | render | BSD-3-Clause | `native/pdfium` |
+| qpdf | merge/split/repair/encrypt | Apache-2.0 | `native/qpdf` |
+| RapidOCR (modelos .onnx) | OCR | Apache-2.0 (Paddle models) | `models/ocr` |
+| LibreOffice headless | Office → PDF no merge (opcional) | MPL-2.0 | **registrado na S16a** — detecção em runtime, nunca embutido |
+| Inno Setup | instalador | Inno Setup License | `installer/` |
+
+## Registradas durante o desenvolvimento
+
+| Nome | Versão | Licença | Por que | Sessão |
+|---|---|---|---|---|
+| .NET SDK | 10.0.401 | MIT | Toolchain do projeto (C# 14 / net10.0) | S01 |
+| PDFium (bblanchon/pdfium-binaries) | chromium/8044 (`pdfium-win-x64.tgz`) | BSD-3-Clause | Render de páginas, geometria, coordenadas. **Nunca** salvar | S01 |
+| qpdf | 12.4.1 (`qpdf-12.4.1-msvc64.zip`) | Apache-2.0 | merge, split, rotate, repair, encrypt (subprocesso) | S01 |
+| CommunityToolkit.Mvvm | 8.4.2 | MIT | MVVM (ObservableObject, RelayCommand, Messenger) | S02 |
+| Microsoft.Extensions.Hosting | 10.0.12 | MIT | Host de DI, ciclo de vida, configuration | S02 |
+| Microsoft.Extensions.Hosting.Abstractions | 10.0.12 | MIT | Contratos de host nos projetos de dominio | S02 |
+| Serilog | 4.4.0 | Apache-2.0 | Logging local em arquivo (sem sink de rede) | S02 |
+| Serilog.Extensions.Hosting | 10.0.0 | Apache-2.0 | Integracao Serilog ↔ IHost | S02 |
+| Serilog.Sinks.File | 7.0.0 | Apache-2.0 | Sink de arquivo em %LOCALAPPDATA%\PDFStudioLocal\logs | S02 |
+| SkiaSharp | 4.152.0 | MIT | Medicao, shaping e raster de pixels novos | S03 |
+| SkiaSharp.NativeAssets.Win32 | 4.152.0 | MIT | Binarios nativos do SkiaSharp em Windows | S03 |
+| xunit | 2.9.3 | Apache-2.0 | Framework de testes unitarios | S03 |
+| xunit.runner.visualstudio | 4.0.0 | Apache-2.0 | Adapter xunit para `dotnet test` | S03 |
+| Microsoft.NET.Test.Sdk | 18.10.0 | MIT | Host de testes do .NET | S03 |
+| coverlet.collector | 10.0.1 | MIT | Coleta de cobertura | S03 |
+| PdfPig | 0.1.16 | Apache-2.0 | Extracao de texto por pagina (WordBox com bounds no MediaBox). Unica fonte de texto por contrato §2 | S06 |
+| Microsoft.Data.Sqlite | 10.0.0 | MIT | Indice FTS5 por documento. Traz SQLitePCLRaw.lib.e_sqlite3 com aviso de vulnerabilidade conhecido (NU1903) suprimido no csproj | S06 |
+| OpenCvSharp4 | 4.10.0.20241108 | **Apache-2.0** (verificado no nuspec: `<license type="expression">Apache-2.0</license>`) | Pre-processamento de imagem para OCR (S18): cinza, deskew, denoise, CLAHE, binarizacao, orientacao, perspectiva. Wrapper gerenciado sobre OpenCV | S18 |
+| OpenCvSharp4.runtime.win | 4.10.0.20241108 | **Apache-2.0** (verificado no nuspec) | Binarios nativos do OpenCV (`opencv_world4.dll`, win-x64). Sem ele o wrapper compila mas estoura em runtime | S18 |
+| Microsoft.ML.OnnxRuntime | 1.30.0 | **MIT** | Inferencia dos modelos do RapidOCR (detector, classificador, reconhecedor). Roda **em processo, na CPU, offline** — nenhuma chamada de rede e nenhum servico em nuvem. O pacote `Microsoft.ML.OnnxRuntime.DirectML` (aceleracao por GPU) **nao foi adicionado**: sua ultima versao e 1.24.4 e nao casa com o runtime 1.30.0, e emparelhar versoes diferentes de ORT quebra o carregamento do modelo. Reavaliar quando sair um DirectML pareado | S19 |
+| DocumentFormat.OpenXml | 3.3.0 | **MIT** | Escrita do DOCX na exportacao PDF -> Word (S21): paragrafos com `Run`/`RunProperties`, tabelas, imagens embutidas, secoes e cabecalho/rodape. A licenca foi conferida no `.nuspec` do pacote (`<license type="expression">MIT</license>`), e o pacote **nao** faz chamada de rede. O `DEPENDENCIAS.md` ja reservava este nome para o `PDFStudio.Office` — o dono previsto e o dono que a S21 construiu | S21 |
+| LibreOffice (headless) | 26.8.0.3 (medido; **nao fixada** — e um programa do usuario, deteccao em runtime) | **MPL-2.0** | Conversao DOCX/XLSX/PPTX → PDF dentro do merge (S16a). Roda **em subprocesso, offline**, como o qpdf: nao ha linkagem nem codigo copiado, entao o MPL-2.0 **nao** se estende ao PDFStudio. Nada e baixado e nada e embutido no instalador — sem ele, os itens Office ficam de fora do merge com motivo e o resto do lote segue. Instrucoes em `docs/INSTALACAO.md` | S16a |
+
+### S16a — nenhum pacote novo, um programa externo novo
+
+A conversao de Office → PDF **nao** acrescenta pacote NuGet. O que ela
+acrescenta e uma **dependencia de runtime opcional**: o `soffice.exe` do
+LibreOffice, descoberto em ordem (variavel `PDFSTUDIO_SOFFICE_PATH` → registro
+`HKLM\SOFTWARE\LibreOffice\UNO\InstallPath` → as duas pastas de programa →
+`PATH`).
+
+O desenho e o mesmo do qpdf, de proposito:
+
+- **porta no Core, implementacao fora.** A interface `IExternalConverter` mora
+  no `PDFStudio.Core` (porque e o `MergePipeline` quem a consome), mas a
+  **implementacao** `LibreOfficeConverter` mora no `PDFStudio.Office`, junto do
+  `DocumentFormat.OpenXml`. Se o Core referenciasse o Office, o SDK da Microsoft
+  entraria no Core pela porta dos fundos — o Core referencia somente o
+  `DocumentModel` hoje, e e isso que o mantem sem nativa e sem terceiros.
+- **subprocesso, nunca biblioteca.** Nenhuma chamada de rede, nenhum binario
+  embutido, nenhuma linkagem: o MPL-2.0 do LibreOffice e uma licenca de arquivo,
+  e um executavel chamado por linha de comando nao cria obra derivada do nosso
+  codigo.
+- **ausencia e estado legitimo.** `IExternalConverter?` e opcional no
+  `MergePipeline`: sem conversor, o item Office nao entra, com motivo, e o lote
+  segue (armadilha 22 da S16).
+
+Um detalhe que custou uma medicao: `soffice.exe --version` **nao imprime nada**
+(e o launcher grafico), enquanto `soffice.bin --version` devolve
+`LibreOffice 26.8.0.3 bce0998...`. Uma implementacao que perguntasse ao `.exe`
+relataria "versao desconhecida" em silencio.
+
+### S21 — dois projetos novos, uma dependencia nova
+
+A exportacao para Office **nao** virou codigo do Core nem do Analysis, e a
+dependencia nova ficou isolada em **um** projeto-folha:
+
+- **`PDFStudio.Office`** (novo, dono do `DocumentFormat.OpenXml`) — escrita:
+  `LayoutDocument` → DOCX. E onde a S22 (XLSX) e a S23 (PPTX) entram.
+- **`PDFStudio.LayoutEngine`** (novo, **sem** dependencia nova) — leitura: PDF →
+  linhas, colunas, paragrafos, titulos, tabelas, cabecalho/rodape. Codigo
+  gerenciado puro: **nenhuma** referencia ao Open XML nem ao PDFium, e a leitura
+  inteira roda em teste sem carregar DLL nativa.
+- A separacao **leitura × escrita** e o motivo de a dependencia do Open XML nao
+  chegar ao `PDFStudio.Analysis`: quem quiser so ler layout (busca, indice,
+  reflow) nao paga o pacote.
+
+Nota de nomenclatura (segunda vez no projeto, ver S18): o **namespace** do
+projeto de leitura e `PDFStudio.Layout`, e nao `PDFStudio.LayoutEngine` — ja
+existe a **classe** `PDFStudio.Core.Editing.LayoutEngine` (S13, o reflow) e um
+namespace membro de `PDFStudio` vence o `using` da unidade de compilacao dentro de
+qualquer namespace que comece com `PDFStudio`. Medido: 14 erros `CS0234` em
+codigo que nao mudou uma linha. A justificativa completa esta no cabecalho do
+`src/PDFStudio.LayoutEngine/PDFStudio.LayoutEngine.csproj`.
+
+### S20 — nenhum pacote novo, um projeto novo
+
+A edição de página escaneada **não** acrescenta dependência: reusa
+`OpenCvSharp4` + `OpenCvSharp4.runtime.win` (máscara da tinta e reconstrução do
+fundo) e `SkiaSharp` + `SkiaSharp.NativeAssets.Win32` (desenho do texto novo).
+O que ela acrescenta é o projeto-folha **`PDFStudio.ScannedEdit`**, o primeiro a
+referenciar `PDFStudio.ImageEngine` **e** `PDFStudio.Core` ao mesmo tempo — é
+por isso que ele existe em vez de a reconstrução morar no Core (o Core passaria a
+arrastar o OpenCV nativo para Analysis, Storage e UI). O Core continua sem
+referenciar **OpenCV** nem usar Skia nesta feature: a fronteira é
+`ScannedEditPatch`, que carrega amostras RGB já convertidas. (Precisão,
+corrigida pela revisão da S20: o `PDFStudio.Core.csproj` referencia `SkiaSharp`
+desde a S11, para medir largura de string no `TextEngine` — a frase "sem
+referenciar OpenCV ou Skia" era falsa ao pé da letra.) A justificativa completa
+está no cabeçalho do `src/PDFStudio.ScannedEdit/PDFStudio.ScannedEdit.csproj`.
+
+### Modelos de OCR (S19) — **fora do git, registro obrigatório**
+Os modelos ficam em `PDFStudioLocal/models/ocr/` (14 MB) e o `.gitignore` ignora `models/`.
+Como o binário não vai para o repositório, **este registro é a única prova de procedência**:
+quem clonar o projeto baixa os arquivos e confere o SHA256 contra esta tabela.
+
+- **Origem:** ModelScope, repositório `RapidAI/RapidOCR`, revisão `v3.9.2`
+  (`https://www.modelscope.cn/models/RapidAI/RapidOCR`). Não estão nos *releases* do GitHub
+  nem no Hugging Face — só no ModelScope.
+- **Licença:** Apache-2.0 (modelos do PaddleOCR convertidos pelo projeto RapidOCR).
+- **Conferência:** os quatro SHA256 abaixo batem com os publicados no
+  `default_models.yaml` do próprio RapidOCR, e `OcrModelSet.Verify()` os recalcula em disco.
+
+| Arquivo | Bytes | SHA256 | Uso |
+|---|---|---|---|
+| `ch_PP-OCRv4_det_mobile.onnx` | 4.745.517 | `d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9` | **detector** (DBNet): onde ficam as linhas na página |
+| `latin_PP-OCRv3_rec_mobile.onnx` | 8.978.191 | `e9d7a33667e8aaa702862975186adf2012e3f390cc0f9422865957125f8071cf` | **reconhecedor** (CTC): a linha recortada em texto |
+| `ch_ppocr_mobile_v2.0_cls_mobile.onnx` | 585.532 | `e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c` | **classificador**: 0° ou 180° (página de cabeça para baixo) |
+| `latin_dict.txt` | 468 (185 linhas) | `8e6d4e3629788c35c31f7e530287d6147b549bb7a265bd6708bb281134429e2c` | dicionário do CTC; as 187 classes são `[branco] + 185 linhas + [espaço]` |
+
+**Lacuna conhecida do dicionário:** ele cobre o português minúsculo acentuado e as
+maiúsculas `Á É Í Ó Ú Â Ê Ô Ã`… **com exceção do `Ã` maiúsculo**, que não existe no
+arquivo. O reconhecedor devolve o caractere mais próximo. Há teste dedicado
+(`S19CtcDecoderTests.Dicionario_CobreMaiusculasDoPortuguesMenosOTil`) que **falha de
+propósito** se um modelo futuro passar a incluí-lo — é o sinal de que esta nota tem de
+ser revista. Registrado também em `SESSOES/PENDENCIAS.md`.

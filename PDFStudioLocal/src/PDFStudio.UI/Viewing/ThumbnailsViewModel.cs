@@ -1,0 +1,633 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using PDFStudio.Core.Editing;
+using PDFStudio.Core.Editing.Commands;
+using PDFStudio.Core.Pdf;
+using PDFStudio.Rendering;
+using Serilog;
+
+namespace PDFStudio.UI.Viewing;
+
+/// <summary>
+/// Painel de miniaturas: render progressivo em background, cache em disco e
+/// navegacao de duas maos (clicar rola o documento; rolar marca a miniatura).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Nada e renderizado na thread de UI. As miniaturas sao pequenas (escala ~0,2),
+/// entao o custo real e a quantidade: em 500 paginas, renderizar tudo de uma vez
+/// travaria a janela. Por isso a fila e ordenada pela distancia ate a pagina
+/// atual — quem esta na tela primeiro, o resto depois.
+/// </para>
+/// <para>
+/// Memoria: so <see cref="MaxThumbnailsInMemory"/> miniaturas ficam decodificadas.
+/// O resto existe em disco e volta a ser decodificada quando chega perto da
+/// pagina atual. Manter 500 bitmaps em RAM e exatamente o que a S05 proibe.
+/// </para>
+/// </remarks>
+public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
+{
+    /// <summary>Largura alvo da miniatura, em DIPs.</summary>
+    public const double ThumbnailWidth = 110.0;
+
+    /// <summary>Miniaturas decodificadas ao mesmo tempo (o resto fica so em disco).</summary>
+    public const int MaxThumbnailsInMemory = 120;
+
+    /// <summary>Raio de paginas que mantemos prontas em volta da atual.</summary>
+    private const int ReadyRadius = 20;
+
+    private readonly PdfViewerViewModel _viewer;
+    private readonly IPdfDocument _document;
+    private readonly IPageRenderService _renderService;
+    private readonly ThumbnailDiskCache _cache;
+    private readonly string _contentKey;
+    private readonly Dispatcher _dispatcher;
+
+    /// <summary>S15: estado das paginas da sessao. Nulo antes da S15 existir.</summary>
+    private readonly PageSequence? _pages;
+    private readonly PriorityQueue<int, int> _queue = new();
+    private readonly HashSet<int> _queued = new();
+    private readonly HashSet<int> _loaded = new();
+    private readonly object _gate = new();
+
+    private CancellationTokenSource _cancellation = new();
+    private bool _pumpRunning;
+    private bool _suppressSync;
+    private bool _disposed;
+    private int _selectedIndex;
+
+    public ThumbnailsViewModel(
+        PdfViewerViewModel viewer, IPdfDocument document, string contentKey, PageSequence? pages = null)
+    {
+        ArgumentNullException.ThrowIfNull(viewer);
+        ArgumentNullException.ThrowIfNull(document);
+
+        _viewer = viewer;
+        _document = document;
+        _pages = pages;
+        _cache = new ThumbnailDiskCache();
+        _contentKey = contentKey;
+        _dispatcher = Dispatcher.CurrentDispatcher;
+
+        // maxInFlight 1: miniatura nao disputa fila com a pagina em foco.
+        // O gate do PDFium ja serializa tudo; isso so evita enfileirar 500 de vez.
+        _renderService = new PageRenderService(document, maxInFlight: 1);
+
+        Items = new ObservableCollection<ThumbnailItemViewModel>();
+        _viewer.PropertyChanged += OnViewerPropertyChanged;
+    }
+
+    public ObservableCollection<ThumbnailItemViewModel> Items { get; }
+
+    // ==================================================================
+    //  S15 — gerenciador de paginas
+    // ==================================================================
+
+    /// <summary>Falso quando o painel foi montado sem <see cref="PageSequence"/>.</summary>
+    public bool HasPageManager => _pages is not null;
+
+    /// <summary>Ha pagina selecionada (habilita o menu de contexto).</summary>
+    public bool HasSelection => SelectedIds().Count > 0;
+
+    public IRelayCommand RotateClockwiseCommand => new RelayCommand(() => Rotate(1));
+    public IRelayCommand RotateCounterClockwiseCommand => new RelayCommand(() => Rotate(3));
+    public IRelayCommand DuplicateCommand => new RelayCommand(Duplicate);
+    public IRelayCommand DeleteCommand => new RelayCommand(Delete);
+    public IRelayCommand InsertBlankCommand => new RelayCommand(InsertBlank);
+
+    /// <summary>Ids selecionados, na ordem em que aparecem no painel.</summary>
+    private IReadOnlyList<int> SelectedIds()
+    {
+        var ids = Items.Where(i => i.IsSelected).Select(i => i.Id).ToList();
+        return ids.Count > 0 ? ids : SelectedIndex >= 0 && SelectedIndex < Items.Count
+            ? [Items[SelectedIndex].Id]
+            : [];
+    }
+
+    private void Rotate(int quarters)
+    {
+        var ids = SelectedIds();
+        if (_pages is null || ids.Count == 0)
+        {
+            return;
+        }
+
+        Push(new RotatePageCommand(_pages, ids, quarters));
+    }
+
+    private void Duplicate()
+    {
+        var ids = SelectedIds();
+        if (_pages is null || ids.Count == 0)
+        {
+            return;
+        }
+
+        // Duplica a primeira da selecao: duplicar um conjunto inteiro de uma vez
+        // geraria N copias de cada pagina, o que nenhum usuario pediu.
+        Push(new DuplicatePageCommand(_pages, ids[0]));
+    }
+
+    private void Delete()
+    {
+        var ids = SelectedIds();
+        if (_pages is null || ids.Count == 0)
+        {
+            return;
+        }
+
+        Push(new DeletePageCommand(_pages, ids));
+    }
+
+    private void InsertBlank()
+    {
+        var ids = SelectedIds();
+        if (_pages is null)
+        {
+            return;
+        }
+
+        // Sem selecao, entra no fim (afterId < 0).
+        Push(new InsertBlankPageCommand(_pages, ids.Count > 0 ? ids[^1] : -1));
+    }
+
+    /// <summary>
+    /// Arrasta o conjunto selecionado para a posicao <paramref name="targetVisibleIndex"/>.
+    /// </summary>
+    /// <remarks>
+    /// Um unico comando para o conjunto inteiro — e o que mantem a ordem
+    /// relativa (armadilha 11) e o que faz o Ctrl+Z desfazer o arrasto de uma
+    /// vez, nao pagina por pagina.
+    /// </remarks>
+    public void MoveSelectionTo(int targetVisibleIndex)
+    {
+        var ids = SelectedIds();
+        if (_pages is null || ids.Count == 0)
+        {
+            return;
+        }
+
+        Push(new MovePageCommand(_pages, ids, targetVisibleIndex));
+    }
+
+    private void Push(ICommand command)
+    {
+        var stack = _viewer.Stack;
+        if (stack is null)
+        {
+            // Sem pilha (nenhuma edicao comecou) executa direto: melhor mudar a
+            // ordem sem undo do que nao mudar.
+            command.Execute();
+        }
+        else
+        {
+            stack.Push(command);
+        }
+
+        SyncFromSequence();
+        OnPropertyChanged(nameof(HasSelection));
+    }
+
+    /// <summary>
+    /// Reordena os itens para casar com a sequencia e atualiza numero/rotacao.
+    /// </summary>
+    /// <remarks>
+    /// Nenhum item e recriado: o bitmap decodificado e o que custa caro, e
+    /// trocar a instancia faria o painel piscar e perder o cache de imagem.
+    /// </remarks>
+    private void SyncFromSequence()
+    {
+        if (_pages is null)
+        {
+            return;
+        }
+
+        var byId = Items.ToDictionary(i => i.Id);
+        var visible = _pages.Visible;
+        for (var position = 0; position < visible.Count; position++)
+        {
+            var entry = visible[position];
+
+            if (!byId.TryGetValue(entry.Id, out var item))
+            {
+                // Duplicata ou pagina em branco: entra na posicao certa e cai na
+                // fila de render como qualquer outra (a branco nao tem bitmap).
+                item = NewItem(entry);
+                Items.Insert(Math.Min(position, Items.Count), item);
+                byId[entry.Id] = item;
+            }
+
+            item.DisplayNumber = position + 1;
+            item.Rotation = entry.RotationDelta * 90;
+            var at = Items.IndexOf(item);
+            if (at != position)
+            {
+                Items.Move(at, position);
+            }
+        }
+
+        // Excluidas saem da lista; duplicatas e em branco entram.
+        var alive = visible.Select(e => e.Id).ToHashSet();
+        for (var i = Items.Count - 1; i >= 0; i--)
+        {
+            if (!alive.Contains(Items[i].Id))
+            {
+                Items.RemoveAt(i);
+            }
+        }
+
+        // O cache de carregadas e por INDICE. Depois de reordenar, o indice 2 e
+        // outra pagina — manter a marca faria o painel exibir o bitmap errado
+        // ate alguem passar por ali. Reenfileirar tudo e o preco da ordem nova.
+        lock (_gate)
+        {
+            _loaded.Clear();
+        }
+
+        EnqueuePending();
+    }
+
+    /// <summary>Item novo (duplicata ou pagina em branco) com o tamanho da origem.</summary>
+    private ThumbnailItemViewModel NewItem(PageEntry entry)
+    {
+        var item = new ThumbnailItemViewModel(Math.Max(entry.SourceIndex, 0), entry.Id);
+
+        var sizes = _viewer.PageSizes;
+        if (entry.SourceIndex >= 0 && entry.SourceIndex < sizes.Count)
+        {
+            var scale = ThumbnailDiskCache.ScaleFor(sizes[entry.SourceIndex], ThumbnailWidth);
+            item.Width = ThumbnailWidth;
+            item.Height = sizes[entry.SourceIndex].Height * scale;
+        }
+        else
+        {
+            // Pagina em branco: A4, sem bitmap.
+            item.Width = ThumbnailWidth;
+            item.Height = ThumbnailWidth * (841.89 / 595.276);
+        }
+
+        return item;
+    }
+
+    /// <summary>Pedido para a view trazer a miniatura para dentro da area visivel.</summary>
+    public event EventHandler<int>? ScrollIntoViewRequested;
+
+    /// <summary>Indice selecionado no painel (duas maos com a pagina atual).</summary>
+    public int SelectedIndex
+    {
+        get => _selectedIndex;
+        set
+        {
+            if (!SetProperty(ref _selectedIndex, value))
+            {
+                return;
+            }
+
+            // Clique do usuario: leva o documento ate la. O _suppressSync evita
+            // que a resposta do viewer (CurrentPageChanged) dispare outra
+            // navegacao e brigue com esta.
+            if (_suppressSync || value < 0 || value >= Items.Count)
+            {
+                return;
+            }
+
+            _suppressSync = true;
+            try
+            {
+                _viewer.ScrollToPage(value);
+            }
+            finally
+            {
+                _suppressSync = false;
+            }
+        }
+    }
+
+    /// <summary>Monta a lista e comeca a trabalhar. Nao bloqueia a UI.</summary>
+    public async Task LoadAsync(CancellationToken cancellationToken = default)
+    {
+        // O viewer ja leu os tamanhos na abertura; reler 500 paginas aqui seria
+        // dobrar trabalho nativo a troco de nada.
+        var sizes = _viewer.PageSizes;
+        if (sizes.Count == 0)
+        {
+            sizes = await Task.Run(() => PdfPageSizes.Read(_document), cancellationToken)
+                .ConfigureAwait(true);
+        }
+
+        Items.Clear();
+        for (var i = 0; i < sizes.Count; i++)
+        {
+            var scale = ThumbnailDiskCache.ScaleFor(sizes[i], ThumbnailWidth);
+            Items.Add(new ThumbnailItemViewModel(i)
+            {
+                Width = ThumbnailWidth,
+                Height = Math.Max(1, sizes[i].Height * scale),
+            });
+        }
+
+        // Ja sabemos que a pagina 0 (ou a atual) e a que interessa primeiro.
+        MarkCurrent(_viewer.CurrentPage - 1);
+        EnqueuePending();
+    }
+
+    private void OnViewerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(PdfViewerViewModel.CurrentPage))
+        {
+            return;
+        }
+
+        var index = _viewer.CurrentPage - 1;
+        MarkCurrent(index);
+
+        if (_suppressSync)
+        {
+            return;
+        }
+
+        _selectedIndex = index;
+        OnPropertyChanged(nameof(SelectedIndex));
+
+        // Painel acompanha o documento.
+        ScrollIntoViewRequested?.Invoke(this, index);
+
+        // Reordenar a fila: o que ficou perto passa na frente.
+        EnqueuePending();
+        EnsureNearbyLoaded();
+    }
+
+    private void MarkCurrent(int index)
+    {
+        for (var i = 0; i < Items.Count; i++)
+        {
+            Items[i].IsCurrent = i == index;
+        }
+    }
+
+    // --------------------------------------------------------------- fila ----
+
+    private void EnqueuePending()
+    {
+        var current = _viewer.CurrentPage - 1;
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _queue.Clear();
+            _queued.Clear();
+
+            for (var i = 0; i < Items.Count; i++)
+            {
+                if (_loaded.Contains(i))
+                {
+                    continue;
+                }
+
+                _queued.Add(i);
+                _queue.Enqueue(i, Math.Abs(i - current));
+            }
+        }
+
+        StartPump();
+    }
+
+    private void StartPump()
+    {
+        lock (_gate)
+        {
+            if (_pumpRunning || _disposed || _queue.Count == 0)
+            {
+                return;
+            }
+
+            _pumpRunning = true;
+        }
+
+        _ = Task.Run(RunAsync);
+    }
+
+    private async Task RunAsync()
+    {
+        var token = _cancellation.Token;
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+
+                int index;
+                lock (_gate)
+                {
+                    if (_disposed || !_queue.TryDequeue(out index, out _))
+                    {
+                        return;
+                    }
+
+                    _queued.Remove(index);
+                }
+
+                await RenderOneAsync(index, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Caminho normal ao trocar de documento.
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _pumpRunning = false;
+            }
+        }
+    }
+
+    private async Task RenderOneAsync(int index, CancellationToken token)
+    {
+        try
+        {
+            // 1) Ja temos em disco? Nem toca no PDFium.
+            var png = _cache.TryGet(_contentKey, index);
+            if (png is null)
+            {
+                var scale = ThumbnailDiskCache.ScaleFor(
+                    await Task.Run(() => _document.GetPageSize(index), token).ConfigureAwait(false),
+                    ThumbnailWidth);
+
+                using var bitmap = await _renderService.RenderAsync(index, scale, token)
+                    .ConfigureAwait(false);
+
+                _cache.TryPut(_contentKey, index, bitmap);
+
+                await PublishAsync(index, Freeze(SkiaBitmapConverter.ToBitmapSource(bitmap)))
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            var decoded = Decode(png);
+            if (decoded is not null)
+            {
+                await PublishAsync(index, decoded).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Documento trocado: nada a fazer.
+        }
+        catch (PdfException ex)
+        {
+            Log.Warning(ex, "Falha ao gerar a miniatura da pagina {Pagina}.", index + 1);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Erro inesperado na miniatura da pagina {Pagina}.", index + 1);
+        }
+    }
+
+    private async Task PublishAsync(int index, BitmapSource image)
+    {
+        await _dispatcher.InvokeAsync(() =>
+        {
+            if (_disposed || index >= Items.Count)
+            {
+                return;
+            }
+
+            Items[index].Image = image;
+            _loaded.Add(index);
+            TrimMemory();
+        }, DispatcherPriority.Background);
+    }
+
+    private static BitmapSource Freeze(BitmapSource source)
+    {
+        if (source.CanFreeze)
+        {
+            source.Freeze();
+        }
+
+        return source;
+    }
+
+    private static BitmapSource? Decode(byte[] png)
+    {
+        try
+        {
+            using var stream = new MemoryStream(png, writable: false);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = (int)Math.Round(ThumbnailWidth);
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or System.Windows.Markup.XamlParseException)
+        {
+            // Miniatura corrompida: trata como ausente e deixa re-renderizar.
+            Log.Warning(ex, "Miniatura em disco ilegivel; sera gerada novamente.");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Garante que as paginas ao redor da atual estejam na memoria.
+    /// Voltar a uma miniatura liberada tem que ser instantaneo (vem do disco).
+    /// </summary>
+    private void EnsureNearbyLoaded()
+    {
+        var current = _viewer.CurrentPage - 1;
+        var from = Math.Max(0, current - ReadyRadius);
+        var to = Math.Min(Items.Count - 1, current + ReadyRadius);
+
+        for (var i = from; i <= to; i++)
+        {
+            if (_loaded.Contains(i) || Items[i].Image is not null)
+            {
+                continue;
+            }
+
+            var png = _cache.TryGet(_contentKey, i);
+            if (png is null)
+            {
+                continue;
+            }
+
+            var decoded = Decode(png);
+            if (decoded is null)
+            {
+                continue;
+            }
+
+            Items[i].Image = decoded;
+            _loaded.Add(i);
+        }
+
+        TrimMemory();
+    }
+
+    /// <summary>
+    /// Libera as miniaturas mais distantes da pagina atual quando passamos do
+    /// limite. Elas continuam em disco.
+    /// </summary>
+    private void TrimMemory()
+    {
+        if (_loaded.Count <= MaxThumbnailsInMemory)
+        {
+            return;
+        }
+
+        var current = _viewer.CurrentPage - 1;
+        var farthest = _loaded
+            .OrderByDescending(index => Math.Abs(index - current))
+            .Take(_loaded.Count - MaxThumbnailsInMemory)
+            .ToList();
+
+        foreach (var index in farthest)
+        {
+            if (index < Items.Count)
+            {
+                Items[index].Image = null;
+            }
+
+            _loaded.Remove(index);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _viewer.PropertyChanged -= OnViewerPropertyChanged;
+        _cancellation.Cancel();
+        _cancellation.Dispose();
+
+        lock (_gate)
+        {
+            _queue.Clear();
+            _queued.Clear();
+        }
+
+        foreach (var item in Items)
+        {
+            item.Image = null;
+        }
+
+        // Fecha o pacote de miniaturas em disco.
+        _cache.Dispose();
+    }
+}
