@@ -245,16 +245,37 @@ S24/S25 podem vir logo após S12.
   ambígua (confiança < 0,5) e Jev ativo → consulta; confiante → heurística;
   **nunca lança** (fallback com motivo). **Entregue em 2026-09-19**: 24 testes
   novos (transporte injetado, sem rede), suíte **1381/1381**, build 0/0.
-  Ver `SESSOES/S27_Triagem_Jev_Slot.md`.
+  Ver `SESSOES/S27_Triagem_Jev_Slot.md`. **Revisada em 2026-09-19** —
+  `SESSOES/REVISAO_S27.md`, **`APROVADO COM RESSALVAS`**: build, suíte (1381) e
+  filtro da sessão (24/24, contagem medida) reproduzidos; a decisão de
+  subprocesso e o roteamento "só a ambígua" elogiados; ressala R1 de **documento
+  divergente da API entregue** (`RecomendarOcrAsync`/`RecomendacaoOcr` no doc vs.
+  `DecidirAsync`/`PageTriageDecision` no código, com faixa de ambiguidade e
+  payload também divergentes), R2 de **transporte real (`ConsultarPorSubprocesso`)
+  sem exercício por teste** — inclusive o filho não é morto no timeout (lição da
+  árvore de processos da S16a não aplicada), R3 de **leg de mutação ausente** e
+  R4/R5 menores (asserção do payload sensível à cultura do host; teto de 1,5 s
+  assumido, não medido), além do **Jev não registrado em `DEPENDENCIAS.md`**. Encaminhamento: sessão curta
+  S27a; **nada disso bloqueia a S20c**.
 
 Ver `AUDITORIA_COBERTURA.md` para o mapeamento completo contra o `projeto.md`.
 
 ## Estado real do projeto
 
 Ver **`MAPA_ESTADO.md`** (raiz do projeto) — o retrato fiel do que está feito,
-do que falta e do que está errado, atualizado a cada revisão.
+do que falta e do que está errado, atualizado a cada revisão. O corpo do mapa
+fica defasado entre §28 e §30; **o addendum §31 (2026-09-19) é o retrato vivo**.
 
-Resumo em 2026-09-17: **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
+Resumo em 2026-09-19: **36 de 36** sessões do plano concluídas mais as extensões
+S16a, S19a, S20a, **S20b**, S26a e **S27** — todas as fases fechadas; S26 só
+dever a verificação do instalador em máquina limpa. Suíte: **1381 aprovados, 0
+falhas** (build `-c Release -warnaserror` → 0 avisos, 0 erros, reproduzido pela
+revisão S27). **S27 revisada** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`).
+**Revisão em atraso: S20b** — revisar antes de abrir a **S20c** (regra de ouro
+§3). Próxima sessão nomeada: **S20c** (edição de região em página escaneada);
+especificação ainda não endurecida.
+
+Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
 S20 + S20a + **S21**).
 Fases 0, 1, 2, 3, 3b, **4 e 5** fechadas; **Fase 6 aberta** com a **S21**

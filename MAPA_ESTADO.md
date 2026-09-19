@@ -1,10 +1,12 @@
 # Mapa de estado — PDF Studio Local
 
-Retrato do projeto em **2026-09-17**, depois da execução da **S21** (Layout Engine
-+ exportação DOCX), a primeira sessão da **Fase 6**. S01–S14 + S03a + S11b + S11c
-+ S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + S20 + S20a +
-S21 executadas — **S20 revisada** (`REVISAO_S20.md`), **S19 ainda não revisada**.
-Atualizado a cada revisão.
+Retrato do projeto em **2026-09-19**, depois da **S27** (slot Jev na triagem de
+OCR) e da **revisão da S27** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`).
+S01–S26 do plano executadas, mais as extensões S16a, S19a, S20a, **S20b**,
+S26a, **S27** e as correções (S03a, S05a, S10a, S11ba/ca/da, S22a, S23a).
+O corpo deste arquivo está defasado a partir do §28 (parou no retrato de
+2026-09-17) — **o estado atual está no addendum §31**, que cobre o que
+aconteceu desde então. Atualizado a cada revisão.
 
 Legenda de gravidade: **CRÍTICO** (quebra resultado) · **ALTO** (engana quem
 vem depois) · **MÉDIO** · **BAIXO**.
@@ -15,15 +17,15 @@ vem depois) · **MÉDIO** · **BAIXO**.
 
 | Métrica | Valor |
 |---|---|
-| Sessões concluídas | **36 de 36** (S01–S14 + S03a + S11b + S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** + S20 + S20a + **S21** + **S22** + **S23** + **S24** + **S25** + **S26**) — **todas as sessões do plano têm entrega**; S26 segue `[~]` só na verificação do instalador em máquina limpa (ver `SESSOES/PENDENCIAS.md`). Fora do plano, **S05a** corrige o `PageBitmapCache` (defeito medido no log do aplicativo: 28 exceções em quatro dias; ver `SESSOES/S05a_Cache_Thread_Safe.md`) |
+| Sessões concluídas | **36 de 36** do plano + extensões fora do plano (**S16a**, **S19a**, **S20a**, **S20b**, **S26a**, **S27**) — ver §31 para o que foi entregue desde o retrato de 2026-09-17. S26 segue `[~]` só na verificação do instalador em máquina limpa (ver `SESSOES/PENDENCIAS.md`) |
 | Fases fechadas | **Fase 0** (fundação), **Fase 1** (viewer), **Fase 2** (modelo), **Fase 3** (edição) e **Fase 3b** (fiação de UI) — S10, S11, S11b, S11c, S11d, S12, S12b, S13, S14, S14b, S14c, S14d entregues. **Fase 4** fechada: **S15** (Page Manager), **S16** (Merge), **S17** (Split + Criar PDF). **Fase 5** fechada: **S18** (pré-processamento de imagem), **S19** (RapidOCR local, camada pesquisável `Tr 3`, OCR em lote) e **S20** (edição de página escaneada por reconstrução de região). **Fase 6 fechada: S21** (Layout Engine + DOCX), **S22** (XLSX) e **S23** (PPTX) entregues. |
 | Esforço do plano concluído | ~13,5 de ~26 SP (≈52%) — **número desatualizado**: não é recalculado desde a Fase 3 (§4) |
-| Build | `-c Release -warnaserror` → **0 avisos, 0 erros** (S21) |
-| Testes | **1107 aprovados, 0 falhas** (1097 antes da S19a; +10 da guarda de contrato) |
+| Build | `-c Release -warnaserror` → **0 avisos, 0 erros** (reproduzido pela revisão S27, 2026-09-19) |
+| Testes | **1381 aprovados, 0 falhas** (reproduzido pela revisão S27; 1357 antes da S27) |
 | Corpus | 25 PDFs: 4 básicos + 17 difíceis sintéticos + **4 reais** |
 | Corpus real | **4 arquivos** — Word 2016 (1 e 2 páginas), Excel 2016 e Chromium/Edge (ver §11) |
-| Commits | **53** (`git rev-list --count HEAD`) — 52 antes da S20a |
-| **Revisões em atraso** | **13 sessões** entregues e nunca revisadas (S10, S11b, S11c, S11d, S14b, S14c, S14d, S15, S16, S17, S18, **S20a**, **S21**) — **S19 revisada em 2026-09-17** (`REVISAO_S19.md`). Ver `SESSOES/REVISAO_GERAL_2026-09-17.md` |
+| Commits | **13** no repositório atual (`git rev-list --count HEAD`) — a contagem da história anterior vale a partir do repositório reconstruído em 2026-09-18 |
+| **Revisões em atraso** | **S20b** (fiação do OCR na UI) e **S26** (verificação do instalador em máquina limpa é o item aberto da sessão) — **S27 revisada em 2026-09-19** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`: doc divergente da API, transporte real sem exercício, leg de mutação ausente; encaminhamento S27a, nada bloqueia a S20c) |
 
 O que existe e funciona hoje: abre um PDF, renderiza com PDFium, navega com
 miniaturas, seleciona texto, busca com FTS5 (inclusive em texto rotacionado),
@@ -2913,3 +2915,74 @@ execução e **16,2 s** na outra (variação da máquina, ambas muito abaixo do 
 
 ---
 
+## 31. Addendum 2026-09-19 — o que aconteceu desde o retrato de 2026-09-17
+
+Este mapa parou de ser atualizado no corpo (o §28-§30 cobrem até a S23a). O que
+segue é o retrato atual, sem reescrever o corpo — cada item aponta para o
+documento dono.
+
+### S20b — UI: OCR da página na interface (entregue 2026-09-18)
+
+`SESSOES/S20b_UI_OCR_Escaneado.md`. Fechou a lacuna que a Fase 5 arrastava:
+**nenhum projeto de `src/` referenciava `PDFStudio.OCR`** — o motor nunca era
+instanciado no app e o instalador carregava 14 MB de modelos sem consumidor.
+Entregou `OcrModelLocator`/`OcrRasterPlan`/`PageOcrService` (30 testes), painel
+da S18 hospedado, progresso síncrono com cancelamento, camada gravada no
+salvamento via `ApplyScannedEdit` só-de-camada que **substitui** a camada velha
+(re-OCR não duplica texto), mutação `s20b` (19 mutantes, 8 do serviço mortos) e
+evidência visual dirigida por UIA que pegou **seis defeitos de costura** —
+inclusive o lock do Pdfium no `File.Replace` do salvamento ("Salvo:" nunca tinha
+aparecido em log). Suíte 1357 verdes na época. **Sem revisão ainda** — é a
+revisão em atraso mais antiga. A edição de região (**S20c**) é a próxima sessão
+e consome o `OcrPage` que a interface agora produz.
+
+### S26 — fechamento da Fase 7
+
+`PDFStudio.Batch` completo (planejador, validação antes de começar, relatório que
+nomeia cada falha, mutação 22/22) + tela Lote fina (`BatchPanel`/`BatchWindow`,
+menu Documento → Processar em lote). Três operações do seletor ficam **apagadas
+com motivo no tooltip** (OCR, Converter para Office, Mesclar). Empacotamento
+self-contained com os modelos de OCR dentro (offline por construção),
+`installer/setup.iss` por usuário, `docs/PRIVACIDADE.md`. Correção **S26a**
+(`SESSOES/S26a_Publish_Executavel.md`): `publish.ps1` 100% ASCII e idempotente.
+Sobra só a **verificação do instalador em máquina limpa**.
+
+### Dois testes flaky consertados (2026-09-17, registrados no INDICE)
+
+`SearchIndexTests` e `S26BatchTests.Paralelismo` mediam a máquina em vez do
+código. Ambos consertados com a técnica do projeto (referência medida na mesma
+execução; portão que força a sobreposição). O segundo escondia vazamento de
+contador no próprio teste — foi assim que a mutação W07 sobreviveu à primeira
+tentativa.
+
+### S27 — slot Jev na triagem de OCR (entregue e revisada 2026-09-19)
+
+`SESSOES/S27_Triagem_Jev_Slot.md` · `SESSOES/REVISAO_S27.md`. O padrão System
+One (TypeSafe/Jev) entra como **realce opcional** da recomendação de OCR: decisões
+type-safe com probabilidade calibrada sobre **features numéricas** da página —
+nunca conteúdo. **Postura local-first preservada**: o guardião do contrato §5
+rejeitou o primeiro desenho (cliente HTTP no Analysis) e o limite da rede ficou
+**fora do processo** (`tools/jev-triage.ps1`, stdin/stdout — padrão qpdf da S16).
+Sem `PDFSTUDIO_JEV_TOOL` o comportamento é idêntico ao anterior: heurística da
+S08 decide sozinha. 24 testes, suíte **1381/1381**, build 0/0.
+
+**Revisão (mesma data): `APROVADO COM RESSALVAS`.** Reproduzidos nesta janela:
+build 0/0, suíte 1381, filtro da sessão **24/24** (contagem medida, regra 7).
+Ressalvas: **R1** o doc da sessão descreve outra API (`RecomendarOcrAsync`/
+`RecomendacaoOcr` vs. `DecidirAsync`/`PageTriageDecision`; faixa de ambiguidade e
+payload também divergentes); **R2** o transporte real (`ConsultarPorSubprocesso`)
+não é exercitado por teste nenhum — e no timeout o filho é **abandonado, não
+morto** (a lição da árvore de processos da S16a não foi aplicada); **R3** leg de
+mutação ausente (`run.sh` sem `s27`); **R4** asserção do payload sensível à
+cultura do host; **R5** teto de 1,5 s assumido, não medido. Além disso o
+Jev/TypeSafe não foi registrado em `DEPENDENCIAS.md`. Encaminhamento: sessão
+curta **S27a**. **Nada disso bloqueia a S20c.**
+
+### Estado vivo
+
+| Item | Estado |
+|---|---|
+| Próxima sessão nomeada | **S20c** — edição de região em página escaneada (painel de regiões, preview a 400%, aplicar/undo); especificação ainda não endurecida |
+| Revisões em atraso | **S20b** (antes de abrir a S20c, pela regra de ouro §3 do INDICE) |
+| Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev fora do `DEPENDENCIAS.md` |
+| `PENDENCIAS.md` | atualizado pela S27 com os três encaixes naturais do slot (lote, perfil da S18, teste de mão com a API real) |
