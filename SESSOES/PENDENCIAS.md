@@ -2852,3 +2852,24 @@ referência na mesma execução, e a asserção sobre a razão.
 **Risco se não resolver:** toda verificação final de harness (que roda a suíte
 inteira depois de N builds) pode acusar uma falha que não é defeito, e a sessão
 que estiver sendo fechada naquele momento leva a culpa.
+
+## S27 — extensões naturais do slot Jev (decisionado, não urgente)
+
+A S27 entregou o slot (`PageTriageService` + adaptador `tools/jev-triage.ps1`)
+para a recomendação de OCR da página corrente. Três encaixes ficaram de fora
+por escopo, todos já apontados na análise do `herdr-jev`:
+
+1. **Lote (S17):** roteamento por arquivo — quais estágios rodar em cada
+   documento da fila. É triagem pura, o caso de uso central do padrão; o
+   serviço já devolve decisão tipada, falta o chamador no `BatchViewModel`.
+2. **Sugestão de perfil na S18:** default sugerido com probabilidade
+   ("Perfil sugerido: Scanner · 92%"), usuário confirma. O payload precisa
+   das features de imagem que a S18 já mede.
+3. **Teste de mão com a API real:** o adaptador está pronto, mas a consulta
+   a `https://api.typesafe.ai/v1/systemone` nunca foi executada (precisa de
+   `TYPESAFE_API_KEY`). Formato do envelope copiado do cliente TypeScript do
+   herdr-jev (`src/triage/client.ts`) — risco baixo, mas é contrato assumido
+   de terceiro, não afirmado por teste.
+
+**Postura:** sem `PDFSTUDIO_JEV_TOOL` nenhuma dessas peças é exigida — o app
+funciona idêntico a hoje. Qualquer uma das três é sessão curta.

@@ -80,6 +80,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Disponibilidade dos modelos (T1), consultada a cada abertura.</summary>
     private OcrAvailability? _ocrDisponibilidade;
 
+    // ---------------------------------------------- S27: triagem da pagina ----
+
+    /// <summary>
+    /// S27: triagem da recomendacao de OCR. Heuristica da S08 SEMPRE; Jev
+    /// (System One Model, TypeSafe) opcional — so na pagina ambigua e apenas
+    /// com TYPESAFE_API_KEY no ambiente (sem ela, comportamento identico ao
+    /// de hoje: zero rede).
+    /// </summary>
+    private readonly IPageTriageService _triagem;
+
+    /// <summary>Decisao da pagina corrente quando o Jev foi consultado.</summary>
+    private PageTriageDecision? _triagemAtual;
+
+    private CancellationTokenSource? _triagemCancellation;
+
     /// <summary>
     /// O motor, UM por documento e criado FORA da thread de UI (armadilha 4 da
     /// S20b: o construtor carrega tres .onnx — 10 instancias somaram ~400 MB
@@ -124,7 +139,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IPdfDocumentService documentService,
         IFileDialogService fileDialog,
         IImageFileDialogs imageDialogs,
-        IPasswordPrompt passwordPrompt)
+        IPasswordPrompt passwordPrompt,
+        IPageTriageService? triagem = null)
     {
         ArgumentNullException.ThrowIfNull(documentService);
         ArgumentNullException.ThrowIfNull(fileDialog);
@@ -135,6 +151,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _fileDialog = fileDialog;
         _imageDialogs = imageDialogs;
         _passwordPrompt = passwordPrompt;
+
+        // S27: sem servico injetado, triagem offline pura (Jev desativado).
+        _triagem = triagem ?? new PageTriageService(JevOptions.Desativado);
 
         OpenCommand = new AsyncRelayCommand(OpenAsync);
         ZoomInCommand = new RelayCommand(() => _viewer?.ZoomIn());
@@ -1368,6 +1387,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CurrentPageClassification = index >= 0 && index < _openReport.Classifications.Count
             ? _openReport.Classifications[index]
             : null;
+
+        // S27: a página corrente mudou (ou a classificação dela chegou). Se for
+        // ambígua e o Jev estiver ativo, consulta em background; sem Jev é
+        // no-op. A decisão chega depois e reescreve o trecho de OCR da barra.
+        DespacharTriagemDaPaginaCorrente();
     }
 
     /// <summary>O trecho "OCR: ..." da barra de status (item 4 da S08).</summary>
@@ -1389,9 +1413,56 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // o zoom logo ao lado e escrito "107%" — os dois lado a lado ficavam
         // inconsistentes. Medido com probe de cultura: invariant -> "92 %",
         // pt-BR -> "92%". O DoD da S08 pede literalmente "confiança 91%".
+        // S27: quando o Jev afinou a decisão, o status diz — e mostra a
+        // probabilidade calibrada dele, não a da heurística.
+        if (_triagemAtual is { JevConsultado: true, Source: "jev" } decisao &&
+            decisao.PageIndex == classification.PageIndex)
+        {
+            return decisao.RequiresOcr
+                ? $"OCR recomendado (Jev, {decisao.Confidence * 100:0}%)"
+                : $"OCR: não necessário (Jev, {decisao.Confidence * 100:0}%)";
+        }
+
         return classification.RequiresOcr
             ? $"OCR recomendado (confiança {classification.Confidence * 100:0}%)"
             : "OCR: não necessário";
+    }
+
+    /// <summary>
+    /// S27: consulta a triagem da página corrente em segundo plano. O resultado
+    /// só sobrescreve a barra se a página ainda for a mesma (o usuário pode ter
+    /// rolado enquanto o Jev respondia). Sem Jev configurado isto é um no-op
+    /// barato — a decisão sai sincronamente da heurística.
+    /// </summary>
+    private async void DespacharTriagemDaPaginaCorrente()
+    {
+        var classificacao = _currentPageClassification;
+        if (classificacao is null || !PageTriageService.Ambigua(classificacao))
+        {
+            return;
+        }
+
+        _triagemCancellation?.Cancel();
+        _triagemCancellation?.Dispose();
+        var cancellation = new CancellationTokenSource();
+        _triagemCancellation = cancellation;
+
+        try
+        {
+            var decisao = await _triagem.DecidirAsync(classificacao, cancellation.Token)
+                .ConfigureAwait(true);
+            if (cancellation.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _triagemAtual = decisao;
+            StatusText = BuildStatus();
+        }
+        catch (OperationCanceledException)
+        {
+            // Página trocou ou documento fechou: caminho normal.
+        }
     }
 
     private void OnViewerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -1687,6 +1758,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         _ocrDocumento = null;
         OcrProgresso = string.Empty;
+
+        // S27: a triagem da página antiga não pode reescrever a barra do novo.
+        if (_triagemCancellation is not null)
+        {
+            _triagemCancellation.Cancel();
+            _triagemCancellation.Dispose();
+            _triagemCancellation = null;
+        }
+        _triagemAtual = null;
 
         // A classificacao do documento antigo nao pode vazar para o novo.
         if (_classificationCancellation is not null)

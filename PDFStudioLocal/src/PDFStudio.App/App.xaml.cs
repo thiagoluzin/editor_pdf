@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using PDFStudio.App.Services;
 using PDFStudio.App.ViewModels;
+using PDFStudio.Analysis;
 using PDFStudio.Compression;
 using PDFStudio.Core;
 using PDFStudio.Core.Editing;
@@ -140,6 +141,12 @@ public partial class App : Application
         services.AddSingleton<IMergePipeline, MergePipeline>();
         services.AddTransient<CreatePdfViewModel>();
         services.AddTransient<CreatePdfWindow>();
+
+        // S27: triagem da recomendacao de OCR. Heuristica da S08 sempre; Jev
+        // (System One, TypeSafe) opcional via TYPESAFE_API_KEY — sem chave, o
+        // servico nunca toca na rede e o comportamento e identico ao anterior.
+        services.AddSingleton<IPageTriageService>(
+            _ => new PageTriageService(JevOptions.DoAmbiente()));
 
         services.AddSingleton<MainViewModel>();
     }

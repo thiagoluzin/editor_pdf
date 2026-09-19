@@ -234,6 +234,18 @@ S24/S25 podem vir logo após S12.
   camada pelo caminho anexo da S19; ver §"Verificação final" do doc. A edição de
   região (**S20c**) é a próxima e consome o `OcrPage` que a interface agora
   produz. Ver `SESSOES/S20b_UI_OCR_Escaneado.md`.
+- `S27` o slot do **Jev** (System One, TypeSafe) para a recomendação de OCR,
+  inspirado no `herdr-jev` (Flávio Martil): decisões type-safe com probabilidade
+  calibrada sobre **features numéricas** da página (nunca conteúdo). **Postura
+  local-first preservada**: o guardião do contrato §5 (`ContractSemRedeTests`)
+  rejeitou o primeiro desenho (cliente HTTP no Analysis) — o limite da rede
+  ficou **fora do processo**, no adaptador `tools/jev-triage.ps1` por
+  stdin/stdout, o mesmo padrão do qpdf da S16. Sem `PDFSTUDIO_JEV_TOOL` o
+  comportamento é idêntico ao de hoje: heurística da S08 decide sozinha. Página
+  ambígua (confiança < 0,5) e Jev ativo → consulta; confiante → heurística;
+  **nunca lança** (fallback com motivo). **Entregue em 2026-09-19**: 24 testes
+  novos (transporte injetado, sem rede), suíte **1381/1381**, build 0/0.
+  Ver `SESSOES/S27_Triagem_Jev_Slot.md`.
 
 Ver `AUDITORIA_COBERTURA.md` para o mapeamento completo contra o `projeto.md`.
 
