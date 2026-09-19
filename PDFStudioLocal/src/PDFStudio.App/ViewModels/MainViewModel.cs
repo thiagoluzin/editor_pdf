@@ -7,8 +7,11 @@ using PDFStudio.App.Services;
 using PDFStudio.Core.Pdf;
 using PDFStudio.Core.Editing;
 using PDFStudio.DocumentModel;
+using PDFStudio.Imaging;
+using PDFStudio.OCR;
 using PDFStudio.Rendering;
 using PDFStudio.Security;
+using PDFStudio.ScannedEdit;
 using PDFStudio.Storage;
 using PDFStudio.UI.Viewing;
 using Serilog;
@@ -71,6 +74,41 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // vazia e Ctrl+Z/Ctrl+Y sao no-ops — o binding e a condicao CanExecute
     // ja estao certos para quando a S11 comecar a empilhar.
     private CommandStack? _stack;
+
+    // ------------------------------------------------ S20b: OCR da pagina ----
+
+    /// <summary>Disponibilidade dos modelos (T1), consultada a cada abertura.</summary>
+    private OcrAvailability? _ocrDisponibilidade;
+
+    /// <summary>
+    /// O motor, UM por documento e criado FORA da thread de UI (armadilha 4 da
+    /// S20b: o construtor carrega tres .onnx — 10 instancias somaram ~400 MB
+    /// de alocação nativa na S19). <c>LazyThreadSafetyMode.ExecutionAndPublication</c>:
+    /// duas paginas pedidas em sequencia nao constroem dois motores.
+    /// </summary>
+    private Lazy<IOcrEngine>? _ocrMotor;
+
+    /// <summary>
+    /// Pre-processamento amarrado ao Recognize (T7). O padrao e <c>null</c>:
+    /// deskew e perspectiva corrigem a imagem e DESLOCAM as caixas do OCR em
+    /// relacao a imagem gravada — e o "fantasma" que a S20 proibe. A escolha
+    /// so muda este campo pela janela do painel da S18 (T7), e a recusa de
+    /// grade do servico e o portao quando o usuario escolhe um perfil agressivo.
+    /// </summary>
+    private PreprocessOptions? _ocrPreprocessamento;
+
+    /// <summary>Cancelamento do OCR corrente.</summary>
+    private CancellationTokenSource? _ocrCancellation;
+
+    /// <summary>Estado de progresso do OCR (vira a barra e o texto de status).</summary>
+    private string _ocrProgresso = string.Empty;
+
+    /// <summary>
+    /// O documento aberto, para o render do OCR (S20b). O <c>IPdfDocument</c>
+    /// e dono do PDFium; o <see cref="PdfViewerViewModel"/> guarda o dele e
+    /// nao o expoe — e o App, que abriu o documento, quem empresta.
+    /// </summary>
+    private IPdfDocument? _ocrDocumento;
 
     /// <summary>
     /// S15: estado das paginas da sessao (ordem, rotacao, exclusao, duplicatas).
@@ -155,6 +193,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // Habilita so quando ha edicao ainda nao gravada.
         SaveCommand = new AsyncRelayCommand(SaveAsync, () => HasUnsavedEdits);
         SaveAsCommand = new AsyncRelayCommand(SaveAsAsync, () => HasUnsavedEdits);
+
+        // S20b: o OCR da pagina. CanExecute consulta o QUE FOI MEDIDO na
+        // abertura (armadilha 2): sem modelos, o item fica desabilitado e o
+        // tooltip diz onde se procurou — o item não some.
+        OcrPageCommand = new AsyncRelayCommand(
+            () => OcrPaginaAtualAsync(),
+            () => _ocrDisponibilidade is { Disponivel: true }
+                && !IsOcrEmAndamento
+                && _viewer is not null);
+        OcrCancelCommand = new RelayCommand(
+            () => _ocrCancellation?.Cancel(),
+            () => IsOcrEmAndamento);
+
+        // O motor do OCR vive enquanto a janela viver (armadilha 4 da S20b):
+        // um Lazy por aplicativo, com o valor construido FORA da thread de UI
+        // (a primeira pagina reconhecida o dispara dentro do Task.Run). A
+        // fabrica le a disponibilidade da abertura corrente.
+        _ocrMotor = new Lazy<IOcrEngine>(
+            CriarMotorOcr,
+            System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <summary>
@@ -200,7 +258,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         var plans = _viewer.GetDirtyEditPlans();
         var hasPageWork = _pages is not null && _pages.HasChanges;
-        if (plans.Count == 0 && !hasPageWork)
+        var temCamadasOcr = _viewer.HasPendingScannedLayers;
+        if (plans.Count == 0 && !hasPageWork && !temCamadasOcr)
         {
             StatusText = "Nenhuma edicao aplicavel para salvar";
             return;
@@ -225,7 +284,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         var plans = _viewer.GetDirtyEditPlans();
         var hasPageWork = _pages is not null && _pages.HasChanges;
-        if (plans.Count == 0 && !hasPageWork)
+        var temCamadasOcr = _viewer.HasPendingScannedLayers;
+        if (plans.Count == 0 && !hasPageWork && !temCamadasOcr)
         {
             StatusText = "Nenhuma edicao aplicavel para salvar";
             return;
@@ -247,6 +307,169 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await WriteAndReloadAsync(_viewer.FilePath, target, plans);
     }
 
+    // ------------------------------------------------ S20b: OCR da pagina ----
+
+    /// <summary>
+    /// Constroi o motor UMA vez, fora da thread de UI. So e chamada dentro do
+    /// Task.Run do fluxo do OCR (o Lazy dispara aqui, nao no clique).
+    /// </summary>
+    private IOcrEngine CriarMotorOcr()
+    {
+        var disponibilidade = _ocrDisponibilidade
+            ?? throw new InvalidOperationException("a disponibilidade do OCR ainda nao foi medida.");
+        if (!disponibilidade.Disponivel || disponibilidade.Modelos is null)
+        {
+            throw new InvalidOperationException(disponibilidade.Motivo);
+        }
+
+        return new RapidOcrEngine(disponibilidade.Modelos);
+    }
+
+    /// <summary>
+    /// T3..T6: roda o OCR da pagina atual e guarda a camada pesquisavel. As
+    /// decisoes sao do servico (<see cref="PageOcrService"/>); a tela so mostra
+    /// progresso, recusa e sucesso — e cancela quando o usuario pede.
+    /// </summary>
+    private async Task OcrPaginaAtualAsync()
+    {
+        if (_viewer is null || _ocrMotor is null || _ocrDocumento is null)
+        {
+            return;
+        }
+
+        var pagina = _viewer.CurrentPage - 1;
+        var classificacao = _openReport is not null
+            && pagina >= 0 && pagina < _openReport.Classifications.Count
+                ? _openReport.Classifications[pagina]
+                : null;
+
+        // Portao barato ANTES de qualquer thread: sem classificacao (a S08
+        // ainda roda em pano de fundo) a recusa e de tela, sem traceback.
+        if (classificacao is null)
+        {
+            StatusText = "OCR: a classificacao da pagina ainda nao chegou; tente de novo em instantes.";
+            return;
+        }
+
+        var pageModel = _viewer.ObjectProvider?.GetPageModel(pagina);
+        if (pageModel is null)
+        {
+            StatusText = $"OCR: nao foi possivel obter o modelo da pagina {pagina}.";
+            return;
+        }
+
+        // T7: o perfil corrente do painel da S18 e o pre-processamento do
+        // reconhecimento. A entrada propria (menu/atalho) abre o painel para
+        // escolher o perfil — aqui o OCR roda com o que ja esta escolhido.
+        var documento = _ocrDocumento;
+        var disponibilidade = _ocrDisponibilidade!;
+        var motor = _ocrMotor;
+        var preprocessamento = _ocrPreprocessamento;
+
+        var cancelamento = new CancellationTokenSource();
+        _ocrCancellation = cancelamento;
+        OnPropertyChanged(nameof(IsOcrEmAndamento));
+        OcrPageCommand.NotifyCanExecuteChanged();
+        OcrCancelCommand.NotifyCanExecuteChanged();
+
+        // T4 (armadilha 5): progresso SINCRONO. Progress<T> posta pela thread
+        // pool e chega fora de ordem (medido na S19); este IProgress roda na
+        // thread que chama — dentro do Task.Run — e a barra nunca anda para tras.
+        var progresso = new ProgressoSincono(fase => OcrProgresso = fase);
+
+        try
+        {
+            IsBusy = true;
+            var resultado = await Task.Run(() =>
+            {
+                progresso.Report($"OCR: modelos em {disponibilidade.Caminho}");
+                var engine = motor.Value;
+                if (motor.IsValueCreated)
+                {
+                    progresso.Report("OCR: motor pronto.");
+                }
+                else
+                {
+                    progresso.Report("OCR: carregando os modelos (.onnx), primeira vez...");
+                    engine = motor.Value;
+                    progresso.Report("OCR: motor pronto.");
+                }
+
+                progresso.Report("OCR: renderizando a pagina na resolucao da imagem...");
+                var servico = new PageOcrService(engine, preprocessamento);
+                var saida = servico.Executar(
+                    pageModel,
+                    classificacao,
+                    (escala, ct) => documento.RenderPage(pagina, escala, ct),
+                    cancelamento.Token);
+                progresso.Report("OCR: concluido.");
+                return saida;
+            }, cancelamento.Token).ConfigureAwait(true);
+
+            if (!resultado.Ok)
+            {
+                // T6: recusa com motivo na tela — o mesmo Motivo que os testes
+                // assertam no motor. Nada foi gravado; o arquivo nao e tocado.
+                StatusText = $"OCR: {resultado.Motivo}";
+                return;
+            }
+
+            // T5: a camada vai para o armazem do viewer; e o PROXIMO Salvar que
+            // a grava — na mesma janela de gravacao do texto e das paginas.
+            _viewer.SetPendingScannedLayer(resultado.Camada!);
+            OnPropertyChanged(nameof(HasUnsavedEdits));
+            SaveCommand.NotifyCanExecuteChanged();
+            SaveAsCommand.NotifyCanExecuteChanged();
+            StatusText = $"OCR: {resultado.Motivo} — salve para gravar a camada pesquisavel.";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "OCR: cancelado.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log.Warning(ex, "OCR indisponivel ao executar.");
+            StatusText = $"OCR: {ex.Message}";
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha no OCR da pagina {Pagina}.", pagina);
+            StatusText = $"OCR: falhou — {ex.Message}";
+        }
+        finally
+        {
+            cancelamento.Dispose();
+            if (ReferenceEquals(_ocrCancellation, cancelamento))
+            {
+                _ocrCancellation = null;
+                OnPropertyChanged(nameof(IsOcrEmAndamento));
+            }
+            IsBusy = false;
+            OcrProgresso = string.Empty;
+            OcrPageCommand.NotifyCanExecuteChanged();
+            OcrCancelCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    /// <summary>
+    /// T7: recebe o perfil escolhido no painel da S18 (a janela chama ao
+    /// fechar). <c>null</c> = rodar na imagem como esta.
+    /// </summary>
+    internal void DefinirPreprocessamento(PreprocessOptions? opcoes)
+    {
+        _ocrPreprocessamento = opcoes;
+    }
+
+    /// <summary>
+    /// IProgress que executa o delegado NA THREAD QUE CHAMA. O padrao que a
+    /// S19 mediu: <see cref="Progress{T}"/> posta pela thread pool e as fases
+    /// chegam fora de ordem; aqui a ordem e a do codigo.
+    /// </summary>
+    private sealed class ProgressoSincono(Action<string> destino) : IProgress<string>
+    {
+        public void Report(string value) => destino(value);
+    }
+
     /// <summary>
     /// Aplica os planos (incremental update) e reabre o arquivo gravado. Nunca
     /// corrompe: erros de gravacao sao capturados e mostrados, sem derrubar a
@@ -264,9 +487,47 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // roda fora da UI para nao travar o despacho.
             // S15: texto/imagem e paginas vao na MESMA atualizacao incremental.
             var pages = _pages;
+
+            // S20b (T5): a camada pesquisavel do OCR entra no MESMO salvamento,
+            // num update proprio e encadeado DEPOIS do principal — via
+            // ApplyScannedEdit com patch SO-DE-CAMADA (Images vazio), o caminho
+            // que SUBSTITUI a camada anterior pela marca LayerMarker. O
+            // ApplySearchableLayer (S19) so ANEXA: re-OCR gravaria o texto
+            // duplicado — medido na evidencia da S20b (131 -> 262 chars).
+            var camadas = _viewer?.GetPendingScannedLayers() ?? [];
+
+            // O Apply exige AO MENOS um plano de texto ou operacao de pagina
+            // (lanca caso contrario) — um save so de camada OCR pula direto
+            // para o ApplyScannedEdit so-de-camada.
+            var temTrabalhoDeTexto = plans.Count > 0 || (_pages is { HasChanges: true });
+
+            // Fechar os leitores ANTES de gravar: o Pdfium mantem o arquivo
+            // aberto por caminho enquanto o documento esta na tela, e o
+            // File.Replace dos gravadores falha com IOException enquanto ele
+            // vive (medido na S20b com probe externo sobre o caminho real, app
+            // aberto). E o que o nome WriteAndReload promete: fechar, gravar,
+            // reabrir — o OpenFileAsync abaixo recria viewer, indice e analise
+            // a partir do arquivo JA salvo. Roda na UI: CloseViewer toca
+            // estado observavel.
+            CloseViewer();
+
             await Task.Run(() =>
-                new IncrementalPatchWriter().Apply(sourcePath, outputPath, plans, pages))
-                .ConfigureAwait(true);
+            {
+                if (temTrabalhoDeTexto)
+                {
+                    new IncrementalPatchWriter().Apply(sourcePath, outputPath, plans, pages);
+                }
+                if (camadas.Count > 0)
+                {
+                    new IncrementalPatchWriter().ApplyScannedEdit(
+                        outputPath,
+                        outputPath,
+                        camadas.Select(c => new ScannedEditPatch(
+                            c.PageIndex,
+                            Images: [],
+                            Layer: c.Lines)).ToArray());
+                }
+            }).ConfigureAwait(true);
 
             // Reabre o arquivo gravado: reanalisa (OperatorRange fresco) e o
             // bitmap passa a mostrar o texto editado. A pilha de undo e
@@ -319,6 +580,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+
+            // Falhou depois de fechar o documento para gravar: reabre o
+            // original (os gravadores sao atomicos — se o replace nao
+            // aconteceu, o arquivo em disco segue integro). No caminho de
+            // sucesso o OpenFileAsync ja reabriu, e _viewer nao e null.
+            if (_viewer is null)
+            {
+                try
+                {
+                    await OpenFileAsync(sourcePath);
+                }
+                catch (Exception reabertura)
+                {
+                    Log.Warning(reabertura, "Reabertura apos falha de salvamento tambem falhou.");
+                }
+            }
         }
     }
 
@@ -368,6 +645,41 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
     public bool HasUnsavedEdits => _viewer?.HasUnsavedEdits == true;
+
+    /// <summary>Ctrl+R? Nao: a S20b nao pede atalho — item de menu com tooltip.</summary>
+    public IAsyncRelayCommand OcrPageCommand { get; }
+
+    /// <summary>Cancela o OCR em andamento (T4: o botao que vira Cancelar).</summary>
+    public IRelayCommand OcrCancelCommand { get; }
+
+    /// <summary>Progresso do OCR da pagina, na barra de status (T4).</summary>
+    public string OcrProgresso
+    {
+        get => _ocrProgresso;
+        private set => SetProperty(ref _ocrProgresso, value);
+    }
+
+    /// <summary>Verdadeiro enquanto o OCR da pagina roda (o botao vira Cancelar).</summary>
+    public bool IsOcrEmAndamento => _ocrCancellation is not null;
+
+    /// <summary>
+    /// Item desabilitado com motivo, nao item que sumiu (armadilha 3 da S20b):
+    /// o tooltip diz se os modelos faltam e ONDE se procurou.
+    /// </summary>
+    public string OcrTooltip
+    {
+        get
+        {
+            if (_ocrDisponibilidade is null)
+            {
+                return "OCR: abra um documento primeiro.";
+            }
+
+            return _ocrDisponibilidade.Disponivel
+                ? $"Executa o OCR da pagina atual na resolucao da imagem e grava a camada pesquisavel ({_ocrDisponibilidade.Caminho})."
+                : $"OCR indisponivel: {_ocrDisponibilidade.Motivo}";
+        }
+    }
 
     /// <summary>
     /// Pilha de undo/redo da sessora de edicao (S10). Nula antes do primeiro
@@ -748,10 +1060,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // WriteAndReload reabre o arquivo ja com as paginas na ordem nova.
             _pages = new PageSequence(document.PageCount);
 
+            // S20b: a disponibilidade dos modelos e medida a cada abertura. O
+            // documento so fica acessivel ao render do OCR DEPOIS de fechar o
+            // anterior (o CloseViewer anula _ocrDocumento) — e o notify sai so
+            // quando _viewer ja aponta para o viewer novo, senao o botao da
+            // toolbar congelava desabilitado (CanExecute via _viewer null).
+            _ocrDisponibilidade = await Task.Run(() =>
+                OcrModelLocator.Localizar()).ConfigureAwait(true);
+            OnPropertyChanged(nameof(OcrTooltip));
+
             // Fecha o documento anterior antes de abrir o novo: nenhuma
             // miniatura do arquivo antigo pode vazar para o novo.
             CloseViewer();
             Viewer = viewer;
+            _ocrDocumento = document;
+            OcrPageCommand.NotifyCanExecuteChanged();
             viewer.PropertyChanged += OnViewerPropertyChanged;
 
             await viewer.OpenAsync();
@@ -1353,6 +1676,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsIndexing = false;
         IndexProgress = string.Empty;
 
+        // S20b: o OCR renderiza pelo documento antigo — cancela e solta a
+        // referencia antes de o viewer ser descartado.
+        if (_ocrCancellation is not null)
+        {
+            _ocrCancellation.Cancel();
+            _ocrCancellation.Dispose();
+            _ocrCancellation = null;
+            OnPropertyChanged(nameof(IsOcrEmAndamento));
+        }
+        _ocrDocumento = null;
+        OcrProgresso = string.Empty;
+
         // A classificacao do documento antigo nao pode vazar para o novo.
         if (_classificationCancellation is not null)
         {
@@ -1397,5 +1732,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         CloseViewer();
+
+        // S20b: o motor carregou tres .onnx e ocupa memoria nativa — solta
+        // quando a janela fecha (armadilha 4: "Lazy, unica, descartada com a
+        // janela").
+        if (_ocrMotor is not null && _ocrMotor.IsValueCreated)
+        {
+            (_ocrMotor.Value as IDisposable)?.Dispose();
+        }
+        _ocrMotor = null;
     }
 }

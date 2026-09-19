@@ -31,6 +31,14 @@
          tela vive na UI; e AQUI que o pedido validado vira operacao de verdade
          (BatchOperationFactory), porque so o App conhece o PdfProtector. -->
     <ProjectReference Include="..\PDFStudio.Batch\PDFStudio.Batch.csproj" />
+    <!-- S20b: o OCR da pagina. O motor (RapidOcrEngine) e o localizador de
+         modelos (OcrModelLocator) vem do OCR; o servico da pagina
+         (PageOcrService) do ScannedEdit. Referencia DIRETA de proposito: e
+         aqui que o comando da tela monta o fluxo — e a partir daqui que
+         PDFStudio.OCR.dll sai no publish (antes, nenhum projeto de runtime a
+         carregava e o instalador distribuia 14 MB de models que nada lia). -->
+    <ProjectReference Include="..\PDFStudio.OCR\PDFStudio.OCR.csproj" />
+    <ProjectReference Include="..\PDFStudio.ScannedEdit\PDFStudio.ScannedEdit.csproj" />
     <!-- S24: o motor da compressao. A tela vive na UI; e AQUI que o dialogo de
          perfil vira operacao de verdade (CompressionService), porque so o App
          conhece o Pdfium e o analisador. -->

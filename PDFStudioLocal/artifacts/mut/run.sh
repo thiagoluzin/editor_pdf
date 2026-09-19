@@ -252,16 +252,17 @@ case "$SESSION" in
     FILTER='FullyQualifiedName~S20'
     ;;
   s20b)
-    # O localizador de modelos (a S26 poe models\ ao lado do executavel) e o
+    # O localizador de modelos (a S26 poe models\ ao lado do executavel), o
     # plano de raster do OCR (em que escala renderizar para cair na grade da
-    # imagem).
+    # imagem) e o servico de OCR da pagina (recusas antes do gasto, um render
+    # so, amarracao do pre-processamento e camada pesquisavel).
     #
-    # O filtro cobre as DUAS classes novas. N06 so e pego porque o teste de
+    # O filtro cobre as TRES classes novas. N06 so e pego porque o teste de
     # pagina sem dimensao usa largura zero com altura VALIDA: com os dois eixos
     # zerados, `||` virado em `&&` continuaria recusando e o mutante passaria
     # por teste sem lacuna nenhuma.
-    IDS="N01 N02 N03 N04 N05 N06 N07 N08 N09 N10 N11"
-    FILTER='FullyQualifiedName~OcrModelLocatorTests|FullyQualifiedName~S20bRasterPlanTests'
+    IDS="N01 N02 N03 N04 N05 N06 N07 N08 N09 N10 N11 H01 H02 H03 H04 H05 H06 H07 H08"
+    FILTER='FullyQualifiedName~OcrModelLocatorTests|FullyQualifiedName~S20bRasterPlanTests|FullyQualifiedName~S20bPageOcrServiceTests'
     ;;
   s21)
     # Leitura de layout (PDFStudio.LayoutEngine) + escrita de DOCX
@@ -477,6 +478,27 @@ declare -A ALVO=(
   [K07]="S24DeduplicationTests (pixels diferentes nao sao duplicata)"
   [K08]="S24WriterTests (compactacao reportada)"
   [K09]=S24CompressionTests
+  # S20b — raster e localizador (as entradas N faltavam no mapa).
+  [N01]=S20bRasterPlanTests
+  [N02]=S20bRasterPlanTests
+  [N03]=S20bRasterPlanTests
+  [N04]=S20bRasterPlanTests
+  [N05]=S20bRasterPlanTests
+  [N06]=S20bRasterPlanTests
+  [N07]=S20bRasterPlanTests
+  [N08]=S20bRasterPlanTests
+  [N09]=OcrModelLocatorTests
+  [N10]=OcrModelLocatorTests
+  [N11]=OcrModelLocatorTests
+  # S20b parte 2 — o servico de OCR da pagina (H01..H08).
+  [H01]=S20bPageOcrServiceTests
+  [H02]=S20bPageOcrServiceTests
+  [H03]=S20bPageOcrServiceTests
+  [H04]=S20bPageOcrServiceTests
+  [H05]=S20bPageOcrServiceTests
+  [H06]=S20bPageOcrServiceTests
+  [H07]=S20bPageOcrServiceTests
+  [H08]=S20bPageOcrServiceTests
 )
 
 declare -A ARQUIVO=(
@@ -751,6 +773,15 @@ declare -A ARQUIVO=(
   [N09]=src/PDFStudio.OCR/OcrModelLocator.cs
   [N10]=src/PDFStudio.OCR/OcrModelLocator.cs
   [N11]=src/PDFStudio.OCR/OcrModelLocator.cs
+  # S20b parte 2 — o servico de OCR da pagina (H01..H08).
+  [H01]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H02]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H03]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H04]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H05]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H06]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H07]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  [H08]=src/PDFStudio.ScannedEdit/PageOcrService.cs
 )
 
 TMP="/tmp/$SESSION"

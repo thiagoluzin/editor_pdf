@@ -1720,6 +1720,28 @@ código conhece (`AppPaths.ModelsDirectory`) aponta para
 imagem — os testes da S20 desenham o scan à mão (`S20Support.Desenhar`) e nunca
 renderizam.
 
+**RESOLVIDA (2026-09-18, S20b):** o OCR da página está na interface — item de
+menu "Documento → Reconhecer texto da página" com disponibilidade medida na
+abertura (item desabilitado com o caminho procurado no tooltip), motor `Lazy`
+único criado fora da thread de UI, progresso por fases **sincrono** (o padrão
+`Progress<T>` fora de ordem da S19 não entrou), cancelamento, recusas com o
+motivo na barra de status e a camada pesquisável gravada no salvamento
+(`ApplyScannedEdit` com patch só-de-camada, que **substitui** a camada OCR velha
+pela marca `LayerMarker` — rodar o OCR duas vezes não duplica texto). O painel
+da S18 ganhou dono (janela modal "Documento → Pré-processamento da página") e o
+perfil escolhido é amarrado ao `Recognize` — com o aviso de que deskew/
+perspectiva podem custar a recusa de grade. `PDFStudio.OCR.dll` e
+`PDFStudio.ScannedEdit.dll` saem no publish. **Fechada na evidência visual
+(2026-09-19):** ciclo completo provado no publish self-contained (abrir →
+classificar → OCR → salvar → reaberto → texto pesquisável no disco, `qpdf
+--check` limpo) — e a evidência pegou seis defeitos de costura que a suíte não
+alcancava (botão congelado, Salvar cego às camadas, lock do Pdfium no
+`File.Replace` — "Salvo:" nunca tinha aparecido em log de máquina —, camada
+duplicada pelo caminho anexo da S19, mensagem 0-based, painel modal no meio do
+OCR); ver §"Verificação final" do doc da S20b. **Sobrou (destino S20c):** o OCR
+de página inteira não habilita edição de região — o `OcrPage` produzido é
+guardado, mas a S20c é quem o consome no painel de regiões.
+
 ---
 
 ## S20 — A edição de região não está na interface

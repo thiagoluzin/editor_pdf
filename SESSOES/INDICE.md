@@ -103,7 +103,7 @@ estão em `S14d_UI_Dialogos_Imagem.md`.
 | S19a | Correções da revisão S19: guarda de rede | P | S19 | [x] |
 | S20 | Edição de página escaneada | G | S19 | [x] |
 | S20a | Correção da revisão S20: página com `/Rotate` recusada | P | S20 | [x] |
-| S20b | UI: OCR da página na interface (modelos, progresso, camada) | M | S19, S20/S20a, S18 | [ ] |
+| S20b | UI: OCR da página na interface (modelos, progresso, camada) | M | S19, S20/S20a, S18 | [x] |
 
 ## Fase 6 — Exportação Office
 
@@ -216,11 +216,24 @@ S24/S25 podem vir logo após S12.
   a frase de sucesso do qpdf contém a palavra "errors"), com controle negativo de
   arquivo quebrado e SKIP visível por `FactAttribute`. Suíte: **1348 verdes**.
 - `S20b` a fiação de UI que a Fase 5 nunca teve e que a `REVISAO_GERAL` chamava
-  de "S27 (ou S20b)". É mais que "falta o painel": **nenhum projeto de `src/`
-  referencia `PDFStudio.OCR`** — o motor nunca é instanciado no aplicativo e o
-  instalador carrega 14 MB de `models/` sem consumidor. A edição de região
-  (**S20c**) vem depois, porque sem `OcrPage` o planejador não tem o que
-  planejar. Ver `SESSOES/S20b_UI_OCR_Escaneado.md`.
+  de "S27 (ou S20b)". Era mais que "falta o painel": **nenhum projeto de `src/`
+  referenciava `PDFStudio.OCR`** — o motor nunca era instanciado no aplicativo e
+  o instalador carregava 14 MB de `models/` sem consumidor. **Entregue em
+  2026-09-18** (as duas passadas: motor T1–T2 e costura T3–T8): decisões no
+  motor (`OcrModelLocator`, `OcrRasterPlan`, `PageOcrService` — 30 testes), UI
+  liga e notifica (item com tooltip do caminho procurado, motor `Lazy` fora da
+  thread de UI, progresso síncrono, cancelamento, camada gravada no salvamento
+  via `ApplyScannedEdit` só-de-camada que **substitui** a camada velha — re-OCR
+  não duplica texto), painel da S18 hospedado e amarrado ao `Recognize`,
+  mutação `s20b` com **19 mutantes, 8 do serviço mortos** no run (H01 provou-se
+  letal antes, quando ficou mutado na árvore e a suíte o derrubou com dimensões
+  IGUAIS na mensagem), 1357 verdes e `PDFStudio.OCR.dll` no publish. A evidência
+  visual dirigida por UIA (2026-09-19) provou o ciclo completo no publish e
+  pegou seis defeitos de costura — inclusive o lock do Pdfium no `File.Replace`
+  do salvamento ("Salvo:" nunca tinha aparecido em log) e a duplicação de
+  camada pelo caminho anexo da S19; ver §"Verificação final" do doc. A edição de
+  região (**S20c**) é a próxima e consome o `OcrPage` que a interface agora
+  produz. Ver `SESSOES/S20b_UI_OCR_Escaneado.md`.
 
 Ver `AUDITORIA_COBERTURA.md` para o mapeamento completo contra o `projeto.md`.
 

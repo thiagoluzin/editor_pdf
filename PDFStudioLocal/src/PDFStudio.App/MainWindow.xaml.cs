@@ -1,6 +1,7 @@
 ﻿using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using PDFStudio.App.ViewModels;
+using PDFStudio.Imaging;
 
 namespace PDFStudio.App;
 
@@ -39,6 +40,32 @@ public partial class MainWindow : Window
     {
         SearchBox.Focus();
         SearchBox.SelectAll();
+    }
+
+    /// <summary>Item de menu: abre o painel de pre-processamento (T7).</summary>
+    private void OnOpenPreprocessClick(object sender, RoutedEventArgs e)
+    {
+        OnOpenPreprocessRequested(sender, e);
+    }
+
+    /// <summary>
+    /// S20b (T7): abre o painel de pre-processamento da S18 (modal, como os
+    /// outros dialogos). Ao fechar, o perfil escolhido vira o
+    /// pre-processamento do OCR da pagina — a amarracao do T7.
+    /// </summary>
+    private void OnOpenPreprocessRequested(object? sender, EventArgs e)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var window = new ImagePreprocessWindow { Owner = this };
+        window.ShowDialog();
+        ViewModel.DefinirPreprocessamento(
+            window.ViewModel.SelectedProfile is { } escolha
+                ? PreprocessOptions.FromProfile(escolha.Value)
+                : null);
     }
 
     /// <summary>

@@ -56,7 +56,21 @@
                 <MenuItem Header="Diagnóstico por página" InputGestureText="F8"
                           Command="{Binding ToggleDiagnosticsCommand}" />
             </MenuItem>
-            <MenuItem Header="Documento" IsEnabled="False" />
+            <!-- S20b: o OCR da pagina. Item desabilitado COM tooltip (armadilha
+                 3): sem modelos o item nao some — o tooltip diz onde se
+                 procurou e o motivo completo fica na barra de status. -->
+            <MenuItem Header="Documento" IsEnabled="{Binding HasDocument}">
+                <MenuItem Header="Pré-processamento da página..."
+                          Click="OnOpenPreprocessClick"
+                          ToolTip="Abre o painel da S18: perfil de pré-processamento que entra no OCR" />
+                <MenuItem Header="Reconhecer texto da pagina (OCR)..."
+                          Command="{Binding OcrPageCommand}"
+                          ToolTip="{Binding OcrTooltip}" />
+                <MenuItem Header="Cancelar OCR"
+                          Command="{Binding OcrCancelCommand}"
+                          Visibility="{Binding IsOcrEmAndamento,
+                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
+            </MenuItem>
             <MenuItem Header="Criar PDF..." Command="{Binding CreatePdfCommand}" />
             <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
             <!-- S24: só vale com o documento analisado (AlvoDeCompressao). -->
@@ -84,6 +98,10 @@
         <ToolBarTray DockPanel.Dock="Top" IsLocked="True">
             <ToolBar>
                 <Button Content="Abrir" Command="{Binding OpenCommand}" Padding="8,2" />
+                <!-- S20b: mesmo padrao do menu — tooltip com o motivo quando
+                     os modelos nao estao em disco. -->
+                <Button Content="OCR" Command="{Binding OcrPageCommand}"
+                        ToolTip="{Binding OcrTooltip}" Padding="8,2" />
                 <Separator />
                 <Button Content="-" Command="{Binding ZoomOutCommand}" Width="26"
                         IsEnabled="{Binding HasDocument}" />
@@ -181,6 +199,11 @@
         <StatusBar DockPanel.Dock="Bottom" Style="{StaticResource ShellStatusBarStyle}">
             <StatusBarItem>
                 <TextBlock Text="{Binding StatusText}" />
+            </StatusBarItem>
+            <!-- S20b: a fase corrente do OCR (T4). Sincrono por construcao —
+                 o ProgressoSincono roda na thread que chama, nao na pool. -->
+            <StatusBarItem>
+                <TextBlock Text="{Binding OcrProgresso}" FontStyle="Italic" />
             </StatusBarItem>
             <Separator />
             <StatusBarItem Visibility="{Binding HasDocument,

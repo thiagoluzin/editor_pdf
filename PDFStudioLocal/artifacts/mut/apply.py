@@ -89,6 +89,7 @@ WS = "src/PDFStudio.Core/Editing/Workspace.cs"
 RECOVERY = "src/PDFStudio.Core/Editing/RecoveryPrompt.cs"
 SE_RASTER = "src/PDFStudio.ScannedEdit/OcrRasterPlan.cs"
 OCR_LOC = "src/PDFStudio.OCR/OcrModelLocator.cs"
+SRC_OCR_SERVICO = "src/PDFStudio.ScannedEdit/PageOcrService.cs"
 SE_DRAW = "src/PDFStudio.ScannedEdit/ScannedTextRenderer.cs"
 SE_BRIDGE = "src/PDFStudio.ScannedEdit/SkiaBitmapBridge.cs"
 SE_WRITE = "src/PDFStudio.ScannedEdit/ScannedEditWriter.cs"
@@ -2107,6 +2108,59 @@ MUTATIONS = {
         "            if (!OcrModelSet.TryFromDirectory(candidato, out var modelos, out _))",
         "            if (OcrModelSet.TryFromDirectory(candidato, out var modelos, out _))",
         "o sentido da busca (o primeiro caminho SEM modelos e o devolvido como achado)",
+    ),
+
+    # --- S20b parte 2: o servico de OCR da pagina (PageOcrService, H01..H08) --
+    #
+    # B01..B08. A classe de teste e a mesma do raster (S20bPageOcrServiceTests);
+    # quem pega cada um esta no mapa ALVO do run.sh.
+    "H01": (
+        SRC_OCR_SERVICO,
+        "        if (!planoRaster.BateComAGrade)",
+        "        if (planoRaster.BateComAGrade)",
+        "o portao da grade (o OCR roda num bitmap que o planejador recusara)",
+    ),
+    "H02": (
+        SRC_OCR_SERVICO,
+        "        using var bitmap = render(planoRaster.Escala, ct);",
+        "        using var bitmap = render(planoRaster.Escala * 0.5, ct);",
+        "a escala do render (o OCR roda a metade do dpi da imagem)",
+    ),
+    "H03": (
+        SRC_OCR_SERVICO,
+        "        if (!ocr.HasText)",
+        "        if (ocr.HasText)",
+        "o portao de OCR vazio (pagina em branco entra no fluxo de edicao)",
+    ),
+    "H04": (
+        SRC_OCR_SERVICO,
+        "        var plano = ScannedEditPlanner.Plan(classificacao, ocr, pagina.ImageObjects, pagina.Rotation);",
+        "        var plano = ScannedEditPlanner.Plan(classificacao, ocr, pagina.ImageObjects, 0);",
+        "a rotacao entregue ao planejador (o portao de /Rotate para de ver o numero)",
+    ),
+    "H05": (
+        SRC_OCR_SERVICO,
+        "        var ocr = _engine.Recognize(bitmap, pagina.PageIndex, _preprocessamento, ct);",
+        "        var ocr = _engine.Recognize(bitmap, pagina.PageIndex, null, ct);",
+        "a amarracao do pre-processamento (a escolha da tela nao chega ao motor)",
+    ),
+    "H06": (
+        SRC_OCR_SERVICO,
+        "        var camada = SearchableTextLayerBuilder.FromOcr(\n            ocr, pagina.WidthPt, pagina.HeightPt);",
+        "        SearchablePageText? camada = null;\n        if (pagina.WidthPt > double.MaxValue)\n        {\n            camada = SearchableTextLayerBuilder.FromOcr(\n                ocr, pagina.WidthPt, pagina.HeightPt);\n        }",
+        "a camada pesquisavel (o OCR roda, mas nada volta para gravar)",
+    ),
+    "H07": (
+        SRC_OCR_SERVICO,
+        '                "a classificacao da pagina ainda nao chegou (S08); nao ha como decidir " +\n                "se a pagina e escaneada antes do OCR terminar.");',
+        '                "a pagina nao pode ser processada.");',
+        "o motivo da recusa sem classificacao (a tela diz 'nao pode' sem dizer por que)",
+    ),
+    "H08": (
+        SRC_OCR_SERVICO,
+        "            ocr,\n            plano,\n            camada);",
+        "            ocr,\n            plano,\n            null);",
+        "a devolucao da camada no outcome (Ok=true volta sem texto pesquisavel)",
     ),
     # --- S10a: journal versionado, janela de coalescing e atomicidade --------
     #

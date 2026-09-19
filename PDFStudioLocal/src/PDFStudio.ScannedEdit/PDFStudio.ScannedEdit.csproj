@@ -37,6 +37,12 @@
     <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
     <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
     <ProjectReference Include="..\PDFStudio.ImageEngine\PDFStudio.ImageEngine.csproj" />
+    <!-- S20b: o servico de OCR da pagina reconhece com o motor da S19
+         (IOcrEngine) e consulta a classificacao da S08 (PageClassification).
+         O render entra por delegado — este projeto NAO referencia Rendering;
+         quem tem o documento aberto e quem injeta o RenderPage. -->
+    <ProjectReference Include="..\PDFStudio.OCR\PDFStudio.OCR.csproj" />
+    <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
   </ItemGroup>
 
 </Project>

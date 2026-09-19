@@ -1,0 +1,23 @@
+<Window x:Class="PDFStudio.App.ImagePreprocessWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
+        Title="Pré-processamento da página — PDF Studio Local"
+        Width="780" Height="560"
+        MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource ShellBackgroundBrush}">
+
+    <!--
+        S20b (T7): hospedagem do painel de pre-processamento da S18, que nasceu
+        orfao. A janela so carrega: o preview e do painel, a decisao e do
+        ImagePreprocessor e o QUE FOR ESCOLHIDO aqui entra no Recognize do OCR
+        da pagina (uma amarracao so — nao existe um segundo caminho).
+    -->
+    <DockPanel>
+        <TextBlock DockPanel.Dock="Bottom" Margin="8,4,8,8" TextWrapping="Wrap"
+                   Foreground="Gray"
+                   Text="Escolha um perfil, aplique para pre-visualizar e feche a janela: o perfil selecionado entra no OCR da pagina (Original = sem pre-processamento). Atencao: deskew e perspectiva endireitam a imagem e deslocam as caixas do OCR; se elas deixarem de bater com a imagem gravada, a pagina sera recusada em vez de sair com texto no lugar errado." />
+        <viewing:ImagePreprocessPanel />
+    </DockPanel>
+</Window>

@@ -2238,8 +2238,53 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            return EditPlanBuilder.HasUnsavedEdits(EnumeratePageModels());
+            // S20b: camadas OCR pendentes tambem sao edicao nao salva — sem
+            // isso o Salvar ficava desabilitado apos o OCR (medido na evidencia).
+            return EditPlanBuilder.HasUnsavedEdits(EnumeratePageModels())
+                || _camadasOcrPendentes.Count > 0;
         }
+    }
+
+    // ------------------------------------------- S20b: camada OCR pendente ----
+
+    /// <summary>Camadas pesquisaveis do OCR ainda nao gravadas, por pagina.</summary>
+    private readonly List<SearchablePageText> _camadasOcrPendentes = [];
+
+    /// <summary>
+    /// Armazem da camada pesquisavel produzida pelo OCR da pagina (S20b).
+    /// </summary>
+    /// <remarks>
+    /// <b>Por que o estado mora no viewer e nao no MainViewModel.</b> O mesmo
+    /// padrao dos planos de texto: o viewer conhece a pagina corrente e o
+    /// ciclo de vida do documento; o MainViewModel so consulta na hora de
+    /// salvar. A lista nasce vazia a cada documento aberto e e consumida
+    /// pelo <c>WriteAndReloadAsync</c> — salvar cristaliza, como na S12b.
+    /// </remarks>
+    public bool HasPendingScannedLayers => _camadasOcrPendentes.Count > 0;
+
+    /// <summary>Copia das camadas pendentes, para o Save levar ao gravador.</summary>
+    public IReadOnlyList<SearchablePageText> GetPendingScannedLayers() =>
+        _camadasOcrPendentes.ToArray();
+
+    /// <summary>
+    /// Guarda (ou substitui) a camada pesquisavel de uma pagina. Rodar o OCR
+    /// de novo sobre a mesma pagina substitui — nao acumula duas camadas.
+    /// </summary>
+    public void SetPendingScannedLayer(SearchablePageText camada)
+    {
+        ArgumentNullException.ThrowIfNull(camada);
+
+        var indice = _camadasOcrPendentes.FindIndex(c => c.PageIndex == camada.PageIndex);
+        if (indice >= 0)
+        {
+            _camadasOcrPendentes[indice] = camada;
+        }
+        else
+        {
+            _camadasOcrPendentes.Add(camada);
+        }
+
+        OnPropertyChanged(nameof(HasPendingScannedLayers));
     }
 
     private List<PageModel> EnumeratePageModels()

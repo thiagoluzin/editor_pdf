@@ -208,7 +208,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         File.WriteAllBytes(tmpPath, output);
         if (File.Exists(outputPath))
         {
-            File.Replace(tmpPath, outputPath, destinationBackupFileName: null);
+            SubstituirComReretentativa(tmpPath, outputPath);
         }
         else
         {
@@ -333,7 +333,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         File.WriteAllBytes(tmpPath, output);
         if (File.Exists(outputPath))
         {
-            File.Replace(tmpPath, outputPath, destinationBackupFileName: null);
+            SubstituirComReretentativa(tmpPath, outputPath);
         }
         else
         {
@@ -378,6 +378,39 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </remarks>
     /// <exception cref="ArgumentException">Lista de patches vazia.</exception>
     /// <exception cref="NotSupportedException">XObject compartilhado sem confirmação.</exception>
+
+    /// <summary>
+    /// Substituicao atomica tolerante a leitores de fundo. A gravacao roda
+    /// ENQUANTO o documento segue aberto (a reabertura vem depois), e o app
+    /// mantem leitores em background sobre o mesmo caminho: indice de busca
+    /// (S06) e analise de abertura (S08, PdfPig). Sao leitores TRANSITORIOS:
+    /// liberam o arquivo em milissegundos, o que uma nova tentativa cobre.
+    /// Medido na S20b: o save so de camada OCR perdia a corrida contra um
+    /// desses leitores e o usuario via "Falha ao salvar" sem culpa sua.
+    /// </summary>
+    /// <remarks>
+    /// O retry nao e cobertura para lock persistente (antivirus de terceiros,
+    /// backup em rede): nessa classe de falha o usuario re-tenta e o erro
+    /// volta — e a mensagem continua correta. O alvo aqui e so a corrida com
+    /// leitor proprio do app, que se resolve em centenas de ms.
+    /// </remarks>
+    private static void SubstituirComReretentativa(string tmpPath, string outputPath)
+    {
+        const int total = 6;
+        for (var tentativa = 1; ; tentativa++)
+        {
+            try
+            {
+                File.Replace(tmpPath, outputPath, destinationBackupFileName: null);
+                return;
+            }
+            catch (IOException) when (tentativa < total)
+            {
+                Thread.Sleep(150 * tentativa);
+            }
+        }
+    }
+
     public void ApplyScannedEdit(
         string sourcePath,
         string outputPath,
@@ -502,7 +535,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         File.WriteAllBytes(tmpPath, output);
         if (File.Exists(outputPath))
         {
-            File.Replace(tmpPath, outputPath, destinationBackupFileName: null);
+            SubstituirComReretentativa(tmpPath, outputPath);
         }
         else
         {

@@ -255,7 +255,7 @@ são quatro arquivos com os nomes certos num diretório temporário: o localizad
 só confere existência, e hashear 14 MB por teste não mediria nada que ele
 decidiu.
 
-**Mutação** — leg `s20b` nova no `run.sh`, 11 mutantes (`N01..N11`).
+**Mutação** — leg `s20b` no `run.sh`: 11 mutantes do motor (`N01..N11`) + **8 do serviço** (`H01..H08`, segunda passada). O prefixo `B` foi descartado porque **já é da S18** (`SkewStep`) — colisão de prefixo entre arquivos é exatamente o silêncio que `_ids_repetidos()` impede dentro de um arquivo. As entradas `N01..N11` do mapa `ALVO` também ficaram de fora da primeira passada e foram completadas.
 
 **Defeito do harness achado no caminho:** `apply.py` tinha `R01/R02/R03`
 declarados **duas vezes** — na S20a (portão da rotação, `ScannedEditPlanner`) e
@@ -274,6 +274,135 @@ progresso e o cancelamento na janela, a camada pesquisável no mesmo patch, a
 recusa com motivo na tela, o destino do `ImagePreprocessPanel` órfão e o
 registro em `PENDENCIAS.md`. Tudo isso é fiação de UI e se prova por
 **screenshot** (`ui-verify-ctypes`).
+
+## Execução (2026-09-18) — tarefas 3 a 8, a costura
+
+**3. Serviço** — `src/PDFStudio.ScannedEdit/PageOcrService.cs` (namespace
+`PDFStudio.ScannedEdit`, projeto de teste certificado). `Executar(pagina,
+classificação, render, ct)` devolve `PageOcrOutcome(Ok, Motivo, Ocr, Plano,
+Camada)`: **recusas são resultado, não exceção**. Portões em ordem de custo —
+classificação ausente, raster (`OcrRasterPlan.Escolher`) e grade
+(`BateComAGrade`) ANTES do render; OCR vazio e o plano do `ScannedEditPlanner`
+(página digital e `/Rotate != 0` com o número) DEPOIS, porque a regra de
+editabilidade é do planner (S09), num lugar só. O render entra por **delegado**
+(`RenderPage(escala, ct)`) — o ScannedEdit não referencia Rendering; em produção
+é o `IPdfDocument.RenderPage` do documento aberto, em teste é um lambda que
+registra a chamada. **Um render só**: o bitmap devolvido é o que vai ao
+`Recognize`. O `PreprocessOptions` chega ao motor amarrado (T7, testado com
+`Assert.Same`).
+
+**Testes** — `ScannedEdit/S20bPageOcrServiceTests.cs`, 9 testes: um render só na
+grade certa; recusa antes do gasto (sem classificação, sem imagem, grade torta —
+`Assert.Empty(renders)`); OCR vazio com o dpi no motivo; sucesso com plano,
+camada em pontos (60 px × 0,5 = 30 pt) e confiança no motivo; `/Rotate 90` com
+imagem quadrada recusada PELO PLANNER; amarração do pré-processamento;
+cancelamento antes do render. O falso registra dimensões **na chamada** — o
+serviço descarta o bitmap (é dono, como o contrato de `RenderPage` manda) e ler
+`Width` depois do dispose é access violation nativo, medido no primeiro run.
+
+**4/5/6. Fiação** — `MainViewModel`: disponibilidade medida a cada abertura
+(`OcrModelLocator.Localizar()` fora da UI); item "Documento → Reconhecer texto
+da página" com `CanExecute` lendo o que foi medido e tooltip com os caminhos
+procurados (armadilha 3: desabilitado com motivo, não sumido); botão OCR na
+barra; motor em `Lazy<IOcrEngine>` único, construído dentro do `Task.Run`
+(armadilha 4) e descartado com a janela; progresso por **fases** com
+`IProgress` síncrono próprio (`Progress<T>` posta fora de ordem — S19);
+cancelamento (menu Cancelar OCR + `CancellationToken` nos portões e no render).
+Recusas saem na barra de status com o `Motivo` do serviço — o mesmo texto que os
+testes assertam. **T5:** a camada vai para o armazém do viewer
+(`SetPendingScannedLayer`, substitui por página — rodar o OCR de novo não
+acumula) e o `WriteAndReloadAsync` grava **depois** do update principal, via
+`ApplyScannedEdit` com patch **só-de-camada** (`Images: []`): o gravador
+substitui a camada OCR velha pela marca `LayerMarker`, então re-OCR não duplica
+texto; a busca da tela reindexa sozinha no `OpenFileAsync` (§1.14).
+
+**7. Painel da S18** — `ImagePreprocessWindow` (App) hospeda o
+`ImagePreprocessPanel`, aberto por **"Documento → Pré-processamento da
+página"** (entrada própria, como os outros diálogos); o perfil escolhido vira
+`PreprocessOptions.FromProfile` e entra no `Recognize` — uma amarração só, sem
+terceiro caminho. O rodapé da janela avisa que deskew/perspectiva podem custar a
+recusa de grade (a caixa sai deslocada da imagem gravada). O OCR **não** abre o
+painel sozinho: roda com o perfil corrente (uma janela modal no meio do fluxo
+travava a automação e a operação — medido na evidência).
+
+**Costura de projeto** — `PDFStudio.App` referenciou `PDFStudio.OCR` e
+`PDFStudio.ScannedEdit` (T1); o `ScannedEdit` referenciou `OCR` e `Analysis`
+(o serviço usa `IOcrEngine` e `PageClassification`). Com isso **`PDFStudio.OCR.dll`
+sai no publish** — o buraco que o DoD apontou.
+
+**Mutação (H01..H08)** — 19/19 PEGA no total (N01..N11 + H01..H08),
+restauração idêntica. O primeiro run oficial deu 17/19: o **H06 SOBREVIVEU**
+(o ternário desligado nunca é falso no caminho testado — mutante equivalente
+desenhado errado) e o **H07 NAO-COMPILOU** (a análise de nullable do
+compilador com `-warnaserror` protege o portão: qualquer inversão da condição
+`classificacao is null && ...` rebaixa `classificacao` para null e o `is { }`
+dentro do `if` vira aviso). Redesenho medido de novo (caso temporário
+`s20bh`, depois removido): **H06** troca `Camada = novaCamada(...)` por
+`Camada = null` — pego por `Sucesso_Traz_Plano_Camada_E_Confianca_No_Motivo`;
+**H07** vaga a MENSAGEM da recusa sem classificação (padrão D03: o motivo de
+ser recusa não é propriedade do compilador) — pego por
+`Sem_Classificacao_Recusa_Antes_Do_Render`. Lição registrada: contra o
+compilador não há mutante de portão; contra a mensagem, há.
+
+O **H01 ficou mutado na árvore** durante uma validação manual (o backup copiou
+o arquivo já mutado) e a suíte completa pegou 5 testes do serviço com
+dimensões IGUAIS na mensagem — o mutante é letal e a suíte o provou antes do
+run oficial. Lição de processo: validar mutante à mão copiando arquivo
+duplica o estado; o caminho seguro é deixar o próprio `run.sh` fazer o
+ciclo.
+
+**Verificação** — build Release `-warnaserror` 0/0; suíte completa 1357/1357
+(21 da S20b: 8 localizador + 13 raster da primeira passada, +9 do serviço =
+30 no filtro); publish lista `PDFStudio.OCR.dll` e `PDFStudio.ScannedEdit.dll`.
+
+## Verificação final (2026-09-19) — evidência visual e consertos que ela revelou
+
+A evidência visual (dirigida por **UI Automation**, sem SendInput: expandir o
+submenu e `InvokePattern.Invoke` no item — teclado de menu caiu na armadilha da
+S24 de pular itens desabilitados) rodou o ciclo completo no publish
+self-contained e **pegou seis defeitos de costura** que a suíte de unidade não
+alcanga:
+
+1. **Botão OCR congelado desabilitado** com documento aberto — o
+   `NotifyCanExecuteChanged` da abertura disparava com `_viewer` ainda `null`
+   (`Viewer = viewer` vem depois). Item de menu se recuperava (abrir menu força
+   requery do WPF); botão parado, não. Conserto: notify movido para depois de
+   `Viewer = viewer`, com `_ocrDocumento` definido após o `CloseViewer()` (que
+   o anulava).
+2. **Salvar desabilitado após o OCR** — `HasUnsavedEdits` do viewer ignorava as
+   camadas pendentes; e o portão de entrada do `SaveAsync`/`SaveAsAsync`
+   ("Nenhuma edição aplicável") também. Ambos consultam agora.
+3. **Save travado: lock do Pdfium no `File.Replace`** — provado com probe
+   externo (console chamando o gravador sobre o caminho real com o app vivo:
+   IOException; e `grep "Salvo:"` nos logs: **nunca tinha acontecido**). O
+   `WriteAndReloadAsync` agora **fecha os leitores antes de gravar**
+   (`CloseViewer()`: cancela OCR/índice/análise, solta o documento) e o
+   `OpenFileAsync` reabre o arquivo salvo; em falha, o `finally` reabre o
+   original. No gravador, `SubstituirComReRetentativa` cobre leitores
+   TRANSITÓRIOS (S06/S08) com 6 tentativas decrescentes — não cobre lock
+   persistente (antivírus), onde o erro segue correto.
+4. **Camada duplicada** — o save encadeado usou `ApplySearchableLayer` (S19),
+   que só **anexa**: 131 chars viraram 262 na segunda gravação (medido). Voltou
+   para `ApplyScannedEdit` com patch **só-de-camada** (`Images: []`), que
+   substitui pela marca `LayerMarker` — provado no probe: sobre arquivo com
+   camada, grava só o texto novo (19 chars).
+5. **Mensagem 0-based** — "OCR da pagina 0" no status; serviço agora fala
+   `PageIndex + 1`.
+6. **Painel modal no meio do OCR** — o `OpenPreprocessRequested` dentro do
+   fluxo travava a operação; painel ficou na entrada própria (item 7 acima).
+
+**Ciclo provado de ponta a ponta** (escaneado 300 dpi gerado por
+`artifacts/gera_escaneado_s20b.py`, texto extraível vazio): abrir → classificar
+("OCR recomendado, confiança 100%") → OCR (4 linhas, confiança média 99%) →
+salvar → reaberto → **texto pesquisável no disco** (131 chars, sem duplicação),
+`qpdf --check` sem erros de sintaxe ou streams, status final
+"Salvo: … — Verificado: resto da página inalterado" (primeira ocorrência em log
+de máquina). Suíte 1357/1357 após os consertos; publish lista `PDFStudio.OCR.dll`.
+
+**Evidência visual** — `artifacts/evidencia-s20b/`: `01-abertura.png` (status da
+classificação), `02-ocr-concluido.png` (status do OCR), `03-salvo-reaberto.png`
+(pós-save), mais os recortes da barra de status ampliados 2×
+(`*-status-2x.png`). Driver: `artifacts/uia_evidencia_s20b.ps1`.
 
 ## Commit
 
