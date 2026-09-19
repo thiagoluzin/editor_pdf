@@ -1,7 +1,8 @@
 # Mapa de estado — PDF Studio Local
 
-Retrato do projeto em **2026-09-19**, depois da **S27** (slot Jev na triagem de
-OCR) e da **revisão da S27** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`).
+Retrato do projeto em **2026-09-19**, depois das **revisões da S27**
+(`REVISAO_S27.md`) **e da S20b** (`REVISAO_S20b.md`), ambas **`APROVADO COM
+RESSALVAS`** — a dívida de revisão está zerada.
 S01–S26 do plano executadas, mais as extensões S16a, S19a, S20a, **S20b**,
 S26a, **S27** e as correções (S03a, S05a, S10a, S11ba/ca/da, S22a, S23a).
 O corpo deste arquivo está defasado a partir do §28 (parou no retrato de
@@ -25,7 +26,7 @@ vem depois) · **MÉDIO** · **BAIXO**.
 | Corpus | 25 PDFs: 4 básicos + 17 difíceis sintéticos + **4 reais** |
 | Corpus real | **4 arquivos** — Word 2016 (1 e 2 páginas), Excel 2016 e Chromium/Edge (ver §11) |
 | Commits | **13** no repositório atual (`git rev-list --count HEAD`) — a contagem da história anterior vale a partir do repositório reconstruído em 2026-09-18 |
-| **Revisões em atraso** | **S20b** (fiação do OCR na UI) e **S26** (verificação do instalador em máquina limpa é o item aberto da sessão) — **S27 revisada em 2026-09-19** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`: doc divergente da API, transporte real sem exercício, leg de mutação ausente; encaminhamento S27a, nada bloqueia a S20c) |
+| **Revisões em atraso** | **nenhuma** — S27 e S20b revisadas em 2026-09-19 (`REVISAO_S27.md`, `REVISAO_S20b.md`, ambas `APROVADO COM RESSALVAS`). A S20b teve o leg de mutação **re-executado pela revisão**: 19/19 PEGA, restauração idêntica (o log oficial anterior era composto: 17/19 + caso temporário). A S26 só deve a verificação do instalador em máquina limpa |
 
 O que existe e funciona hoje: abre um PDF, renderiza com PDFium, navega com
 miniaturas, seleciona texto, busca com FTS5 (inclusive em texto rotacionado),
@@ -2983,6 +2984,6 @@ curta **S27a**. **Nada disso bloqueia a S20c.**
 | Item | Estado |
 |---|---|
 | Próxima sessão nomeada | **S20c** — edição de região em página escaneada (painel de regiões, preview a 400%, aplicar/undo); especificação ainda não endurecida |
-| Revisões em atraso | **S20b** (antes de abrir a S20c, pela regra de ouro §3 do INDICE) |
+| Revisões em atraso | **nenhuma** — S27 e **S20b** revisadas em 2026-09-19 (`REVISAO_S20b.md`: leg `s20b` re-executado, 19/19; ressalvas R1 escala-pela-largura do raster, R2 camada/`OcrPage` separados no fluxo — destino S20c —, R3 `MainViewModel` sem teste) |
 | Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev fora do `DEPENDENCIAS.md` |
 | `PENDENCIAS.md` | atualizado pela S27 com os três encaixes naturais do slot (lote, perfil da S18, teste de mão com a API real) |

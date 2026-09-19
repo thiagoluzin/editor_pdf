@@ -233,7 +233,17 @@ S24/S25 podem vir logo após S12.
   do salvamento ("Salvo:" nunca tinha aparecido em log) e a duplicação de
   camada pelo caminho anexo da S19; ver §"Verificação final" do doc. A edição de
   região (**S20c**) é a próxima e consome o `OcrPage` que a interface agora
-  produz. Ver `SESSOES/S20b_UI_OCR_Escaneado.md`.
+  produz. Ver `SESSOES/S20b_UI_OCR_Escaneado.md`. **Revisada em 2026-09-19** —
+  `SESSOES/REVISAO_S20b.md`, **`APROVADO COM RESSALVAS`**: build 0/0, suíte
+  (1381) e filtro da sessão (30) reproduzidos, e o **leg de mutação re-executado
+  nesta revisão: 19/19 PEGA, restauração idêntica** — o `19/19` do doc era
+  composto (17/19 no run oficial + caso temporário `s20bh`) e agora tem log
+  único que o sustenta. Ressalvas: R1 a escala do raster vem da LARGURA
+  (registrar em PENDENCIAS), R2 os estados pendentes de camada sobrevivem a
+  transições e o par (`Ocr`, `Camada`) viaja separado (destino S20c), R3 os 352
+  linhas de `MainViewModel` seguem sem teste (estrutural; a evidência UIA que
+  pegou seis defeitos de costura é a garantia), R4 o retry do gravador dorme
+  em espera fixa. Nada bloqueia a S20c.
 - `S27` o slot do **Jev** (System One, TypeSafe) para a recomendação de OCR,
   inspirado no `herdr-jev` (Flávio Martil): decisões type-safe com probabilidade
   calibrada sobre **features numéricas** da página (nunca conteúdo). **Postura
@@ -270,10 +280,11 @@ Resumo em 2026-09-19: **36 de 36** sessões do plano concluídas mais as extens�
 S16a, S19a, S20a, **S20b**, S26a e **S27** — todas as fases fechadas; S26 só
 dever a verificação do instalador em máquina limpa. Suíte: **1381 aprovados, 0
 falhas** (build `-c Release -warnaserror` → 0 avisos, 0 erros, reproduzido pela
-revisão S27). **S27 revisada** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`).
-**Revisão em atraso: S20b** — revisar antes de abrir a **S20c** (regra de ouro
-§3). Próxima sessão nomeada: **S20c** (edição de região em página escaneada);
-especificação ainda não endurecida.
+revisão S27). **S27 revisada** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`) e
+**S20b revisada** (`REVISAO_S20b.md`, `APROVADO COM RESSALVAS`; leg `s20b`
+re-executado: 19/19). **Dívida de revisão zerada** — a S26 só deve a
+verificação do instalador em máquina limpa. Próxima sessão nomeada: **S20c**
+(edição de região em página escaneada); especificação ainda não endurecida.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
