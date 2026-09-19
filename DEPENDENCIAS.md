@@ -27,6 +27,7 @@ sessão que a introduziu: **nome · versão · licença · por que · sessão**.
 | qpdf | merge/split/repair/encrypt | Apache-2.0 | `native/qpdf` |
 | RapidOCR (modelos .onnx) | OCR | Apache-2.0 (Paddle models) | `models/ocr` |
 | LibreOffice headless | Office → PDF no merge (opcional) | MPL-2.0 | **registrado na S16a** — detecção em runtime, nunca embutido |
+| Jev/TypeSafe (adaptador externo) | triagem de OCR das páginas ambíguas (opcional) | comercial (API do usuário) | slot **S27a** — subprocesso via `PDFSTUDIO_JEV_TOOL`, HTTP só dentro do adaptador; nada embutido |
 | Inno Setup | instalador | Inno Setup License | `installer/` |
 
 ## Registradas durante o desenvolvimento
@@ -123,6 +124,25 @@ corrigida pela revisão da S20: o `PDFStudio.Core.csproj` referencia `SkiaSharp`
 desde a S11, para medir largura de string no `TextEngine` — a frase "sem
 referenciar OpenCV ou Skia" era falsa ao pé da letra.) A justificativa completa
 está no cabeçalho do `src/PDFStudio.ScannedEdit/PDFStudio.ScannedEdit.csproj`.
+
+### S27a — nenhum pacote novo, um slot externo novo
+
+A triagem de OCR da S27/S27a **não** acrescenta pacote NuGet e não toca rede. O
+que ela acrescenta é um **slot opcional de decisão**: o decisor Jev (API
+comercial do TypeSafe), alcançado por um **adaptador externo** que o usuário
+configura em `PDFSTUDIO_JEV_TOOL` (ex.: `pwsh -NoProfile -File
+"C:\caminho\jev-triage.ps1"`).
+
+- **subprocesso, nunca biblioteca; HTTP nunca no app.** O payload (só features
+  numéricas medidas — nada de conteúdo da página) vai no stdin e a resposta sai
+  no stdout; a chamada HTTP vive dentro do adaptador. O guardião do contrato §5
+  (`ContractSemRedeTests`) continua valendo sem exceção.
+- **sem o slot, nada muda.** `JevOptions.DoAmbiente()` sem a variável devolve
+  o modo desativado: zero subprocesso, decisão idêntica à heurística da S08.
+- **o transporte é código de produção testado** (S27a): stdin/stdout com
+  encoding UTF-8, dreno de stderr, exit ≠ 0 vira recusa com o motivo na barra,
+  teto mata o filho com kill de árvore (lição da S16a) e o cancelamento do
+  chamador propaga. Leg de mutação `s27a`: 13/13 mutantes pegos.
 
 ### Modelos de OCR (S19) — **fora do git, registro obrigatório**
 Os modelos ficam em `PDFStudioLocal/models/ocr/` (14 MB) e o `.gitignore` ignora `models/`.

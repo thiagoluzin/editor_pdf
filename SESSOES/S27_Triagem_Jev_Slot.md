@@ -2,6 +2,12 @@
 
 > **Estado:** entregue (2026-09-19). 24 testes novos, suíte completa
 > **1381/1381** verde, build Release 0/0, guardião do contrato §5 verde.
+> **Reconciliado pela S27a (2026-09-19, R1 da revisão):** a seção "Contrato do
+> serviço" descrevia uma API que **não** foi a entregue (`RecomendarOcrAsync`/
+> `RecomendacaoOcr`, corte em 0,5) — corrigida abaixo, no lugar. A S27a
+> entregou também o **transporte de produção** (subprocesso com kill de
+> árvore, dreno de stderr e recusa explícita de exit ≠ 0) com 5 testes de
+> PowerShell real; suíte **1386/1386**, leg `s27a` **13/13 PEGA**.
 
 ## Por que esta sessão existe
 
@@ -35,14 +41,24 @@ rede vive fora do processo do app**.
 
 ## Contrato do serviço (`IPageTriageService`)
 
-`RecomendarOcrAsync(PageClassification)` devolve um `RecomendacaoOcr` tipado:
-`{ RecomendaOcr, Confianca (0..1), Origem = Heuristica | Jev, Motivo }`.
-Roteamento: página **ambígua** (confiança heurística < 0,5) e Jev ativo →
-consulta; página confiante → heurística direta (economia de rede/latência,
-mesma disciplina do fallback local do herdr-jev). **Nunca lança**: qualquer
-falha do subprocesso degrada para a heurística com o motivo registrado
-(`jev-indisponivel`, `jev-timeout`, etc.). O payload carrega só features
-numéricas (largura/altura, contagem de blocos, cobertura, temTexto) —
+**[Corrigido na S27a — R1 da revisão. O texto original descrevia
+`RecomendarOcrAsync`/`RecomendacaoOcr` e "ambígua < 0,5" — API e limiar que
+não foram os entregues; quem ligar o lote à frente deve escrever contra o
+contrato real, abaixo.]**
+
+`DecidirAsync(PageClassification, CancellationToken)` devolve um
+`PageTriageDecision` tipado: `{ PageIndex, Kind, RequiresOcr, Confidence,
+Reason, Source ("heuristica" | "jev"), JevConsultado }`. Roteamento: página
+**ambígua** segundo a semântica da S08 — faixas por tipo (`Ambigua`):
+Scanned com confiança em [0,70; 0,95), Digital < 0,95, e sempre Mixed/Unknown;
+página confiante → heurística direta (economia de rede/latência, mesma
+disciplina do fallback local do herdr-jev). **Nunca lança** por falha do
+adaptador: degrada para a heurística com `Source = "heuristica"`,
+`JevConsultado = true` e o **motivo em texto corrido** no `Reason` ("Jev
+excedeu N ms", "Jev indisponível (…)") — não existem códigos
+`jev-indisponivel`/`jev-timeout`. O payload carrega só features numéricas
+medidas (`kind`, `image_coverage`, blocos visíveis/invisíveis, `image_count`,
+`vector_paths`, `form_widgets`, confiança e veredito da heurística) —
 **nenhum conteúdo do documento**.
 
 Fiação: `MainViewModel` despacha a triagem da página corrente
@@ -53,13 +69,18 @@ DI em `App.xaml.cs` (`JevOptions.DoAmbiente()`).
 ## Verificação
 
 - 24 testes novos (`S27TriagemTests`), todos sem rede: transporte injetado
-  como `Func<string,string>` — payload montado (features, cultura invariante,
-  enriquecimento), parsing do envelope de answers, fallback em cada modo de
-  falha (sem comando, exit ≠ 0, stdout vazio, JSON inválido, timeout),
-  roteamento ambíguo/confiante e cancelamento cooperativo (o `OCE` do
-  chamador **atravessa** o catch genérico — pego pelo teste, não pela sorte).
+  como `Func<string, CancellationToken, Task<string>>` — payload montado
+  (features, cultura invariante), parsing do envelope de answers, fallback em
+  cada modo de falha, roteamento ambíguo/confiante e cancelamento cooperativo
+  (o `OCE` do chamador **atravessa** o catch genérico — pego pelo teste, não
+  pela sorte).
 - Suíte completa 1381/1381 (1357 + 24), guardião §5 verde.
 - Build Release 0/0.
+- **S27a:** +5 testes de transporte **real** (PowerShell como adaptador:
+  stdin→stdout, payload íntegro, exit ≠ 0, teto matando o filho com neto
+  órfão como controle) e leg de mutação `s27a` — **13/13 PEGA**; suíte
+  **1386/1386**. O transporte de produção que a S27 deixou sem teste agora é
+  código exercitado (R2 da revisão resolvida); ver `S27a_Triagem_Transporte.md`.
 
 ## O que a S27 **não** faz (intencional)
 

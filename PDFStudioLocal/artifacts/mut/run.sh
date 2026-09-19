@@ -377,7 +377,28 @@ case "$SESSION" in
     IDS="G01 G02 G03 G04 G05 G06 G07 G08 G09 G10 G11 G12 G13 G14 G15 G16"
     FILTER='FullyQualifiedName~S25'
     ;;
-  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25 ou s26)"
+  s27a)
+    # Triagem de pagina + transporte real do slot Jev (PDFStudio.Analysis).
+    # Uma classe cobre teoria, faixa, recusas, ambiente e transporte:
+    # `S27TriagemTests`. Nenhuma mutacao e declarada SOBREVIVENTE.
+    #
+    # O leg da S27 NAO existia (R3 da revisao) — este caso e da S27a, que
+    # entregou o transporte de subprocesso (stdin/stdout, exit != 0, kill de
+    # arvore) e o teste que o exerce com PowerShell real.
+    #
+    # CONTAGEM DO FILTRO (regra 7, medida em 2026-09-19): 29 testes — os 24
+    # da S27 + 5 de transporte real da S27a. Os [PowerShellRequiredFact]
+    # pulam sem powershell.exe (preflight do atributo); com ele, U11/U12/U13
+    # sao pegos pelos testes DE TRANSPORTE REAL — os demais, por lambda.
+    #
+    # DESCARTADAS com nota no apply.py: encoding UTF-8 (condicional a code
+    # page do host), ThrowIf pos-WhenAll (corrida indistinguivel), WriteAsync
+    # sem token (so distinguivel cancelando a escrita), Kill(false) (sem o
+    # NETO do teste de teto, equivalente ao kill de arvore).
+    IDS="U01 U02 U03 U04 U05 U06 U07 U08 U09 U10 U11 U12 U13"
+    FILTER='FullyQualifiedName~S27TriagemTests'
+    ;;
+  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26 ou s27a)"
     exit 2
     ;;
 esac
@@ -782,6 +803,20 @@ declare -A ARQUIVO=(
   [H06]=src/PDFStudio.ScannedEdit/PageOcrService.cs
   [H07]=src/PDFStudio.ScannedEdit/PageOcrService.cs
   [H08]=src/PDFStudio.ScannedEdit/PageOcrService.cs
+  # S27a — o servico de triagem e o transporte real (U01..U13).
+  [U01]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U02]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U03]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U04]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U05]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U06]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U07]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U08]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U09]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U10]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U11]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U12]=src/PDFStudio.Analysis/PageTriageService.cs
+  [U13]=src/PDFStudio.Analysis/PageTriageService.cs
 )
 
 TMP="/tmp/$SESSION"

@@ -2339,6 +2339,106 @@ MUTATIONS = {
         "            var newValue = existing.StartsWith('[')\n                ? existing[..existing.LastIndexOf(']')].TrimEnd() + \" \" + reference + \" ]\"\n                : \"[\" + reference + \"]\";",
         "a referencia original no array de /Contents (o stream original fica orfao e o leitor ve so o bloco novo)",
     ),
+    # --- S27a: triagem de pagina e o transporte real do slot Jev -----------
+    #
+    # O leg da S27 nao existia (R3 da revisao): nem caso no run.sh nem
+    # mutacoes aqui. Este corte mede o slot inteiro: teoria de resposta, faixa
+    # de ambiguidade, recusas e o transporte DE SUBPROCESSO que a S27a
+    # entregou (stdin/stdout, exit != 0, kill de arvore, teto). Prefixo U:
+    # primeira letra livre do dicionario (S confundiria com o filtro de
+    # sessao; T ja era do TextStylePlanner).
+    #
+    # DESCARTADAS com nota (regra 1 — equivalentes ou imortais):
+    #   StandardOutputEncoding = UTF8 -> tirar: so e distinguivel se a code
+    #     page do host NAO for UTF-8; mutante condicional ao ambiente, o
+    #     mesmo criterio da nota NTFS do lote (S26).
+    #   ThrowIfCancellationRequested POS-WhenAll -> cobre so a micro-corrida
+    #     entre o WhenAll e o acesso ao ExitCode; nenhum teste deterministico
+    #     distingue — imortal por desenho.
+    #   WriteAsync sem o token -> o OCE vira IOException e cai no catch
+    #     generico; so um transporte-real cancelado DURANTE a escrita
+    #     distinguiria — nao existe, ficaria SOBREVIVENTE de mentira.
+    #   Kill(false) -> sem NETO no teste de teto seria equivalente ao kill de
+    #     arvore; o teste da S27a lanca neto do mesmo executavel (a contagem
+    #     nao volta ao basal sem tree-kill) e U12 mede a decisao.
+    "U01": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "            RequiresOcr: noul >= 0.5,",
+        "            RequiresOcr: true,",
+        "o corte do noul (toda resposta do Jev recomenda OCR, mesmo com noul 0.01)",
+    ),
+    "U02": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "            RequiresOcr: noul >= 0.5,",
+        "            RequiresOcr: noul >= 0.99,",
+        "o corte do noul (a resposta do Jev nunca decide; vira decoracao)",
+    ),
+    "U03": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "            Confidence: noul,",
+        "            Confidence: c.Confidence,",
+        "a confianca calibrada (a barra mostra a da heuristica fingindo ser do Jev)",
+    ),
+    "U04": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "            Source: \"jev\",",
+        "            Source: \"heuristica\",",
+        "a origem da decisao (a barra nao diz quando a voz veio do modelo)",
+    ),
+    "U05": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "            Source: \"jev\",",
+        "            Source: \"jev \",",
+        "o contrato de origem (texto corrompido escapa para quem consome a decisao)",
+    ),
+    "U06": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        PageKind.Scanned => c.Confidence is > AmbiguidadeScannedInferior and < AmbiguidadeScannedSuperior,",
+        "        PageKind.Scanned => true,",
+        "a faixa de ambiguidade do scan (todo scan consulta o Jev: custo sem valor)",
+    ),
+    "U07": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        PageKind.Scanned => c.Confidence is > AmbiguidadeScannedInferior and < AmbiguidadeScannedSuperior,",
+        "        PageKind.Scanned => false,",
+        "a faixa de ambiguidade do scan (a pagina na borda nunca e consultada)",
+    ),
+    "U08": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        PageKind.Digital => c.Confidence < AmbiguidadeDigital,",
+        "        PageKind.Digital => false,",
+        "a ambiguidade do digital (blocos mal decodificados deixam de ser duvida)",
+    ),
+    "U09": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        if (!Ambigua(heuristica) || !_opcoes.Ativa)",
+        "        if (!_opcoes.Ativa)",
+        "o portao da ambiguidade (o Jev e consultado para TODA pagina)",
+    ),
+    "U10": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        if (!Ambigua(heuristica) || !_opcoes.Ativa)",
+        "        if (!Ambigua(heuristica))",
+        "o portao do adaptador desativado (o slot offline tenta executar o comando vazio)",
+    ),
+    "U11": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        catch (OperationCanceledException)\n        {",
+        "        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)\n        {",
+        "a distincao teto/chamador (o teto do slot engole o cancelamento do chamador)",
+    ),
+    "U12": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "                processo.Kill(entireProcessTree: true);",
+        "                processo.Kill();",
+        "o kill de ARVORE (a licao da S16a: so o filho morre e o neto fica orfao)",
+    ),
+    "U13": (
+        "src/PDFStudio.Analysis/PageTriageService.cs",
+        "        if (processo.ExitCode != 0)",
+        "        if (processo.ExitCode is < 0)",
+        "o exit != 0 (resposta parcial de processo que saiu com erro ganha voto)",
+    ),
 }
 
 

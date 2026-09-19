@@ -252,7 +252,8 @@ S24/S25 podem vir logo após S12.
   ficou **fora do processo**, no adaptador `tools/jev-triage.ps1` por
   stdin/stdout, o mesmo padrão do qpdf da S16. Sem `PDFSTUDIO_JEV_TOOL` o
   comportamento é idêntico ao de hoje: heurística da S08 decide sozinha. Página
-  ambígua (confiança < 0,5) e Jev ativo → consulta; confiante → heurística;
+  ambígua (**faixas por tipo da S08** — corrigido na S27a, era "< 0,5") e Jev
+  ativo → consulta; confiante → heurística;
   **nunca lança** (fallback com motivo). **Entregue em 2026-09-19**: 24 testes
   novos (transporte injetado, sem rede), suíte **1381/1381**, build 0/0.
   Ver `SESSOES/S27_Triagem_Jev_Slot.md`. **Revisada em 2026-09-19** —
@@ -266,7 +267,12 @@ S24/S25 podem vir logo após S12.
   árvore de processos da S16a não aplicada), R3 de **leg de mutação ausente** e
   R4/R5 menores (asserção do payload sensível à cultura do host; teto de 1,5 s
   assumido, não medido), além do **Jev não registrado em `DEPENDENCIAS.md`**. Encaminhamento: sessão curta
-  S27a; **nada disso bloqueia a S20c**.
+  S27a; **nada disso bloqueia a S20c**. **S27a executada no mesmo dia** —
+  `SESSOES/S27a_Triagem_Transporte.md`: transporte de produção endurecido e
+  testado (kill de árvore, dreno de stderr, exit ≠ 0 explícito; +5 testes de
+  PowerShell real), leg `s27a` **13/13 PEGA**, R1 reconciliada no doc da S27,
+  R4 com cultura invariante e Jev/TypeSafe registrado em `DEPENDENCIAS.md`;
+  suíte **1386/1386** (R5 — medir a latência real — espera a API key).
 
 Ver `AUDITORIA_COBERTURA.md` para o mapeamento completo contra o `projeto.md`.
 
@@ -277,12 +283,14 @@ do que falta e do que está errado, atualizado a cada revisão. O corpo do mapa
 fica defasado entre §28 e §30; **o addendum §31 (2026-09-19) é o retrato vivo**.
 
 Resumo em 2026-09-19: **36 de 36** sessões do plano concluídas mais as extensões
-S16a, S19a, S20a, **S20b**, S26a e **S27** — todas as fases fechadas; S26 só
-dever a verificação do instalador em máquina limpa. Suíte: **1381 aprovados, 0
-falhas** (build `-c Release -warnaserror` → 0 avisos, 0 erros, reproduzido pela
-revisão S27). **S27 revisada** (`REVISAO_S27.md`, `APROVADO COM RESSALVAS`) e
-**S20b revisada** (`REVISAO_S20b.md`, `APROVADO COM RESSALVAS`; leg `s20b`
-re-executado: 19/19). **Dívida de revisão zerada** — a S26 só deve a
+S16a, S19a, S20a, **S20b**, S26a, **S27** e **S27a** — todas as fases fechadas;
+S26 só dever a verificação do instalador em máquina limpa. Suíte: **1386
+aprovados, 0 falhas** (build `-c Release -warnaserror` → 0 avisos, 0 erros,
+reproduzido pela S27a). **S27 revisada** (`REVISAO_S27.md`, `APROVADO COM
+RESSALVAS`) e **S20b revisada** (`REVISAO_S20b.md`, `APROVADO COM RESSALVAS`;
+leg `s20b` re-executado: 19/19). **S27a executada**
+(`S27a_Triagem_Transporte.md` — R1–R4 da revisão da S27 resolvidas; leg `s27a`
+**13/13 PEGA**). **Dívida de revisão zerada** — a S26 só deve a
 verificação do instalador em máquina limpa. Próxima sessão nomeada: **S20c**
 (edição de região em página escaneada); especificação ainda não endurecida.
 

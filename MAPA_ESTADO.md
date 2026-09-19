@@ -22,7 +22,7 @@ vem depois) · **MÉDIO** · **BAIXO**.
 | Fases fechadas | **Fase 0** (fundação), **Fase 1** (viewer), **Fase 2** (modelo), **Fase 3** (edição) e **Fase 3b** (fiação de UI) — S10, S11, S11b, S11c, S11d, S12, S12b, S13, S14, S14b, S14c, S14d entregues. **Fase 4** fechada: **S15** (Page Manager), **S16** (Merge), **S17** (Split + Criar PDF). **Fase 5** fechada: **S18** (pré-processamento de imagem), **S19** (RapidOCR local, camada pesquisável `Tr 3`, OCR em lote) e **S20** (edição de página escaneada por reconstrução de região). **Fase 6 fechada: S21** (Layout Engine + DOCX), **S22** (XLSX) e **S23** (PPTX) entregues. |
 | Esforço do plano concluído | ~13,5 de ~26 SP (≈52%) — **número desatualizado**: não é recalculado desde a Fase 3 (§4) |
 | Build | `-c Release -warnaserror` → **0 avisos, 0 erros** (reproduzido pela revisão S27, 2026-09-19) |
-| Testes | **1381 aprovados, 0 falhas** (reproduzido pela revisão S27; 1357 antes da S27) |
+| Testes | **1386 aprovados, 0 falhas** (reproduzido pela S27a; 1381 após a S27, 1357 antes) |
 | Corpus | 25 PDFs: 4 básicos + 17 difíceis sintéticos + **4 reais** |
 | Corpus real | **4 arquivos** — Word 2016 (1 e 2 páginas), Excel 2016 e Chromium/Edge (ver §11) |
 | Commits | **13** no repositório atual (`git rev-list --count HEAD`) — a contagem da história anterior vale a partir do repositório reconstruído em 2026-09-18 |
@@ -2979,11 +2979,30 @@ cultura do host; **R5** teto de 1,5 s assumido, não medido. Além disso o
 Jev/TypeSafe não foi registrado em `DEPENDENCIAS.md`. Encaminhamento: sessão
 curta **S27a**. **Nada disso bloqueia a S20c.**
 
+### S27a — transporte real do slot Jev, leg de mutação e reconciliação (2026-09-19)
+
+`SESSOES/S27a_Triagem_Transporte.md`. Executou o encaminhamento da revisão:
+**R1** doc da S27 reconciliado com a API real (correção no lugar, com nota
+datada); **R2** `ConsultarPorSubprocesso` endurecido e testado — kill de
+**árvore** no cancelamento (chamador ou teto), leitores antes da escrita,
+escrita cancelável, dreno de stderr e **exit ≠ 0 vira recusa explícita** com a
+mensagem inteira no `Reason` — com +5 testes de PowerShell real (o de teto
+lança um **neto** do mesmo executável como controle do kill de árvore);
+**R3** leg `s27a` criado (`run.sh` + 13 mutantes U01..U13 no `apply.py`):
+**13/13 PEGA**, restauração idêntica; **R4** payload dos testes com cultura
+invariante. Jev/TypeSafe **registrado** em `DEPENDENCIAS.md` (tabela + seção
+própria). Suíte **1386/1386** (1381 + 5), build 0/0. R5 (medir a latência real
+do Jev) espera a `TYPESAFE_API_KEY`. Nota honesta registrada: sob host
+saturado, a partida do PowerShell pode estourar o teto ou morrer na escrita —
+a asserção do teste de exit aceita os três motivos explícitos de fallback e a
+invariante que mata o U13 é o `Source` (nenhum voto do Jev após falha de
+transporte).
+
 ### Estado vivo
 
 | Item | Estado |
 |---|---|
 | Próxima sessão nomeada | **S20c** — edição de região em página escaneada (painel de regiões, preview a 400%, aplicar/undo); especificação ainda não endurecida |
 | Revisões em atraso | **nenhuma** — S27 e **S20b** revisadas em 2026-09-19 (`REVISAO_S20b.md`: leg `s20b` re-executado, 19/19; ressalvas R1 escala-pela-largura do raster, R2 camada/`OcrPage` separados no fluxo — destino S20c —, R3 `MainViewModel` sem teste) |
-| Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev fora do `DEPENDENCIAS.md` |
+| Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev/TypeSafe **registrado** em `DEPENDENCIAS.md` pela S27a |
 | `PENDENCIAS.md` | atualizado pela S27 com os três encaixes naturais do slot (lote, perfil da S18, teste de mão com a API real) |

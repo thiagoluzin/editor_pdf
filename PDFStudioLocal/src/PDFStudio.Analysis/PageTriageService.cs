@@ -218,7 +218,9 @@ public sealed class PageTriageService : IPageTriageService
         }
         catch (Exception ex)
         {
-            return Recusa(heuristica, $"Jev indisponível ({ex.GetType().Name})", comecou);
+            // A mensagem inteira no Reason: "saiu 3: explodiu" diagnosticavel
+            // na barra — recusa explicita, nunca silencio (S27a).
+            return Recusa(heuristica, $"Jev indisponível ({ex.Message})", comecou);
         }
     }
 
@@ -322,6 +324,28 @@ public sealed class PageTriageService : IPageTriageService
     /// O payload JSON vai no stdin; a resposta JSON sai no stdout. O app nunca
     /// liga API de rede — o contrato §5 fica de pé e o HTTP vive no adaptador.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>S27a (R2 da revisão): cancelamento reclama o filho.</b> O cancelamento
+    /// — do chamador ou do teto — registra um <see cref="CancellationToken.Register"/>
+    /// que mata o processo: <see cref="Process.Kill(bool)"/> com
+    /// <c>entireProcessTree: true</c>, a lição medida da S16a (matar só o
+    /// launcher deixa o filho órfão). Antes, o filho era <b>abandonado</b>:
+    /// <c>WaitForExitAsync</c> devolvia a chamada no teto e um adaptador
+    /// pendurado sobrevivia até o teto dele — num fluxo de páginas, os filhos
+    /// se acumulam.
+    /// </para>
+    /// <para>
+    /// <b>stderr é drenado junto</b>: um adaptador que despeja stack trace
+    /// enche o buffer do pipe e trava esperando leitor — o teto estouraria
+    /// com diagnóstico falso ("timeout" no lugar de "erro").
+    /// </para>
+    /// <para>
+    /// <b>Exit ≠ 0 é recusa explícita</b>, não silêncio: stdout de um processo
+    /// que saiu com erro pode carregar resposta parcial, e o
+    /// <see cref="JsonException"/> disfarçaria o motivo da queda.
+    /// </para>
+    /// </remarks>
     private async Task<string> ConsultarPorSubprocesso(string payload, CancellationToken cancellationToken)
     {
         var psi = new ProcessStartInfo
@@ -342,12 +366,46 @@ public sealed class PageTriageService : IPageTriageService
         using var processo = new Process { StartInfo = psi };
         processo.Start();
 
-        await processo.StandardInput.WriteAsync(payload).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Teto ou chamador: quem cancela mata. O Kill não relança — quem sai
+        // do WaitForExitAsync abaixo é o OCE do token; o filtro em DecidirAsync
+        // distingue chamador (propaga) de teto (vira fallback).
+        using var registro = cancellationToken.Register(() =>
+        {
+            try
+            {
+                processo.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // O processo terminou entre o cancelamento e o Kill.
+            }
+        });
+
+        // Leitores ANTES da escrita: um adaptador que responde antes de
+        // consumir o stdin não pode travar num pipe cheio (o mesmo porquê do
+        // qpdf ler a saída antes do WaitForExit).
+        var tarefaSaida = processo.StandardOutput.ReadToEndAsync(cancellationToken);
+        var tarefaErro = processo.StandardError.ReadToEndAsync();
+
+        // A escrita leva o token: cancelamento durante o Write sai OCE (o
+        // filtro de DecidirAsync distingue), não IOException de pipe quebrado.
+        await processo.StandardInput.WriteAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
         processo.StandardInput.Close();
 
-        var tarefaSaida = processo.StandardOutput.ReadToEndAsync(cancellationToken);
-        var tarefaSaida2 = processo.WaitForExitAsync(cancellationToken);
-        await Task.WhenAll(tarefaSaida, tarefaSaida2).ConfigureAwait(false);
+        await processo.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        await Task.WhenAll(tarefaSaida, tarefaErro).ConfigureAwait(false);
+
+        // O Kill não relança: se o token cancelou no meio, sai por aqui — o
+        // chamador vê o OCE dele (filtro em DecidirAsync), o teto vira fallback.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (processo.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"adaptador saiu {processo.ExitCode}: {tarefaErro.Result.Trim()}");
+        }
 
         return tarefaSaida.Result;
     }

@@ -2873,3 +2873,10 @@ por escopo, todos já apontados na análise do `herdr-jev`:
 
 **Postura:** sem `PDFSTUDIO_JEV_TOOL` nenhuma dessas peças é exigida — o app
 funciona idêntico a hoje. Qualquer uma das três é sessão curta.
+
+**Atualização da S27a (2026-09-19):** o transporte de produção agora é código
+testado (stdin/stdout, exit ≠ 0, kill de árvore — leg `s27a` **13/13 PEGA**) e
+o contrato no doc da S27 foi reconciliado com a API entregue
+(`DecidirAsync`/`PageTriageDecision`). O item 3 segue em pé: a API real nunca
+foi consultada e a latência do Jev segue não medida (R5) — depende de
+`TYPESAFE_API_KEY`.
