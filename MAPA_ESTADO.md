@@ -3012,8 +3012,16 @@ inválida); hoje a mesma mutação compila e morre por 5 testes. **Economia real
 **−10% em árvore quente (~1 min por rodada)**, bem menos que o **−52%** do A/B
 de origem (10 s vs 21 s no `s27a`), que refletia um estado de build menos
 quente — o valor dominante do escopado segue estrutural (grafo = o que o teste
-carrega, bin coerente com o fonte mutado, imune a quebra alheia de App/XAML).
-Detalhes na seção nova do doc da S26.
+carrega, bin coerente com o fonte mutado,imune a quebra alheia de App/XAML). Detalhes na seção nova do doc da S26.
+**Re-medida do maior leg em nº de mutantes** (`s24`, K01–K26, 2026-09-20,
+mesma máquina): **26/26 PEGA**, restauração md5-idêntica, assassinos
+idênticos à rodada original; medida limpa **~17 s/mutante**, A/B pareado
+K01/K05/K10 escopado 17 s vs solution 26 s (**−35%**) — as fatias sob host
+saturado mediram 41–43 s/mutante: carga domina a variância, a amostra pareada
+é a honesta. A verificação final da última fatia pegou o teste de tempo do
+OCR da S19 (34,7 s > teto 30 s): saturação provada (sozinho, ~4,7 s, padrão
+da REVISAO_S27a); na máquina livre o gate fecha verde — build 0/0 (41 s) e
+suíte **1417/1417** (1m17s). Detalhes no doc da S24.
 
 ### Estado vivo
 
