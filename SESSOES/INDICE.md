@@ -299,7 +299,13 @@ suíte **1407/1407**; o que ficou fora do escopo está registrado no doc).
 **S20c revisada** em 2026-09-20 (`REVISAO_S20c.md`, modo rápido §6b —
 `APROVADO COM CORREÇÃO APLICADA`: R1 vazamento dos previews promovidos no
 Prever pós-Aplicar, corrigido no `dc5c8e5` com teste assassino; filtro S20c
-**22/22** pós-fix). Dívida de revisão **zerada**.
+**22/22** pós-fix). Dívida de revisão **zerada**. **S20d executada** em
+2026-09-20 (pendência 1 da S20c, modo rápido §6b, sem doc próprio — registro
+no `PENDENCIAS.md`): ajustes manuais no painel com parser de cultura
+invariante no motor, recusa de edição identidade na porta, promove as opções
+previstas; leg `s20d` **3/3 PEGA** (C34–C36; C35 sobreviveu na 1ª rodada e
+exigiu teste novo pelo gate); harness com cronometragem nativa (`TEMPO` por
+id e total, estreou a 18s/mutante); build 0/0, suíte **1417/1417**.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
