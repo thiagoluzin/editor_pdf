@@ -94,15 +94,45 @@ public class S17EvidenceTests : IDisposable
         Assert.False(plan.HasErrors);
         Assert.Equal(500, plan.PartCount);
 
+        // Referencia ANTES (mesma execucao, mesmo caminho de codigo): 50
+        // paginas. E a tecnica da casa para testes de tempo — terceira
+        // ocorrencia da armadilha (molde DoD_1000Comandos da S10a e
+        // BuscaEmPdfGrande): o teto ABSOLUTO media a MAQUINA, nao o codigo.
+        // Visto falhar com 36,0 s na verificacao final da S11ba (logo depois
+        // de 8 builds) e com 34,7 s no gate do leg K — passando 5/5 isolado e
+        // a suíte inteira em repouso. Uma medida so basta aqui porque a
+        // medida e de segundos (na S10a eram ~20 ms, ruido-domina).
+        var dirReferencia = Path.Combine(_dir, "referencia");
+        Directory.CreateDirectory(dirReferencia);
+        var planReferencia = SplitPlanner.Plan(new SplitOptions(SplitMode.OnePerPage, dirReferencia), 50);
+        Assert.False(planReferencia.HasErrors);
+        var watchReferencia = Stopwatch.StartNew();
+        var reportReferencia = await Pipeline().RunAsync(LargePdfFactory.Create(50), planReferencia);
+        watchReferencia.Stop();
+        Assert.True(reportReferencia.Success, string.Join(" | ", reportReferencia.Errors));
+        Assert.Equal(50, reportReferencia.WrittenCount);
+
         var watch = Stopwatch.StartNew();
         var report = await Pipeline().RunAsync(source, plan);
         watch.Stop();
 
-        _output.WriteLine($"500 arquivos em {watch.Elapsed.TotalSeconds:F1}s");
+        _output.WriteLine($"50 (referencia) em {watchReferencia.Elapsed.TotalSeconds:F1}s; 500 em {watch.Elapsed.TotalSeconds:F1}s");
 
         Assert.True(report.Success, string.Join(" | ", report.Errors));
         Assert.Equal(500, report.WrittenCount);
-        Assert.True(watch.Elapsed.TotalSeconds < 30, $"levou {watch.Elapsed.TotalSeconds:F1}s");
+
+        // Invariante de ESCALA (e nao de relogio): 10x as paginas custam ~10x
+        // o tempo. O teto de 30x absorve ruido de maquina ocupada e ainda
+        // pega uma regressao quadratica (~100x). O piso evita divisao por
+        // ruido se a referencia for instantanea numa maquina rapida.
+        var razao = watch.Elapsed.TotalSeconds / Math.Max(watchReferencia.Elapsed.TotalSeconds, 0.05);
+        Assert.True(
+            razao <= 30.0,
+            $"razao 500/50 = {razao:F1}x (referencia {watchReferencia.Elapsed.TotalSeconds:F1}s, medida {watch.Elapsed.TotalSeconds:F1}s)");
+
+        // A referencia sai daqui para nao sujar as checagens de saida abaixo
+        // (armadilha 9: nenhum diretorio de stage sobrou).
+        Directory.Delete(dirReferencia, recursive: true);
 
         var files = Directory.GetFiles(_dir, "*.pdf").OrderBy(f => f, StringComparer.Ordinal).ToList();
         Assert.Equal(500, files.Count);
