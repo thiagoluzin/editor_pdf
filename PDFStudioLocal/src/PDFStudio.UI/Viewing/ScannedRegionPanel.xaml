@@ -86,6 +86,57 @@
                          Padding="2"
                          FontSize="12"
                          ToolTip="O texto novo da regiao selecionada" />
+                <!-- S20d: ajustes manuais — TEXTOS na VM; a fronteira
+                     texto -> numero (cultura invariante) e o parser do motor. -->
+                <UniformGrid Columns="4"
+                             Margin="0,6,0,0">
+                    <TextBlock Text="Tamanho (px):"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               Foreground="#505050" />
+                    <TextBox Text="{Binding TamanhoFonte, UpdateSourceTrigger=PropertyChanged}"
+                             Margin="2,0,8,0"
+                             Padding="2"
+                             FontSize="11"
+                             ToolTip="Corpo em pixels; vazio usa o estimado. Ponto decimal: 12.5" />
+                    <TextBlock Text="Cor (#RRGGBB):"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               Foreground="#505050" />
+                    <TextBox Text="{Binding CorHex, UpdateSourceTrigger=PropertyChanged}"
+                             Margin="2,0,0,0"
+                             Padding="2"
+                             FontSize="11"
+                             ToolTip="Cor do texto em hex; vazia usa a estimada. Ex.: #7A00FF" />
+                </UniformGrid>
+                <UniformGrid Columns="4"
+                             Margin="0,4,0,0">
+                    <TextBlock Text="Desloc. X (px):"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               Foreground="#505050" />
+                    <TextBox Text="{Binding DeslocamentoX, UpdateSourceTrigger=PropertyChanged}"
+                             Margin="2,0,8,0"
+                             Padding="2"
+                             FontSize="11"
+                             ToolTip="Offset horizontal em pixels (aceita negativo). Vazio = 0" />
+                    <TextBlock Text="Desloc. Y (px):"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               Foreground="#505050" />
+                    <TextBox Text="{Binding DeslocamentoY, UpdateSourceTrigger=PropertyChanged}"
+                             Margin="2,0,0,0"
+                             Padding="2"
+                             FontSize="11"
+                             ToolTip="Offset vertical em pixels (aceita negativo). Vazio = 0" />
+                </UniformGrid>
+                <TextBlock Text="{Binding ErrosParse}"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0"
+                           Foreground="#A02020"
+                           Visibility="{Binding ErrosParse,
+                                        Converter={StaticResource NullToVisibilityConverter}}" />
                 <UniformGrid Columns="3"
                              Margin="0,6,0,0">
                     <Button Content="Prever"

@@ -165,6 +165,59 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         }
     }
 
+    // S20d: os quatro ajustes manuais — TEXTOS de propósito. A fronteira
+    // texto → número (armadilha 10) mora no parser do motor, com cultura
+    // invariante; a VM nunca converte número por conta própria.
+    private string _tamanhoFonte = string.Empty;
+
+    /// <summary>Corpo em pixels digitado ("12.5"); vazio usa o estimado.</summary>
+    public string TamanhoFonte
+    {
+        get => _tamanhoFonte;
+        set => SetProperty(ref _tamanhoFonte, value);
+    }
+
+    private string _corHex = string.Empty;
+
+    /// <summary>Cor em hex "#RRGGBB"; vazia usa a estimada.</summary>
+    public string CorHex
+    {
+        get => _corHex;
+        set => SetProperty(ref _corHex, value);
+    }
+
+    private string _deslocamentoX = string.Empty;
+
+    /// <summary>Offset horizontal em pixels; vazio = 0.</summary>
+    public string DeslocamentoX
+    {
+        get => _deslocamentoX;
+        set => SetProperty(ref _deslocamentoX, value);
+    }
+
+    private string _deslocamentoY = string.Empty;
+
+    /// <summary>Offset vertical em pixels; vazio = 0.</summary>
+    public string DeslocamentoY
+    {
+        get => _deslocamentoY;
+        set => SetProperty(ref _deslocamentoY, value);
+    }
+
+    private string? _errosParse;
+
+    /// <summary>Erros dos ajustes manuais (um por campo); nulo quando parseiam.</summary>
+    public string? ErrosParse
+    {
+        get => _errosParse;
+        private set => SetProperty(ref _errosParse, value);
+    }
+
+    /// <summary>As opções do preview pendente (parseadas no Prever). O Aplicar
+    /// promove a MESMA coisa que o usuário viu — nunca re-parseia, porque o
+    /// parse dos campos poderia divergir do que foi visto a 400%.</summary>
+    private ScannedEditOptions? _opcoesPrevistas;
+
     private ImageSource? _previewImagem;
 
     /// <summary>O antes/depois a 400% da região selecionada.</summary>
@@ -205,6 +258,12 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         _pageIndex = pageIndex;
         Rows.Clear();
         NovoTexto = string.Empty;
+        TamanhoFonte = string.Empty;
+        CorHex = string.Empty;
+        DeslocamentoX = string.Empty;
+        DeslocamentoY = string.Empty;
+        ErrosParse = null;
+        _opcoesPrevistas = null;
         AvisoRegiao = null;
         AplicadoResumo = null;
 
@@ -261,6 +320,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         // trocar dois dígitos, não redigitar a linha inteira.
         NovoTexto = row.AppliedText ?? row.CurrentText;
         AvisoRegiao = row.Region.Warning;
+        ErrosParse = null;
 
         // Seleção descarta a prévia pendente: a prévia pertence ao par
         // (região, texto) que a gerou — aplicá-la depois de selecionar outra
@@ -284,6 +344,25 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
             return;
         }
 
+        // S20d: o parse vem ANTES de criar sessão — erro de campo e recusa de
+        // edição identidade não precisam do bitmap de ~33 MB para dizer não.
+        var ajustes = ScannedEditOptionsParser.Parse(TamanhoFonte, CorHex, DeslocamentoX, DeslocamentoY);
+        ErrosParse = ajustes.Erros.Count == 0 ? null : string.Join(" · ", ajustes.Erros);
+        if (!ajustes.Valida)
+        {
+            return;
+        }
+
+        // Nota da revisão da S20c: edição identidade recusada na porta — mesmo
+        // texto e nenhum ajuste manual não tem o que mostrar, e gravaria uma
+        // decisão sem efeito no armazém (a evidência UIA da S20c esbarrou nisso).
+        var textoVigente = row.AppliedText ?? row.CurrentText;
+        if (NovoTexto == textoVigente && !ScannedEditOptionsParser.TemAjustes(ajustes.Options))
+        {
+            ErrosParse = "O texto novo é igual ao da região e não há ajuste manual — nada para aplicar.";
+            return;
+        }
+
         _sessao ??= CriarSessao(estado);
         if (_sessao is null)
         {
@@ -292,7 +371,8 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
 
         try
         {
-            var previa = _sessao.Prever(row.Region, NovoTexto);
+            var previa = _sessao.Prever(row.Region, NovoTexto, ajustes.Options);
+            _opcoesPrevistas = ajustes.Options;
             PreviewImagem = _converter(previa.Comparacao);
             AvisoRegiao = previa.Report.Warnings.Count > 0
                 ? string.Join(" · ", previa.Report.Warnings)
@@ -327,9 +407,12 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         var regiao = row?.Region ?? throw new InvalidOperationException(
             "Nenhuma regiao selecionada para a previa pendente.");
 
+        // As opções do preview são promovidas — o que o usuário viu é o que
+        // entra na decisão (nunca re-parsear os campos: poderia divergir do
+        // que foi visto a 400%).
+        var opcoes = _opcoesPrevistas ?? ScannedEditOptions.Default;
         _sessao.Aplicar();
-        _store.AdicionarDecisao(_pageIndex, new ScannedEditDecision(
-            regiao, texto, ScannedEditOptions.Default));
+        _store.AdicionarDecisao(_pageIndex, new ScannedEditDecision(regiao, texto, opcoes));
         row?.MarcarAplicada(texto);
 
         // A prévia foi promovida — ela não é mais preview, é estado. Um novo
@@ -404,6 +487,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         // Um novo Prever substitui o candidato; para descartar de verdade,
         // a sessão expõe o descarte — aqui basta limpar a tela e o botão.
         PreviewImagem = null;
+        _opcoesPrevistas = null;
         _sessao?.DescartarCandidato();
         AplicarCommand.NotifyCanExecuteChanged();
     }
