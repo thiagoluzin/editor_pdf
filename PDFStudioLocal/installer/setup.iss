@@ -18,6 +18,7 @@
 #define MyAppPublisher "PDFStudioLocal"
 #define MyAppExeName "PDFStudio.App.exe"
 #define PublishDir "..\artifacts\publish"
+#define RepoRoot ".."
 
 [Setup]
 AppId={{B4F2A1C8-6D3E-4A57-9C21-5E8D7F0A1B62}
@@ -35,13 +36,21 @@ PrivilegesRequiredOverridesAllowed=dialog
 ; Nada de "executar ao sair" com surpresa, nada de auto-update.
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+; Identidade visual: icone multi-resolucao gerado por tools/make-icon.py —
+; aparece no exe, no assistente, no Adicionar/Remover Programas e no atalho.
+SetupIconFile={#RepoRoot}\src\PDFStudio.App\appicon.ico
+WizardStyle=modern
+; Wizard e redimensionavel por padrao no Inno 6.3+ (a diretiva WizardResizable
+; virou obsoleta); SizePercent 120 deixa o wizard maior e legivel em 4K.
+WizardSizePercent=120,120
 OutputDir=..\artifacts\installer
 OutputBaseFilename=PDFStudioLocal-Setup
+; Metadados do exe/ARP (sem URL de proposito: nenhuma URL neste arquivo).
+AppCopyright=(c) 2026 PDFStudioLocal
+AppComments=Editor de PDF local: leitura, edicao, OCR offline e lote.
+AppContact={#MyAppPublisher}
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
 ; Sem tela de "escolha de idioma": um idioma so, sem download de traducao.
 ShowLanguageDialog=no
 

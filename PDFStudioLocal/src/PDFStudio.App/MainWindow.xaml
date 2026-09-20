@@ -5,6 +5,7 @@
         Title="PDF Studio Local"
         Height="760" Width="1180"
         WindowStartupLocation="CenterScreen"
+        Icon="/appicon.ico"
         Background="{StaticResource ShellBackgroundBrush}">
 
     <Window.InputBindings>

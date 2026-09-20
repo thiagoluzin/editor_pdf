@@ -2535,10 +2535,26 @@ código sem cobertura — é o mesmo estado da fiação da S25.
 
 ## S26 — verificação em máquina limpa (instalador)
 
-**O que é:** DoD pede "instalador instala e o app abre em máquina limpa" e
-"nenhuma requisição de rede detectada". O script Inno Setup está escrito, mas
-**nunca foi compilado nem executado** — não há Inno Setup neste ambiente e não
-há máquina limpa disponível.
+**Progresso de 2026-09-20 (compilado, instalado e aberto NESTA máquina):** o
+elo do ISCC caiu — Inno Setup 6.7.3 instalado por winget (hash verificado) e
+o `setup.iss` **compilou sem warnings** (uma diretiva obsoleta removida:
+`WizardResizable` virou padrão do 6.3+). O publish fechou com 499 arquivos e
+layout correto. O **instalador gerado (115 MB) instalou e o app abriu**:
+exe + `native/{pdfium,qpdf}` + `models/{ocr,layout,tables}` no lugar que os
+resolvedores procuram, e `PDFStudio.App.exe` instalado subiu (WPF carregado).
+Modernização: ícone próprio multi-resolução (`tools/make-icon.py` →
+`appicon.ico`), embutido no exe (`ApplicationIcon`), na janela (`Icon` do XAML)
+e no wizard/ARP (`SetupIconFile`), com metadados (`AppCopyright`,
+`AppComments`) — sem uma URL nova no `.iss`. **Observação honesta:** o
+`/VERYSILENT` não devolveu dentro do timeout do shell (a extração completou;
+nada de setup ficou rodando) — registrar o comportamento do silencioso na
+máquina limpa. **Falta para o DoD:** a MESMA sequência numa máquina sem
+SDK/Inno, com a medida de rede e o teste de desinstalação — o checklist está
+em `SESSOES/CHECKLIST_MAQUINA_LIMPA.md`.
+
+**O que era (antes de 2026-09-20):** o script Inno Setup estava escrito, mas
+**nunca foi compilado nem executado** — não havia Inno Setup neste ambiente e
+não há máquina limpa disponível.
 
 **Por que foi adiado:** exige executar, não escrever.
 
