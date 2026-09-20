@@ -297,6 +297,14 @@ public sealed class ScannedEditSession : IDisposable
 
         _bitmapCorrente.Dispose();
         _bitmapCorrente = imagem;
+        // R1 da revisao da S20c: o par promovido e ESTADO corrente, e o Prever
+        // seguinte o troca SEM passar pelo descarte do candidato (nulo apos o
+        // Aplicar). Sobrescrever sem Dispose vazava os 3 previews de cada
+        // decisao aplicada (armadilha 4) — o contrato do registro promete o
+        // descarte no proximo Prever, e e exatamente o que este par faz.
+        _previewAntes?.Dispose();
+        _previewDepois?.Dispose();
+        _previewComparacao?.Dispose();
         _previewAntes = antes;
         _previewDepois = depois;
         _previewComparacao = comparacao;

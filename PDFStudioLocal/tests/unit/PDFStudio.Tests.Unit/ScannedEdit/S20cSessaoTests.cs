@@ -282,6 +282,26 @@ public sealed class S20cSessaoTests
     }
 
     [Fact]
+    public void PreverAposAplicar_TrocaOParPromovido_SemVazar()
+    {
+        // R1 da revisao: o par promovido pelo Aplicar e ESTADO corrente. O
+        // Prever seguinte o substitui sem passar pelo descarte do candidato
+        // (nulo apos o Aplicar) — sobrescrever sem Dispose vazaria os 3
+        // previews de cada decisao aplicada (armadilha 4).
+        using var scan = S20Support.Desenhar([LinhaValor(), LinhaTotal()]);
+        var (sessao, regiaoValor, regiaoTotal) = Sessao(scan);
+        using var _sessao = sessao;
+
+        _ = sessao.Prever(regiaoValor, "R$ 750,00");
+        sessao.Aplicar();
+
+        _ = sessao.Prever(regiaoTotal, "TOTAL 950,00");
+        sessao.Aplicar();
+
+        Assert.Equal(2, sessao.Decisoes.Count);
+    }
+
+    [Fact]
     public void DescartarASessao_DispoeOriginalECorrente()
     {
         // A sessão é dona do bitmap passado e do estado — fechar o painel não
