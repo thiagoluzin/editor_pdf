@@ -2911,12 +2911,13 @@ S20c a menos que o painel precise aceitar esses scans.**
    (C34 cultura, C35 gate — hex de 6 dígitos inválido lançava fora do
    contrato "parse nunca lanca", morto por teste novo —, C36 offset por
    metades); build 0/0, suíte **1417/1417**.
-2. **Diálogo de confirmação para XObject compartilhado.** A contagem é medida
-   no registro (`EditPlanBuilder.SharedReferenceCount`) e o save chama
-   `MontarPatches` com o padrão `allowShared: false` — o writer recusa com
-   motivo (seguro: nunca troca o scan nas duas páginas em silêncio). O que
-   falta é a UI perguntar e re-chamar com `allowShared: true` quando o
-   usuário confirmar (padrão S14b).
+2. **RESOLVIDA (2026-09-20, `dd7642d`):** o save pergunta antes de fechar o
+   viewer quando alguma região editada cai num XObject desenhado mais de uma
+   vez — a contagem é medida no registro (`EditPlanBuilder.SharedReferenceCount`)
+   e propagada no patch (`AllowShared` falso por padrão). Cancela com status
+   ou remonta os patches com `allowShared: true` e aplica em todas as páginas
+   que desenham a mesma imagem (molde S14b). Teste no store prova a contagem
+   no patch e a propagação da confirmação.
 
 ## S19/S24 — o teste de tempo do OCR estoura o teto sob host saturado (2026-09-20)
 
