@@ -101,6 +101,22 @@ public sealed class ScannedEditSession : IDisposable
     private OCRObject? _linhaCandidata;
     private bool _disposta;
 
+    /// <summary>S20e/R1: a "época" do estado mutável — incrementa em TODO
+    /// mutador de bitmap/candidato (a instalação de candidato via
+    /// AdotarCandidato, Aplicar, Desfazer, DescartarCandidato, Dispose) e é a
+    /// prova de corrida da adoção do PreverAsync. Substitui o antigo guarda
+    /// por referência do corrente, cego para Prever sincrono (troca só o
+    /// candidato) e para a sessão disposta (nenhum campo muda — a referência
+    /// continua igual e a adoção entraria num cadáver).</summary>
+    private int _epoca;
+
+    /// <summary>Costura de prova de corrida (só o projeto de testes define;
+    /// nula em produção): acionado DEPOIS da cópia do worker e ANTES do Edit —
+    /// o ponto exato da janela que a adoção guarda. Existe porque a janela
+    /// real (Edit de ~ms num scan de teste) não é determinística por timing:
+    /// o teste que dependia dela provou o próprio R1 ao falhar intermitente.</summary>
+    internal Action? PosCopiaParaTeste;
+
     /// <summary>O resultado do OCR da página, <b>antes</b> de qualquer edição.</summary>
     public OcrPage Ocr { get; }
 
@@ -245,14 +261,12 @@ public sealed class ScannedEditSession : IDisposable
 
         // O Edit não altera a entrada: o candidato nasce de um bitmap novo e o
         // corrente segue intocado — é o que permite descartar a prévia sem
-        // recompor nada.
-        _candidato = new ScannedEditDecision(regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
-        var resultado = ScannedRegionEditor.Edit(_bitmapCorrente, regiao, novoTexto, _candidato.Options);
-        _imagemCandidata = resultado.Image;
-        _linhaCandidata = resultado.UpdatedText;
-        _previewAntes = resultado.PreviewBefore;
-        _previewDepois = resultado.PreviewAfter;
-        _previewComparacao = resultado.PreviewComparison;
+        // recompor nada. A instalação passa pelo AdotarCandidato (ponto ÚNICO,
+        // com o bump da época) — um Prever sincrono tem de ser visto pela
+        // adoção de um PreverAsync em voo tanto quanto um Aplicar.
+        var resultado = ScannedRegionEditor.Edit(
+            _bitmapCorrente, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
+        AdotarCandidato(regiao, novoTexto, opcoes, resultado);
         return new ScannedEditPreview(
             resultado.PreviewBefore,
             resultado.PreviewAfter,
@@ -299,11 +313,21 @@ public sealed class ScannedEditSession : IDisposable
         RecusarSeDisposta();
 
         DescartarCandidato();
-        var bitmapDeOrigem = _bitmapCorrente;
 
-        // Cópia ANTES de soltar a thread: o worker nunca lê o bitmap da sessão
-        // (Aplicar/Desfazer poderiam reescrevê-lo por baixo do Edit).
-        var copia = await Task.Run(() => Copiar(_bitmapCorrente), ct).ConfigureAwait(false);
+        // S20e/R5: a cópia é TOMADA SINCRONAMENTE, na thread que chama — o
+        // worker nunca lê campo da sessão. A versão anterior lia
+        // _bitmapCorrente dentro do Task.Run: um Aplicar na UI podia dar
+        // Dispose no bitmap no MEIO da cópia (DrawBitmap sobre memória
+        // liberada = 0xC0000005, a família B03 da S18, derruba o host).
+        var copia = Copiar(_bitmapCorrente);
+        var epocaDeOrigem = _epoca;
+
+        // Costura one-shot: dispara uma única vez (a chamada a consome) — o
+        // teste define um gesto por rodada de PreverAsync, e um gesto velho
+        // nunca vazaria para o PreverAsync seguinte.
+        var costura = PosCopiaParaTeste;
+        PosCopiaParaTeste = null;
+        costura?.Invoke();
 
         ScannedRegionEdit resultado;
         try
@@ -319,9 +343,11 @@ public sealed class ScannedEditSession : IDisposable
             copia.Dispose();
         }
 
-        // De volta à thread que chama (a da UI): adoção do resultado. Se o
-        // estado andou no meio, o resultado descreve um passado da página.
-        if (!ReferenceEquals(_bitmapCorrente, bitmapDeOrigem))
+        // De volta à thread que chama (a da UI): adoção do resultado. A ÉPOCA
+        // é a prova: se qualquer mutador rodou desde a cópia (Aplicar,
+        // Desfazer, DescartarCandidato — inclui um Prever sincrono ou outro
+        // PreverAsync que adotou), o resultado descreve um passado da página.
+        if (_epoca != epocaDeOrigem || _disposta)
         {
             resultado.Dispose();
             RecusarSeDisposta();
@@ -352,6 +378,7 @@ public sealed class ScannedEditSession : IDisposable
         _previewAntes = resultado.PreviewBefore;
         _previewDepois = resultado.PreviewAfter;
         _previewComparacao = resultado.PreviewComparison;
+        _epoca++;
     }
 
     /// <summary>
@@ -402,6 +429,7 @@ public sealed class ScannedEditSession : IDisposable
         _previewAntes = antes;
         _previewDepois = depois;
         _previewComparacao = comparacao;
+        _epoca++;
     }
 
     /// <summary>
@@ -419,6 +447,7 @@ public sealed class ScannedEditSession : IDisposable
 
         _decisoes.RemoveAt(_decisoes.Count - 1);
         RecomporEstado();
+        _epoca++;
         return true;
     }
 
@@ -480,6 +509,7 @@ public sealed class ScannedEditSession : IDisposable
         _previewDepois = null;
         _previewComparacao = null;
         _candidato = null;
+        _epoca++;
     }
 
     /// <summary>
@@ -533,6 +563,7 @@ public sealed class ScannedEditSession : IDisposable
         }
 
         _disposta = true;
+        _epoca++;
         DescartarCandidato();
         _previewAntes?.Dispose();
         _previewDepois?.Dispose();

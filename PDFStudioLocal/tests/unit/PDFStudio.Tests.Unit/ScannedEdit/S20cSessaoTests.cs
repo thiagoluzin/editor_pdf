@@ -403,21 +403,45 @@ public sealed class S20cSessaoTests
     }
 
     [Fact]
-    public async Task PreverAsync_AposAplicar_RecusaComEstadoAndado()
+    public async Task PreverAsync_ComPreverSincronoNoMeio_RecusaENaoSobrescreveOCandidato()
     {
-        // Corrida de estado, reproduzida de forma DETERMINÍSTICA: o PreverAsync
-        // captura o bitmap de origem sincronamente (antes do primeiro await);
-        // um Aplicar em seguida troca o corrente por um bitmap NOVO — a adoção
-        // vê corrente != origem SEMPRE, independente do timing. Instalar um
-        // preview de um passado da página silenciaria o Aplicar do usuário.
+        // R1 da revisão: o guarda antigo comparava só o bitmap CORRENTE — cego
+        // para o Prever sincrono, que troca o CANDIDATO sem tocar o corrente.
+        // Dois previews concorrentes deixavam o VENCIDO adotar por último na
+        // sessão enquanto a tela mostrava o outro: o Aplicar gravaria a decisão
+        // da região da tela com o bitmap editado de outra. A ÉPOCA pega: o
+        // Prever sincrono passa pelo DescartarCandidato, que incrementa.
+        // Sincronização por costura (PosCopiaParaTeste, acionada depois da
+        // cópia e antes do Edit): determinismo por CONSTRUÇÃO — a versão que
+        // dependia de timing provou o próprio R1 ao falhar intermitente.
         using var scan = S20Support.Desenhar([LinhaValor()]);
         var (sessao, regiaoValor, _) = Sessao(scan);
 
-        var tarefa = sessao.PreverAsync(regiaoValor, "R$ 750,00", null, CancellationToken.None);
-        _ = sessao.Prever(regiaoValor, "outro");  // candidato para poder aplicar
-        sessao.Aplicar();                         // troca o bitmap corrente
+        sessao.PosCopiaParaTeste = () => sessao.Prever(regiaoValor, "outro texto");
+        var ex = await Record.ExceptionAsync(
+            () => sessao.PreverAsync(regiaoValor, "R$ 750,00", null, CancellationToken.None));
 
-        var ex = await Record.ExceptionAsync(() => tarefa);
+        Assert.IsType<InvalidOperationException>(ex);
+        Assert.True(sessao.TemCandidato); // o candidato do sincrono sobrevive intacto
+        sessao.DescartarCandidato();
+    }
+
+    [Fact]
+    public async Task PreverAsync_AposAplicar_RecusaComEstadoAndado()
+    {
+        // Corrida com Aplicar: entre a cópia e o Edit, a UI aplica a prévia
+        // anterior — troca o corrente (e incrementa a época). Adotar seria
+        // instalar um preview de um passado da página. Mesma costura, mesma
+        // determinância por construção.
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var (sessao, regiaoValor, _) = Sessao(scan);
+
+        _ = sessao.Prever(regiaoValor, "outro"); // candidato para poder aplicar
+        sessao.PosCopiaParaTeste = () => sessao.Aplicar();
+
+        var ex = await Record.ExceptionAsync(
+            () => sessao.PreverAsync(regiaoValor, "R$ 750,00", null, CancellationToken.None));
+
         Assert.IsType<InvalidOperationException>(ex);
 
         // A sessão segue utilizável: a recusa não corrompe nada.
