@@ -3,6 +3,20 @@
 > **Estado:** entregue (2026-09-19). +5 testes de transporte real (PowerShell
 > como adaptador), leg `s27a` **13/13 PEGA**, suíte **1386/1386**, build
 > Release 0/0, guardião do contrato §5 verde.
+>
+> **Adendo (mesmo dia) — build escopado do harness:** o leg `s27a` foi o
+> instrumento da comparação para escopar o build por mutante ao csproj de
+> teste (grafo completo via `ProjectReference`; a armadilha das **cópias** no
+> `bin` do projeto de teste está documentada no `run.sh` — escopar a menos
+> deixaria DLL velha e mutante falso-sobrevivente). Medido: **10 s vs 21 s**
+> por mutante (**−52%**). Validação: **13/13 PEGA** com assassinos idênticos
+> teste por teste, restauração idêntica, suíte final **1386/1386**.
+> `MUT_BUILD_COMPLETO=1` devolve o build da solution. Efeito colateral medido:
+> o `git checkout` da comparação A/B regravou CRLF (autocrlf) e o `state.py`
+> lia bytes exatos — U11 (âncora de 2 linhas) ficava INDETERMINADO; o
+> `state.py` agora lê como o `apply.py` (universal). O teto fixo de 3 s do
+> teste do neto quebrou medido sob saturação (5734 ms) e virou 15 s — o
+> discriminador real é «bem menos que os 30 s de sono do filho».
 
 ## Por que esta sessão existe
 

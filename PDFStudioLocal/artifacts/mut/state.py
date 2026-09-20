@@ -25,7 +25,13 @@ def classificar(ident):
     path, old, new, _what = MUTATIONS[ident]
     if not os.path.exists(path):
         return "ARQUIVO-AUSENTE", 0, 0
-    text = io.open(path, encoding="utf-8", newline="").read()
+    # newline padrao (universal), NAO `newline=""`: com autocrlf=true, um
+    # `git checkout` legitimo regrava o fonte com CRLF e as ancoras de 2+
+    # linhas do apply.py (que leem universal e gravam LF) deixam de casar —
+    # medido na S27a: U11 saia INDETERMINADO apos a restauracao por checkout,
+    # bloqueando o preflight do run.sh sobre uma arvore perfeitamente ORIGINAL.
+    # Ler como o apply.py le fecha a classe inteira de falso-positivo.
+    text = io.open(path, encoding="utf-8").read()
     n_old = text.count(old)
     # `new` vazio (D03, D05, D06) significa "apaga": nao da para procurar o
     # vazio, a prova de mutacao e a ausencia do `old`.

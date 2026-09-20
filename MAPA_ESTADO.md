@@ -2991,7 +2991,12 @@ lança um **neto** do mesmo executável como controle do kill de árvore);
 **R3** leg `s27a` criado (`run.sh` + 13 mutantes U01..U13 no `apply.py`):
 **13/13 PEGA**, restauração idêntica; **R4** payload dos testes com cultura
 invariante. Jev/TypeSafe **registrado** em `DEPENDENCIAS.md` (tabela + seção
-própria). Suíte **1386/1386** (1381 + 5), build 0/0. R5 (medir a latência real
+própria). **Adendo do mesmo dia:** build do harness de mutação **escopado ao
+grafo do csproj de teste** (armadilha das cópias no `bin` documentada no
+`run.sh`; escape `MUT_BUILD_COMPLETO=1`) — medido **−52%** por mutante (10 s
+vs 21 s), validado no leg `s27a`: **13/13 PEGA** com assassinos idênticos,
+restauração idêntica, suíte **1386/1386**; `state.py` alinhado à leitura do
+`apply.py` (o CRLF de checkout deixava U11 INDETERMINADO). Suíte **1386/1386** (1381 + 5), build 0/0. R5 (medir a latência real
 do Jev) espera a `TYPESAFE_API_KEY`. Nota honesta registrada: sob host
 saturado, a partida do PowerShell pode estourar o teto ou morrer na escrita —
 a asserção do teste de exit aceita os três motivos explícitos de fallback e a
@@ -3002,7 +3007,7 @@ transporte).
 
 | Item | Estado |
 |---|---|
-| Próxima sessão nomeada | **S20c** — edição de região em página escaneada (painel de regiões, preview a 400%, aplicar/undo); especificação ainda não endurecida |
+| Próxima sessão nomeada | **S20c** — edição de região em página escaneada; **especificação endurecida** (`S20c_Edicao_Regiao_UI.md`, 2026-09-19: terreno medido, 10 armadilhas com teste, DoD com oráculo byte-identity), não executada |
 | Revisões em atraso | **nenhuma** — S27 e **S20b** revisadas em 2026-09-19 (`REVISAO_S20b.md`: leg `s20b` re-executado, 19/19; ressalvas R1 escala-pela-largura do raster, R2 camada/`OcrPage` separados no fluxo — destino S20c —, R3 `MainViewModel` sem teste) |
 | Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev/TypeSafe **registrado** em `DEPENDENCIAS.md` pela S27a |
 | `PENDENCIAS.md` | atualizado pela S27 com os três encaixes naturais do slot (lote, perfil da S18, teste de mão com a API real) |

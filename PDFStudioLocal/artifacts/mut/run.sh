@@ -822,6 +822,34 @@ declare -A ARQUIVO=(
 TMP="/tmp/$SESSION"
 echo "== sessao $SESSION · ids: $IDS =="
 
+# ------------------------------------------- build escopado (contrato 6b) --
+#
+# O build por mutante era a SOLUTION inteira (PDFStudioLocal.slnx), que inclui
+# UI e App — net10.0-windows com XAML — que NENHUM teste de unidade carrega.
+# O build escopado compila o CSProj DE TESTE: o MSBuild constroi a closure
+# completa dos ProjectReference (o grafo inteiro que o teste pode carregar) e
+# REFRESH as DLLs copiadas para o bin do teste.
+#
+# ARMADILHA EVITADA: escopar MENOS que isso (so o csproj do arquivo mutado)
+# parece mais rapido e e ERRADO — `dotnet test --no-build` roda das COPIAS no
+# bin do projeto de teste; DLL referenciada velha significa que o mutante
+# nunca chega ao teste e TODOS os mutantes "sobrevivem" com o fonte mutado no
+# disco (a mesma familia da armadilha do mtime da S14b, agora via copia).
+#
+# Fora do grafo (hoje: PDFStudio.UI e PDFStudio.App, o caso C10 da S10): nao
+# sao compilados nem checados neste modo. Mutante la sempre SOBREVIVE — o
+# MESMO resultado do build completo (nenhum teste o carrega); o que se perde
+# e so a checagem de compilacao, que nenhuma sessao usa para mutante de UI.
+#
+# MUT_BUILD_COMPLETO=1 devolve o build da solution inteira (comparacao A/B).
+if [ "${MUT_BUILD_COMPLETO:-0}" = "1" ]; then
+  ALVO_BUILD="PDFStudioLocal.slnx"
+else
+  ALVO_BUILD="tests/unit/PDFStudio.Tests.Unit/PDFStudio.Tests.Unit.csproj"
+fi
+
+echo "== build escopado: $ALVO_BUILD (MUT_BUILD_COMPLETO=${MUT_BUILD_COMPLETO:-0}) =="
+
 # ---------------------------------------------------- preflight da arvore --
 #
 # ARMADILHA MEDIDA (S14d): um run ANTERIOR morto no meio deixa a arvore mutada.
@@ -858,7 +886,7 @@ for id in $IDS; do
     continue
   fi
 
-  if ! dotnetw build PDFStudioLocal.slnx -c Release -warnaserror > "$TMP-build.txt" 2>&1; then
+  if ! dotnetw build "$ALVO_BUILD" -c Release -warnaserror > "$TMP-build.txt" 2>&1; then
     echo "RESULTADO $id: NAO-COMPILOU (mutacao invalida, nao serve)"
     grep -m2 "error" "$TMP-build.txt" | sed 's/^/    /'
     mv "$f.mutbak" "$f"

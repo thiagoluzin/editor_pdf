@@ -486,10 +486,13 @@ public sealed class S27TriagemTests
         Assert.Equal("heuristica", decisao.Source);
         Assert.Contains("excedeu", decisao.Reason);
 
-        // ...EM MENOS DE UM DÉCIMO do sono do filho: sem kill, o WaitForExit
-        // do transporte continuaria agarrado ao filho até ele acordar.
+        // ...EM MENOS DE METADE do sono do filho (30 s): sem kill, o WaitForExit
+        // do transporte continuaria agarrado ao filho até ele acordar. O teto
+        // fixo de 3 s quebrou MEDIDO sob host saturado (5734 ms no final do leg
+        // s27a com build escopado — mesmo padrão do BuscaEmPdfGrande,
+        // PENDENCIAS 1645): o discriminador é 30 s vs «bem menos que 30 s».
         Assert.True(
-            comecou.Elapsed < TimeSpan.FromSeconds(3),
+            comecou.Elapsed < TimeSpan.FromSeconds(15),
             $"o teto não reclamou a espera: {comecou.ElapsedMilliseconds} ms");
 
         // ...e o filho MORRE: contagem volta ao basal — o controle positivo
