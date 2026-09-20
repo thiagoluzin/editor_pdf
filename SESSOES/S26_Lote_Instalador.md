@@ -42,6 +42,12 @@ Aplicar operações em muitos arquivos de uma vez e empacotar o aplicativo.
 
 ## Re-medida do leg W com build escopado (2026-09-19)
 
+Um dia depois (2026-09-20), a lição virou ferramenta: o `run.sh` passou a
+cronometrar toda rodada — `TEMPO <id>: <s>` por mutante (mutação + build +
+teste + restauração) e um resumo `TEMPO total ... média .../mutante` no fim
+do loop. Nenhuma rodada futura termina "sem tempo" (validado com o C21
+sozinho: 62s, PEGA, restauração idêntica).
+
 O leg `s26` (W01–W22, `PDFStudio.Batch`) rodou em 2026-09-18 **sem tempo
 registrado** — o custo nunca foi medido. Re-medido sob o contrato §6b (build
 escopado ao grafo do csproj de teste), em fatias cronometradas por o ambiente

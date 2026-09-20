@@ -911,9 +911,15 @@ echo "== md5 antes =="
 md5sum $(for id in $IDS; do echo "${ARQUIVO[$id]}"; done | sort -u) | sort -u > "$TMP-md5-antes.txt"
 cat "$TMP-md5-antes.txt"
 
+# Timing da rodada (ideia da re-medida do leg s26, 2026-09-19): toda rodada
+# nasce com o custo medido - por id (build + teste + restauracao) e total -
+# porque "22/22 sem tempo" impediu medir a economia do build escopado contra
+# o baseline real (a rodada original do s26 nao registrou duracao).
+T_INICIO=$(date +%s)
 for id in $IDS; do
   f="${ARQUIVO[$id]}"
   cp "$f" "$f.mutbak"
+  T_ID=$(date +%s)
 
   if ! "$PY" artifacts/mut/apply.py "$id"; then
     # `apply.py` distingue ANCORA-NAO-ENCONTRADA de ANCORA-AMBIGUA, e a linha
@@ -958,9 +964,16 @@ for id in $IDS; do
     echo "RESULTADO $id: SOBREVIVEU (nenhum teste ficou vermelho!)"
   fi
 
+  echo "TEMPO $id: $(( $(date +%s) - T_ID ))s (mutacao + build + teste + restauracao)"
+
   mv "$f.mutbak" "$f"
   touch "$f"
 done
+
+T_FIM=$(date +%s)
+N_IDS=$(echo $IDS | wc -w)
+echo "== tempo =="
+echo "TEMPO total: $((T_FIM - T_INICIO))s para $N_IDS mutante(s) (media $(( (T_FIM - T_INICIO) / N_IDS ))s/mutante)"
 
 echo "== md5 depois =="
 md5sum $(for id in $IDS; do echo "${ARQUIVO[$id]}"; done | sort -u) | sort -u > "$TMP-md5-depois.txt"
