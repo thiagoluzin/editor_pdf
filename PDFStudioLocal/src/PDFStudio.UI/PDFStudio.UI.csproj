@@ -33,6 +33,8 @@
     <ProjectReference Include="..\PDFStudio.Batch\PDFStudio.Batch.csproj" />
     <!-- Os perfis de compressao aparecem no seletor da tela Lote. -->
     <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+    <!-- S20c: o painel de regioes conduz a sessao de edicao de pagina escaneada. -->
+    <ProjectReference Include="..\PDFStudio.ScannedEdit\PDFStudio.ScannedEdit.csproj" />
   </ItemGroup>
 
 </Project>

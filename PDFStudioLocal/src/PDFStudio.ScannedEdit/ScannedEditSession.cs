@@ -137,6 +137,19 @@ public sealed class ScannedEditSession : IDisposable
     /// <summary>Verdadeiro quando há decisões pendentes de salvar.</summary>
     public bool TemDecisoes => _decisoes.Count > 0;
 
+    /// <summary>
+    /// Verdadeiro quando existe uma prévia ainda não aplicada. O painel usa
+    /// para habilitar o "Aplicar": só se aplica o que se viu a 400%.
+    /// </summary>
+    public bool TemCandidato => _candidato is not null;
+
+    /// <summary>
+    /// Descarta a prévia pendente (o bitmap candidato morre) — o chamador
+    /// fez outra escolha (outra região, outro texto) e a prévia na tela não
+    /// é mais a que seria aplicada. Sem efeito quando não há prévia.
+    /// </summary>
+    public void DescartarCandidato() => DescartarCandidatoInterno();
+
     /// <summary>Cria a sessão de uma página. O bitmap passado passa a ser seu.</summary>
     /// <param name="ocr">Resultado do OCR da página (com as linhas reconhecidas).</param>
     /// <param name="camada">A camada pesquisável do OCR.</param>
@@ -348,7 +361,7 @@ public sealed class ScannedEditSession : IDisposable
     }
 
     /// <summary>Descarta a prévia pendente, se houver.</summary>
-    private void DescartarCandidato()
+    private void DescartarCandidatoInterno()
     {
         if (_candidato is null)
         {

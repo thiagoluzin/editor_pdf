@@ -23,5 +23,8 @@
     <!-- Converters compartilhados. -->
     <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
     <converters:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter" />
+    <!-- S20c: conteudo opcional (avisos, resumos, preview) e motivo condicional. -->
+    <converters:NullToVisibilityConverter x:Key="NullToVisibilityConverter" />
+    <converters:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibilityConverter" />
 
 </ResourceDictionary>

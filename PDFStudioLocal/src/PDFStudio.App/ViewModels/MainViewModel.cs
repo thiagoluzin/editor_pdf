@@ -207,6 +207,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Diagnostics = new PageDiagnosticsViewModel();
         ToggleDiagnosticsCommand = new RelayCommand(ToggleDiagnostics, () => HasDocument);
 
+        // S20c: o painel de regiões da página escaneada. O render vem do
+        // documento aberto (a sessão recusa resolução fora da grade do OCR —
+        // armadilha 2) e o conversor congela o BitmapSource para a UI.
+        _painelRegioes = new ScannedRegionPanelViewModel(
+            _armazemS20c,
+            (indice, escala) => _ocrDocumento!.RenderPage(indice, escala, CancellationToken.None),
+            static bitmap =>
+            {
+                using var _ = bitmap;
+                return SkiaBitmapConverter.ToBitmapSource(bitmap);
+            });
+        _painelRegioes.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ScannedRegionPanelViewModel.Visivel))
+            {
+                OnPropertyChanged(nameof(IsPainelRegioesVisivel));
+            }
+        };
+        AbrirPainelRegioesCommand = new RelayCommand(
+            () => _painelRegioes.Abrir((_viewer?.CurrentPage ?? 1) - 1),
+            () => HasDocument);
+
         // Overlay de objetos e inspetor (S09). Esc limpa a selecao de objeto.
         // Fica aqui (e nao no controle do viewer) porque precisa funcionar
         // tambem com o foco no painel de propriedades — ao contrario do Tab, que
@@ -487,6 +509,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 larguraPt,
                 alturaPt,
                 sharedCountS20c);
+
+            // S20c: o painel de regiões lê o armazém — se estiver aberto sobre
+            // esta página, reabre com o plano novo (o re-OCR substitui: as
+            // decisões antigas foram descartadas com o registro novo).
+            if (_painelRegioes.Visivel)
+            {
+                _painelRegioes.Abrir(pagina);
+            }
 
             OnPropertyChanged(nameof(HasUnsavedEdits));
             SaveCommand.NotifyCanExecuteChanged();
@@ -928,6 +958,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Diagnostico por pagina (S08): o que sustenta o "OCR: nao necessario".</summary>
     public PageDiagnosticsViewModel Diagnostics { get; }
+
+    // ------------------------------------------ S20c: painel de regioes ----
+
+    private readonly ScannedRegionPanelViewModel _painelRegioes;
+
+    /// <summary>O painel de regiões da página escaneada (F9).</summary>
+    public ScannedRegionPanelViewModel PainelRegioes => _painelRegioes;
+
+    /// <summary>Abre o painel sobre a página que está na tela (menu Documento).</summary>
+    public IRelayCommand AbrirPainelRegioesCommand { get; }
+
+    /// <summary>Verdadeiro quando o painel de regiões está aberto (a coluna aparece).</summary>
+    public bool IsPainelRegioesVisivel => _painelRegioes.Visivel;
 
     public IEnumerable<int> ZoomPresets { get; } = new[] { 50, 75, 100, 125, 150, 200 };
 
@@ -1555,6 +1598,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
                 // A barra de status e o painel F8 seguem a pagina que esta na tela.
                 UpdateCurrentPageClassification();
+
+                // S20c: as regiões são da página que o OCR leu — o painel
+                // fecha (armadilha 6: pendência de uma página não pode ser
+                // editada como se fosse da outra).
+                _painelRegioes.Fechar();
             }
         }
 
@@ -1831,6 +1879,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         _ocrDocumento = null;
         OcrProgresso = string.Empty;
+
+        // S20c: o painel mantém uma sessão com bitmap da página renderizada
+        // pelo documento que acabou de fechar — descarta antes de soltar.
+        _painelRegioes.Fechar();
 
         // S27: a triagem da página antiga não pode reescrever a barra do novo.
         if (_triagemCancellation is not null)

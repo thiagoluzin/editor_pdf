@@ -1,0 +1,149 @@
+<UserControl x:Class="PDFStudio.UI.Viewing.ScannedRegionPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#F5F5F5">
+
+    <!--
+        Painel de regioes da pagina escaneada (S20c, F9).
+
+        O mesmo desenho do painel de diagnostico (F8): ItemsControl dentro de
+        ScrollViewer (e nao ListBox — o ListBoxItem mede com largura infinita
+        e corta o texto longo na borda do painel; medido na S08).
+    -->
+    <UserControl.Resources>
+        <Style x:Key="RegiaoItemStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#D0D0D0" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter Property="Background" Value="#D8E4F0" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top"
+                Background="#E8E8E8"
+                BorderBrush="#D0D0D0"
+                BorderThickness="0,0,0,1"
+                Padding="6,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{Binding Titulo}"
+                               FontWeight="SemiBold"
+                               FontSize="12"
+                               Foreground="#303030" />
+                    <TextBlock Text="{Binding AplicadoResumo}"
+                               FontSize="11"
+                               Margin="0,2,0,0"
+                               TextWrapping="Wrap"
+                               Foreground="#505050"
+                               Visibility="{Binding AplicadoResumo,
+                                            Converter={StaticResource NullToVisibilityConverter}}" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Content="Fechar"
+                        Command="{Binding FecharCommand}"
+                        Padding="6,1"
+                        VerticalAlignment="Top" />
+            </Grid>
+        </Border>
+
+        <!-- A pagina sem OCR (ou nao editavel): motivo legivel, lista vazia. -->
+        <TextBlock DockPanel.Dock="Top"
+                   Text="{Binding MotivoVazio}"
+                   FontSize="11"
+                   TextWrapping="Wrap"
+                   Margin="8,6"
+                   Foreground="#705050"
+                   Visibility="{Binding MotivoVazio,
+                                Converter={StaticResource StringNotEmptyToVisibilityConverter}}" />
+
+        <!-- O preview a 400% da regiao selecionada (antes a esquerda, depois a direita). -->
+        <Border DockPanel.Dock="Bottom"
+                Background="#FFFFFF"
+                BorderBrush="#D0D0D0"
+                BorderThickness="0,1,0,0"
+                Padding="8,6">
+            <StackPanel>
+                <TextBlock Text="Pré-visualização (400%)"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="#303030" />
+                <Image Source="{Binding PreviewImagem}"
+                       MaxHeight="180"
+                       Stretch="Uniform"
+                       Margin="0,4,0,0" />
+                <TextBox Text="{Binding NovoTexto, UpdateSourceTrigger=PropertyChanged}"
+                         Margin="0,6,0,0"
+                         Padding="2"
+                         FontSize="12"
+                         ToolTip="O texto novo da regiao selecionada" />
+                <UniformGrid Columns="3"
+                             Margin="0,6,0,0">
+                    <Button Content="Prever"
+                            Command="{Binding PreverCommand}"
+                            Padding="8,2"
+                            Margin="0,0,3,0"
+                            ToolTip="Mostra o antes/depois a 400% — sem mudar o documento" />
+                    <Button Content="Aplicar"
+                            Command="{Binding AplicarCommand}"
+                            Padding="8,2"
+                            Margin="3,0"
+                            ToolTip="Confirma o preview visto: acumula a regiao para o proximo salvar" />
+                    <Button Content="Desfazer"
+                            Command="{Binding DesfazerCommand}"
+                            Padding="8,2"
+                            Margin="3,0,0,0"
+                            ToolTip="Desfaz a ultima regiao aplicada (nao toca o arquivo)" />
+                </UniformGrid>
+                <TextBlock Text="{Binding AvisoRegiao}"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0"
+                           Foreground="#905030"
+                           Visibility="{Binding AvisoRegiao,
+                                        Converter={StaticResource NullToVisibilityConverter}}" />
+            </StackPanel>
+        </Border>
+
+        <!-- A lista de regioes lidas pelo OCR da pagina. -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="4,4,4,4">
+            <ItemsControl ItemsSource="{Binding Rows}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource RegiaoItemStyle}"
+                                MouseLeftButtonDown="Row_Click">
+                            <StackPanel Cursor="Hand">
+                                <TextBlock Text="{Binding CurrentText}"
+                                           FontSize="12"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="#202020" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding ConfidenceLabel}"
+                                               FontSize="10"
+                                               Foreground="#707070" />
+                                    <TextBlock Text="{Binding AppliedText, StringFormat=' → {0}'}"
+                                               FontSize="10"
+                                               Margin="6,0,0,0"
+                                               Foreground="#206020"
+                                               Visibility="{Binding AppliedText,
+                                                            Converter={StaticResource NullToVisibilityConverter}}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -9,6 +9,8 @@
 
     <Window.InputBindings>
         <KeyBinding Key="O" Modifiers="Ctrl" Command="{Binding OpenCommand}" />
+        <!-- S20c: o painel de regioes da pagina escaneada. -->
+        <KeyBinding Key="F9" Command="{Binding AbrirPainelRegioesCommand}" />
         <!-- Navegacao por teclado (S05): pagina inteira, nao pixel. -->
         <KeyBinding Key="Next" Command="{Binding NextPageCommand}" />
         <KeyBinding Key="Prior" Command="{Binding PreviousPageCommand}" />
@@ -70,6 +72,10 @@
                           Command="{Binding OcrCancelCommand}"
                           Visibility="{Binding IsOcrEmAndamento,
                                        Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <!-- S20c: regioes da pagina escaneada (F9). -->
+                <MenuItem Header="Regioes da pagina escaneada... (F9)"
+                          Command="{Binding AbrirPainelRegioesCommand}"
+                          ToolTip="Abre o painel da S20c: escolha uma regiao, veja o preview a 400% e acumule edicoes para o proximo salvar" />
             </MenuItem>
             <MenuItem Header="Criar PDF..." Command="{Binding CreatePdfCommand}" />
             <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
@@ -229,6 +235,8 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <!-- S20c: a coluna do painel de regioes (auto = some quando fechado). -->
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <!-- Miniaturas (S05). -->
@@ -283,6 +291,16 @@
                                      Visibility="{Binding DataContext.Viewer.IsInsertMode,
                                                   RelativeSource={RelativeSource AncestorType={x:Type Window}},
                                                   Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+            <!-- S20c: regioes da pagina escaneada. Coluna propria (como os
+                 paineis F8/inspetor): convive com os demais. A visibilidade e
+                 lida na janela — o DataContext do painel e a VM dele. -->
+            <viewing:ScannedRegionPanel Grid.Column="6"
+                                        Width="320"
+                                        DataContext="{Binding PainelRegioes}"
+                                        Visibility="{Binding DataContext.IsPainelRegioesVisivel,
+                                                     RelativeSource={RelativeSource AncestorType={x:Type Window}},
+                                                     Converter={StaticResource BooleanToVisibilityConverter}}" />
         </Grid>
 
     </DockPanel>
