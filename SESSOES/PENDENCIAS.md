@@ -2121,20 +2121,16 @@ correção.
 
 ---
 
-## S20 — A mensagem de recusa do `ImageStreamBuilder` perdeu o nome do arquivo
+## S20 — ~~A mensagem de recusa do `ImageStreamBuilder` perdeu o nome do arquivo~~ **RESOLVIDA (2026-09-20, turno noturno)**
 
-**O que:** antes da extração para `FromRgb`, a recusa era
-`"'{fileName}' nao pode ser comprimido."`; agora é
-`"A imagem nao pode ser comprimida."`. O `fileName` continua chegando em
+**O que era:** antes da extração para `FromRgb`, a recusa era
+`"'{fileName}' nao pode ser comprimido."`; depois da extração passou a ser
+`"A imagem nao pode ser comprimida."` — o `fileName` chegava em
 `BuildFromBytes` e deixou de ser usado nesse ramo.
 
-**Por que foi adiado:** é regressão de **diagnóstico**, não de comportamento —
-nenhum teste asserta a mensagem, e o import de imagem da S14b continua
-funcionando. O contrato manda registrar problema encontrado em código de outra
-sessão, e não corrigir por conta própria.
-
-**Risco se não resolver:** o usuário que importar um arquivo que não comprime
-recebe uma mensagem sem dizer **qual** arquivo falhou.
+**Como foi resolvida:** `FromRgb` recebe o nome de novo (`dd7128e`) —
+`BuildFromBytes` propaga o do arquivo importado e `BuildFromRgb` (caminho da
+região da S20c) passa `"regiao da pagina"`. Filtro `S20*` 110/110.
 
 ---
 
