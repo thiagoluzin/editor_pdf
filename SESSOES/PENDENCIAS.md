@@ -1957,6 +1957,12 @@ seções — sem reabrir o escopo delas.
 > com `/Rotate 180`. O **tratamento completo** — aceitar a página girada — ficou de
 > fora de propósito e virou a entrada seguinte. O texto abaixo é o registro do
 > achado, preservado como foi escrito pela revisão.
+>
+> **Lacuna de evidência fechada no turno noturno de 2026-09-20** (commit
+> `3c1002b`): o `Medicao_NaPaginaComRotate180_AGradeExibidaVoltaGirada` agora
+> imprime as porcentagens medidas (igual ao giro / igual ao original) via
+> `ITestOutputHelper` — o número "65 %" saiu do comentário e sai da execução.
+> As asserções não mudaram.
 
 **O que:** a S20 assume que "o bitmap renderizado na resolução da imagem **é** a
 grade de amostras do XObject" e verifica isso **por dimensão**
