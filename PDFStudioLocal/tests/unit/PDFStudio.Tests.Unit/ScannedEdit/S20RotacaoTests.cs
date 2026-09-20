@@ -5,6 +5,7 @@ using PDFStudio.Rendering;
 using PDFStudio.ScannedEdit;
 using PDFStudio.Tests.Unit.OCR;
 using SkiaSharp;
+using Xunit.Abstractions;
 
 namespace PDFStudio.Tests.Unit.ScannedEdit;
 
@@ -37,7 +38,7 @@ namespace PDFStudio.Tests.Unit.ScannedEdit;
 /// errada; o teste cobre os três para que o motivo seja sempre o certo.
 /// </para>
 /// </remarks>
-public sealed class S20RotacaoTests : IDisposable
+public sealed class S20RotacaoTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("s20-rotacao-").FullName;
 
@@ -305,6 +306,13 @@ public sealed class S20RotacaoTests : IDisposable
                 // original e uma folga, porque o que ela precisa dizer e que a
                 // parte padronizada da pagina saiu do lugar — e ela ocupa 35 %.
                 Assert.Equal(total, igualAoGiro);
+
+                // Pendencia da S20a fechada: os numeros medidos saem da
+                // EXECUCAO, nao so do comentario — a diferenca entre "medido"
+                // e "afirmado num comentario" ja custou caro ao projeto.
+                output.WriteLine(
+                    $"igual ao giro: {100.0 * igualAoGiro / total:0.0000}% ({igualAoGiro}/{total}); " +
+                    $"igual ao original: {100.0 * igualAoOriginal / total:0.0000}% ({igualAoOriginal}/{total})");
 
                 Assert.True(
                     total - igualAoOriginal >= total / 4,
