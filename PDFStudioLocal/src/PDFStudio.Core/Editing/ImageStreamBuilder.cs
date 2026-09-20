@@ -173,7 +173,7 @@ public static class ImageStreamBuilder
                 $"A imagem tem {rgb.Length} bytes e {width}x{height} amostras RGB exigem {esperado}.");
         }
 
-        return FromRgb(rgb.ToArray(), width, height);
+        return FromRgb(rgb.ToArray(), width, height, "regiao da pagina");
     }
 
     private static ImageXObjectStream BuildFromJpeg(byte[] bytes, JpegHeader jpeg, string fileName)
@@ -273,7 +273,7 @@ public static class ImageStreamBuilder
                 rgb[j + 2] = source[i];
             }
 
-            return FromRgb(rgb, width, height);
+            return FromRgb(rgb, width, height, fileName);
         }
     }
 
@@ -288,12 +288,15 @@ public static class ImageStreamBuilder
     /// entrega isso. O preço é o tamanho do arquivo (um scan em JPEG cresce
     /// bastante ao virar Flate) — está registrado em <c>SESSOES/PENDENCIAS.md</c>.
     /// </remarks>
-    private static ImageXObjectStream FromRgb(byte[] rgb, int width, int height)
+    private static ImageXObjectStream FromRgb(byte[] rgb, int width, int height, string fileName)
     {
         var compressed = Deflate(rgb);
         if (compressed.Length == 0)
         {
-            return ImageXObjectStream.Refuse("A imagem nao pode ser comprimida.");
+            // Pendencia da S20 fechada: a recusa nomeia o ARQUIVO (a versao
+            // anterior tinha perdido o nome neste ramo — o usuario que importa
+            // um arquivo que nao comprime precisa saber qual falhou).
+            return ImageXObjectStream.Refuse($"'{fileName}' nao pode ser comprimido (deflate vazio).");
         }
 
         var dictionary = new StringBuilder()
