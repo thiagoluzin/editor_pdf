@@ -354,4 +354,75 @@ public sealed class S20cSessaoTests
         // bitmap disposto derruba o host (0xC0000005, medido).
         Assert.Throws<ObjectDisposedException>(() => sessao.Prever(regiaoValor, "outra coisa"));
     }
+
+    // --------------------------------------------------------------- S20e ---
+
+    [Fact]
+    public async Task PreverAsync_InstalaCandidatoIgualAoSincrono()
+    {
+        // O async é um transporte, não outra semântica: mesmo par (região,
+        // texto) deixa a sessão no MESMO estado que o sincrono — comparados
+        // pelos bitmaps de preview (sem posse: nada de using aqui).
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var (sessao, regiaoValor, _) = Sessao(scan);
+
+        var sync = sessao.Prever(regiaoValor, "R$ 750,00");
+        // Captura TUDO antes do descarte: o DescartarCandidato dispõe os
+        // bitmaps do preview (contrato "sem posse") — ler depois derruba o
+        // host de teste (0xC0000005, medido).
+        var larguraSync = sync.Depois.Width;
+        var alturaSync = sync.Depois.Height;
+        var escurosSync = S20Support.PixelsEscuros(sync.Depois, (0, 0, sync.Depois.Width, sync.Depois.Height));
+        sessao.DescartarCandidato();
+
+        var previaAsync = await sessao.PreverAsync(regiaoValor, "R$ 750,00", null, CancellationToken.None);
+
+        Assert.True(sessao.TemCandidato);
+        Assert.Equal(larguraSync, previaAsync.Depois.Width);
+        Assert.Equal(alturaSync, previaAsync.Depois.Height);
+        Assert.Equal(
+            escurosSync,
+            S20Support.PixelsEscuros(previaAsync.Depois, (0, 0, previaAsync.Depois.Width, previaAsync.Depois.Height)));
+    }
+
+    [Fact]
+    public async Task PreverAsync_Cancelamento_DevolveOperacaoCancelada_SemCandidato()
+    {
+        // O token é cooperativo: um cancelamento ANTES do worker iniciar não
+        // instala candidato nem vaza a cópia do worker (finally do PreverAsync).
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var (sessao, regiaoValor, _) = Sessao(scan);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => sessao.PreverAsync(regiaoValor, "R$ 750,00", null, cts.Token));
+
+        Assert.False(sessao.TemCandidato);
+    }
+
+    [Fact]
+    public async Task PreverAsync_AposAplicar_RecusaComEstadoAndado()
+    {
+        // Corrida de estado, reproduzida de forma DETERMINÍSTICA: o PreverAsync
+        // captura o bitmap de origem sincronamente (antes do primeiro await);
+        // um Aplicar em seguida troca o corrente por um bitmap NOVO — a adoção
+        // vê corrente != origem SEMPRE, independente do timing. Instalar um
+        // preview de um passado da página silenciaria o Aplicar do usuário.
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var (sessao, regiaoValor, _) = Sessao(scan);
+
+        var tarefa = sessao.PreverAsync(regiaoValor, "R$ 750,00", null, CancellationToken.None);
+        _ = sessao.Prever(regiaoValor, "outro");  // candidato para poder aplicar
+        sessao.Aplicar();                         // troca o bitmap corrente
+
+        var ex = await Record.ExceptionAsync(() => tarefa);
+        Assert.IsType<InvalidOperationException>(ex);
+
+        // A sessão segue utilizável: a recusa não corrompe nada.
+        var deNovo = await sessao.PreverAsync(regiaoValor, "R$ 750,00", null, CancellationToken.None);
+        Assert.True(sessao.TemCandidato);
+        sessao.DescartarCandidato();
+    }
 }

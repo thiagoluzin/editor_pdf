@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Threading;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -101,7 +102,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         _converter = converter ?? throw new ArgumentNullException(nameof(converter));
 
         SelecionarCommand = new RelayCommand<ScannedRegionRow>(Selecionar);
-        PreverCommand = new RelayCommand(Prever, PodePrever);
+        PreverCommand = new AsyncRelayCommand(PreverAsync, PodePrever);
         AplicarCommand = new RelayCommand(Aplicar, PodeAplicar);
         DesfazerCommand = new RelayCommand(Desfazer, PodeDesfazer);
         FecharCommand = new RelayCommand(() => Visivel = false);
@@ -112,7 +113,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
 
     public IRelayCommand<ScannedRegionRow> SelecionarCommand { get; }
 
-    public IRelayCommand PreverCommand { get; }
+    public IAsyncRelayCommand PreverCommand { get; }
 
     public IRelayCommand AplicarCommand { get; }
 
@@ -331,11 +332,26 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     private bool PodePrever() =>
         Rows.Any(r => r.IsSelected) && !string.IsNullOrWhiteSpace(NovoTexto);
 
+    /// <summary>O Edit pesado (máscara + inpaint) roda fora da UI (S20e). O
+    /// token é cancelado quando a prévia fica obsoleta: novo Prever, seleção
+    /// outra, texto alterado, painel fechado ou sessão trocada.</summary>
+    private CancellationTokenSource? _previsaoAtual;
+
+    /// <summary>Sequencial de adoção: só a última previsão pedida instala
+    /// preview e candidato (um Prever lento não sobrescreve um novo).</summary>
+    private int _previsaoSeq;
+
+    /// <summary>Verdadeiro enquanto um Prever roda em segundo plano (a tela
+    /// pode desabilitar botões ou mostrar ocupado).</summary>
+    public bool EstaPrevisando => PreverCommand.IsRunning;
+
     /// <summary>
-    /// Compõe o preview a 400% da edição pendente — sem mudar o estado da
-    /// sessão. O Aplicar só existe depois deste passo (o DoD pede ver antes).
+    /// Compõe o preview a 400% FORA da thread da UI (S20e): o Edit pesado
+    /// (máscara morfológica + inpaint de página inteira) congelaria a janela
+    /// por segundos. Só a última previsão pedida é adotada; as antigas são
+    /// canceladas e descartadas sem tocar na tela.
     /// </summary>
-    private void Prever()
+    private async Task PreverAsync()
     {
         var row = Rows.FirstOrDefault(r => r.IsSelected);
         var estado = _store.Estado(_pageIndex);
@@ -369,14 +385,23 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
             return;
         }
 
+        // Cancela a previsão anterior (se veio a terminar depois, o seq dela
+        // já não é o atual e a adoção dela é descartada).
+        var seq = ++_previsaoSeq;
+        _previsaoAtual?.Cancel();
+        _previsaoAtual?.Dispose();
+        _previsaoAtual = new CancellationTokenSource();
+        var ct = _previsaoAtual.Token;
+
+        ScannedEditPreview? previa = null;
+        var falhou = false;
         try
         {
-            var previa = _sessao.Prever(row.Region, NovoTexto, ajustes.Options);
-            _opcoesPrevistas = ajustes.Options;
-            PreviewImagem = _converter(previa.Comparacao);
-            AvisoRegiao = previa.Report.Warnings.Count > 0
-                ? string.Join(" · ", previa.Report.Warnings)
-                : row.Region.Warning;
+            previa = await _sessao.PreverAsync(row.Region, NovoTexto, ajustes.Options, ct).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // Previsão antiga cancelada: nada a mostrar.
         }
         catch (ObjectDisposedException)
         {
@@ -384,6 +409,39 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
             FecharSessao();
             return;
         }
+        catch (InvalidOperationException)
+        {
+            falhou = true; // Corrida de estado: recomeça o ciclo do estado novo.
+        }
+
+        if (falhou)
+        {
+            AvisoRegiao =
+                "A página mudou enquanto a prévia era composta. Ajuste e preveja de novo.";
+            return;
+        }
+
+        // Adoção exclusiva: só a ÚLTIMA previsão pedida toca na tela. A
+        // anterior (se ganhou a corrida do await) é descartada aqui, na
+        // thread da UI, depois de nunca ter sido exibida.
+        if (seq != _previsaoSeq)
+        {
+            // Prévia vencida: os bitmaps são da SESSÃO (candidato adotado antes
+            // do cancelamento ser observado) — não se descartam daqui; o
+            // próximo Prever/Aplicar/Desfazer deles cuida.
+            return;
+        }
+
+        if (previa is null)
+        {
+            return;
+        }
+
+        _opcoesPrevistas = ajustes.Options;
+        PreviewImagem = _converter(previa.Comparacao);
+        AvisoRegiao = previa.Report.Warnings.Count > 0
+            ? string.Join(" · ", previa.Report.Warnings)
+            : row.Region.Warning;
 
         AplicarCommand.NotifyCanExecuteChanged();
         DesfazerCommand.NotifyCanExecuteChanged();

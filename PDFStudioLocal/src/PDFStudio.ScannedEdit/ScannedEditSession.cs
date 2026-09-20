@@ -261,6 +261,100 @@ public sealed class ScannedEditSession : IDisposable
     }
 
     /// <summary>
+    /// S20e — a variante assíncrona do <see cref="Prever"/>: o Edit pesado
+    /// (máscara morfológica + inpaint de página inteira) roda FORA da thread
+    /// que chama, com cancelamento cooperativo.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Por que o worker não toca na sessão.</b> O <see cref="Prever"/> é
+    /// mutador de estado (descarta o candidato anterior e instala o novo). Se
+    /// o worker executasse esse trecho, dois PreverAsync concorrentes — ou um
+    /// PreverAsync contra Aplicar/Desfazer/Dispose na UI — escreveriam campos
+    /// da sessão em paralelo. Aqui o worker só roda o <see cref="ScannedRegionEditor.Edit"/> sobre uma <b>cópia</b> do bitmap corrente
+    /// (a sessão não muda até a adoção, que acontece de volta na thread que
+    /// chama — a da UI).
+    /// </para>
+    /// <para>
+    /// <b>Corridas, recusadas com motivo.</b> Se o estado andou enquanto o
+    /// worker rodava (Aplicar/Desfazer/Recompor/Dispor/Prever sincrono), o
+    /// bitmap de origem já não é o corrente — adotar o resultado seria instalar
+    /// um preview de um passado da página. A chamada recusa com exceção legível
+    /// e o painel recomeça o ciclo do estado novo.
+    /// </para>
+    /// </remarks>
+    /// <param name="regiao">Região editada (a mesma do <see cref="Prever"/>).</param>
+    /// <param name="novoTexto">Texto novo.</param>
+    /// <param name="opcoes">Ajustes manuais parseados (os mesmos do Prever).</param>
+    /// <param name="ct">Cancelamento cooperativo do Edit pesado.</param>
+    /// <exception cref="InvalidOperationException">O estado da sessão andou
+    /// enquanto o Edit rodava — recomece o ciclo do estado novo.</exception>
+    public async Task<ScannedEditPreview> PreverAsync(
+        ScannedEditRegion regiao,
+        string novoTexto,
+        ScannedEditOptions? opcoes,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(regiao);
+        RecusarSeDisposta();
+
+        DescartarCandidato();
+        var bitmapDeOrigem = _bitmapCorrente;
+
+        // Cópia ANTES de soltar a thread: o worker nunca lê o bitmap da sessão
+        // (Aplicar/Desfazer poderiam reescrevê-lo por baixo do Edit).
+        var copia = await Task.Run(() => Copiar(_bitmapCorrente), ct).ConfigureAwait(false);
+
+        ScannedRegionEdit resultado;
+        try
+        {
+            resultado = await Task.Run(
+                () => ScannedRegionEditor.Edit(copia, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default, ct),
+                ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // O Edit nunca altera a entrada (devolve bitmaps novos): a cópia do
+            // worker morre aqui — no sucesso, no cancelamento e na exceção.
+            copia.Dispose();
+        }
+
+        // De volta à thread que chama (a da UI): adoção do resultado. Se o
+        // estado andou no meio, o resultado descreve um passado da página.
+        if (!ReferenceEquals(_bitmapCorrente, bitmapDeOrigem))
+        {
+            resultado.Dispose();
+            RecusarSeDisposta();
+            throw new InvalidOperationException(
+                "O estado da sessao mudou enquanto o preview era composto (aplicar/desfazer/novo preview). Recomponha a pre-visualizacao.");
+        }
+
+        AdotarCandidato(regiao, novoTexto, opcoes, resultado);
+        return new ScannedEditPreview(
+            resultado.PreviewBefore,
+            resultado.PreviewAfter,
+            resultado.PreviewComparison,
+            resultado.Report);
+    }
+
+    /// <summary>S20e: instala o resultado de um Edit como candidato corrente —
+    /// o único ponto que muta o estado na adoção (o PreverAsync chama de volta
+    /// na thread que o invocou; o Prever sincrono direto).</summary>
+    private void AdotarCandidato(
+        ScannedEditRegion regiao,
+        string novoTexto,
+        ScannedEditOptions? opcoes,
+        ScannedRegionEdit resultado)
+    {
+        _candidato = new ScannedEditDecision(regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
+        _imagemCandidata = resultado.Image;
+        _linhaCandidata = resultado.UpdatedText;
+        _previewAntes = resultado.PreviewBefore;
+        _previewDepois = resultado.PreviewAfter;
+        _previewComparacao = resultado.PreviewComparison;
+    }
+
+    /// <summary>
     /// Promove a prévia corrente a decisão pendente: o bitmap aprovado vira o
     /// estado corrente e a linha do Edit entra com a decisão. Nada é re-executado
     /// — o que o usuário viu a 400% é o que fica pendente.
