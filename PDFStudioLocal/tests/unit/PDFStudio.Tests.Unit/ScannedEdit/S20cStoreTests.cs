@@ -135,6 +135,55 @@ public sealed class S20cStoreTests
     }
 
     [Fact]
+    public void DesfazerNoPainel_SaiDoArmazem_ENaoHaSegundoDesfazer()
+    {
+        // O par sessao/armazem tem de concordar (marco 4): o Desfazer da tela
+        // remove a decisao da FONTE do save — senao o salvar gravaria uma
+        // regiao que o usuario ja desfez. E sai a ULTIMA decisao, nao a
+        // primeira: desfazer e uma pilha.
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var store = new ScannedEditStore();
+        var regiao = RegistrarPagina(store, 0, scan, "p0/o0");
+        store.AdicionarDecisao(0, new ScannedEditDecision(regiao, "R$ 750,00", ScannedEditOptions.Default));
+        store.AdicionarDecisao(0, new ScannedEditDecision(regiao, "R$ 850,00", ScannedEditOptions.Default));
+
+        Assert.True(store.RemoverUltimaDecisao(0));
+
+        var decisoes = store.Estado(0)!.Decisoes;
+        Assert.Single(decisoes);
+        Assert.Equal("R$ 750,00", decisoes[0].NewText);
+        Assert.True(store.TemDecisoes);
+
+        Assert.True(store.RemoverUltimaDecisao(0));
+        Assert.False(store.TemDecisoes);
+        Assert.False(store.RemoverUltimaDecisao(0)); // nada a desfazer
+    }
+
+    [Fact]
+    public void Save_DuasPaginas_CadaPatchSoComAsLinhasDaPropriaPagina()
+    {
+        // Armadilha 6 no SAVE: a camada de cada patch vem da pagina DO patch —
+        // as linhas da outra pagina (com a decisao dela) nao podem vazar.
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var store = new ScannedEditStore();
+        var regiao0 = RegistrarPagina(store, 0, scan, "p0/o0");
+        var regiao1 = RegistrarPagina(store, 1, scan, "p1/o0");
+
+        store.AdicionarDecisao(0, new ScannedEditDecision(regiao0, "R$ 750,00", ScannedEditOptions.Default));
+        store.AdicionarDecisao(1, new ScannedEditDecision(regiao1, "R$ 950,00", ScannedEditOptions.Default));
+
+        var patches = store.MontarPatches((_, _) => Copiar(scan));
+
+        var porPagina = patches.ToDictionary(p => p.PageIndex);
+        var texto0 = string.Join(' ', porPagina[0].Layer!.Select(l => l.Text));
+        var texto1 = string.Join(' ', porPagina[1].Layer!.Select(l => l.Text));
+        Assert.Contains("750,00", texto0);
+        Assert.DoesNotContain("950,00", texto0);
+        Assert.Contains("950,00", texto1);
+        Assert.DoesNotContain("750,00", texto1);
+    }
+
+    [Fact]
     public void Camadas_VemDoArmazemParaTodoOSave()
     {
         // O save so-de-camada da S20b continua funcionando — a camada agora
