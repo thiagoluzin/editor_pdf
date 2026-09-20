@@ -2545,10 +2545,20 @@ resolvedores procuram, e `PDFStudio.App.exe` instalado subiu (WPF carregado).
 Modernização: ícone próprio multi-resolução (`tools/make-icon.py` →
 `appicon.ico`), embutido no exe (`ApplicationIcon`), na janela (`Icon` do XAML)
 e no wizard/ARP (`SetupIconFile`), com metadados (`AppCopyright`,
-`AppComments`) — sem uma URL nova no `.iss`. **Observação honesta:** o
-`/VERYSILENT` não devolveu dentro do timeout do shell (a extração completou;
-nada de setup ficou rodando) — registrar o comportamento do silencioso na
-máquina limpa. **Falta para o DoD:** a MESMA sequência numa máquina sem
+`AppComments`) — sem uma URL nova no `.iss`.
+
+**Defeito do ícone, pego em teste real (screenshot do usuário) e corrigido:**
+a primeira instalação explodiu no load da janela
+(`Baml2006.TypeConverterMarkupExtension`): o `Icon="/appicon.ico"` resolve
+contra **recurso WPF**, mas o `.ico` só existia como ícone Win32
+(`ApplicationIcon`) — que NÃO o publica como recurso. Correção: `<Resource
+Include="appicon.ico" />` no csproj (as DUAS formas: Win32 para explorador/
+taskbar, recurso WPF para a janela). Lição de validação: "processo vivo" não
+prova janela — o diálogo de erro mantém o processo vivo; o critério certo é o
+**título da janela** (`MainWindowTitle`), e foi ele que fechou a prova no
+app reinstalado. O `/VERYSILENT` demora minutos (lzma2 de 374 MB) e não
+devolve controle ao shell do agente — a máquina limpa deve rodá-lo fora do
+ harness. **Falta para o DoD:** a MESMA sequência numa máquina sem
 SDK/Inno, com a medida de rede e o teste de desinstalação — o checklist está
 em `SESSOES/CHECKLIST_MAQUINA_LIMPA.md`.
 

@@ -16,6 +16,16 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- O icone precisa das DUAS formas: ApplicationIcon embute o recurso
+         Win32 do exe (explorador, taskbar) e o Resource o publica como
+         recurso WPF — e o pack URI "/appicon.ico" do Icon= da MainWindow
+         resolve contra RECURSO WPF, nao contra o icone Win32. Sem o Resource,
+         a janela explode no load (Baml2006.TypeConverterMarkupExtension,
+         medido). Gerador: tools/make-icon.py. -->
+    <Resource Include="appicon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
     <PackageReference Include="Serilog" Version="4.4.0" />
