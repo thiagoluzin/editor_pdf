@@ -1,0 +1,428 @@
+using PDFStudio.Core.Editing;
+using PDFStudio.DocumentModel;
+using SkiaSharp;
+
+namespace PDFStudio.ScannedEdit;
+
+/// <summary>
+/// Uma edição decidida pelo usuário numa região da página (S20c).
+/// </summary>
+/// <param name="Region">A região editada (do plano do OCR).</param>
+/// <param name="NewText">O texto novo; vazio apaga sem redesenhar.</param>
+/// <param name="Options">Os ajustes manuais usados (fonte/corpo/cor/posição).</param>
+/// <remarks>
+/// <b>Este registro é a decisão, não o resultado.</b> A imagem editada não é
+/// guardada: ela é <i>recomposta</i> das decisões sobre o bitmap original — o
+/// mesmo desenho da S20b para as pendências (estado mínimo + função pura).
+/// Guardar o bitmap de cada passo encadearia ~33 MB por região (armadilha 5 da
+/// spec) e o desfazer precisaria re-executar de todo jeito.
+/// </remarks>
+public sealed record ScannedEditDecision(
+    ScannedEditRegion Region,
+    string NewText,
+    ScannedEditOptions Options);
+
+/// <summary>
+/// O preview de uma edição pendente, a 400% (S20c).
+/// </summary>
+/// <remarks>
+/// <b>Sem posse, de propósito.</b> Os bitmaps pertencem à sessão e valem até o
+/// próximo <c>Prever</c>/<c>Aplicar</c>/<c>Desfazer</c>/<c>Dispose</c>. Se este
+/// registro fosse <c>IDisposable</c> (como o <see cref="ScannedRegionEdit"/>,
+/// que é dono dos quatro bitmaps dele), o <c>using</c> natural do chamador
+/// destruiria o estado interno da sessão — o candidato promovido pelo
+/// <c>Aplicar</c> estaria disposto antes de virar o corrente.
+/// </remarks>
+/// <param name="Antes">Recorte da região antes, a 400%.</param>
+/// <param name="Depois">Recorte da região depois, a 400%.</param>
+/// <param name="Comparacao">Os dois lado a lado, a 400%.</param>
+/// <param name="Report">O que a edição fez e o que pode não ter ficado perfeito.</param>
+public sealed record ScannedEditPreview(
+    SKBitmap Antes,
+    SKBitmap Depois,
+    SKBitmap Comparacao,
+    ScannedRegionReport Report);
+
+/// <summary>
+/// A sessão de edição de <b>uma</b> página escaneada (S20c): o dono do par
+/// (<see cref="OcrPage"/>, camada) que a revisão da S20b achou separado (R2),
+/// mais o bitmap da página na resolução do OCR e as decisões pendentes.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Por que mora no ScannedEdit e não no App.</b> <c>PDFStudio.App</c> é
+/// <c>net10.0-windows</c> e a suíte é <c>net10.0</c>: decisão que fica só na
+/// tela não tem teste nem mutante. Aqui a sessão é testável de ponta a ponta —
+/// a interface liga e notifica (o mesmo recorte da S20b).
+/// </para>
+/// <para>
+/// <b>Regra de ouro: nada aqui toca o PDF.</b> O arquivo só muda no Salvar, com
+/// o patch que <see cref="MontarPatch"/> monta. O preview vive em memória — é o
+/// que permite o desfazer honesto: desfazer volta ao estado anterior da
+/// <i>sessão</i>, e salvar cristaliza (zera as pendências, como na S20b).
+/// </para>
+/// <para>
+/// <b>Recomposição determinística.</b> <see cref="ScannedRegionEditor.Edit"/> é
+/// função pura da entrada (nunca altera o bitmap de entrada). O estado corrente
+/// é sempre <c>original + decisões na ordem</c>: recompor devolve o mesmo
+/// bitmap e as mesmas linhas — invariante que os testes provam comparando a
+/// linha regenerada com a guardada. É o que faz o desfazer ser barato e sem
+/// cadeia de bitmaps: guardar o original e a lista de decisões, não o histórico
+/// de imagens (armadilha 5).
+/// </para>
+/// <para>
+/// <b>Preview é o que fica.</b> O <see cref="Prever"/> executa o Edit uma vez e
+/// o <see cref="Aplicar"/> promove o bitmap aprovado — nunca re-executa. O que
+/// o usuário viu a 400% é o que permanece pendente; recalcular por conta nova
+/// criaria uma segunda verdade entre o visto e o salvo.
+/// </para>
+/// <para>
+/// <b>Afinidade de thread.</b> Os métodos que mudam estado
+/// (<see cref="Prever"/>, <see cref="Aplicar"/>, <see cref="Desfazer"/>) são
+/// para a thread da UI, um de cada vez (o chamador mantém o padrão
+/// <c>IsBusy</c> da casa). <see cref="MontarPatch"/> é puro.
+/// </para>
+/// </remarks>
+public sealed class ScannedEditSession : IDisposable
+{
+    /// <summary>A decisão e a linha do OCR que ela produz — juntos, porque a
+    /// linha nasce do desenho (largura medida, corpo ajustado) e é o que a
+    /// camada pesquisável leva.</summary>
+    private sealed record Decisao(ScannedEditDecision Escolha, OCRObject LinhaNova);
+
+    private readonly SKBitmap _paginaOriginal;
+    private readonly List<Decisao> _decisoes = [];
+    private SKBitmap _bitmapCorrente;
+    private SKBitmap? _previewAntes;
+    private SKBitmap? _previewDepois;
+    private SKBitmap? _previewComparacao;
+    private ScannedEditDecision? _candidato;
+    private SKBitmap? _imagemCandidata;
+    private OCRObject? _linhaCandidata;
+    private bool _disposta;
+
+    /// <summary>O resultado do OCR da página, <b>antes</b> de qualquer edição.</summary>
+    public OcrPage Ocr { get; }
+
+    /// <summary>A camada pesquisável produzida pelo OCR (o que o save so-de-camada da S20b gravava).</summary>
+    public SearchablePageText Camada { get; }
+
+    /// <summary>O plano da página (suporte e motivo, para a tela recusar com razão).</summary>
+    public ScannedPagePlan Plano { get; }
+
+    /// <summary>Dimensões da página em pontos, para a camada.</summary>
+    public double PageWidthPt { get; }
+
+    /// <summary>Altura da página em pontos.</summary>
+    public double PageHeightPt { get; }
+
+    /// <summary>
+    /// Quantas vezes o XObject da página é desenhado no documento (o aviso da
+    /// armadilha 7: o mesmo scan desenhado em duas páginas troca nas duas).
+    /// </summary>
+    public int SharedReferenceCount { get; }
+
+    /// <summary>
+    /// Fator do raster do OCR (pixels por ponto), derivado do próprio
+    /// <see cref="OcrPage.BitmapWidth"/> — a mesma conta do
+    /// <see cref="OcrRasterPlan.EscalaPara"/>. É a escala em que o chamador tem
+    /// de renderizar a página para a edição bater na grade (armadilha 2).
+    /// </summary>
+    public double Escala => Ocr.BitmapWidth / PageWidthPt;
+
+    /// <summary>As decisões pendentes, na ordem — o que o desfazer desfaz.</summary>
+    public IReadOnlyList<ScannedEditDecision> Decisoes =>
+        _decisoes.Select(d => d.Escolha).ToArray();
+
+    /// <summary>Verdadeiro quando há decisões pendentes de salvar.</summary>
+    public bool TemDecisoes => _decisoes.Count > 0;
+
+    /// <summary>Cria a sessão de uma página. O bitmap passado passa a ser seu.</summary>
+    /// <param name="ocr">Resultado do OCR da página (com as linhas reconhecidas).</param>
+    /// <param name="camada">A camada pesquisável do OCR.</param>
+    /// <param name="plano">O plano da página (o mesmo que a tela recebeu).</param>
+    /// <param name="paginaRenderizada">
+    /// A página na resolução da imagem — o bitmap sobre o qual o OCR rodou. A
+    /// sessão assume a posse (dispensa no <see cref="Dispose"/>).
+    /// </param>
+    /// <param name="pageWidthPt">Largura da página em pontos.</param>
+    /// <param name="pageHeightPt">Altura da página em pontos.</param>
+    /// <param name="sharedReferenceCount">Desenhos do XObject no documento.</param>
+    /// <exception cref="ArgumentException">
+    /// O bitmap não fecha na grade do OCR (tolerância de 1 px) — a mesma regra
+    /// do planejador: com resolução diferente a máscara erra o alvo e o texto
+    /// antigo vira fantasma. Recusar <b>aqui</b> é a armadilha 2 da spec: o
+    /// bitmap tem de vir da escala guardada, e quem errar descobre na criação,
+    /// não no primeiro Edit.
+    /// </exception>
+    public ScannedEditSession(
+        OcrPage ocr,
+        SearchablePageText camada,
+        ScannedPagePlan plano,
+        SKBitmap paginaRenderizada,
+        double pageWidthPt,
+        double pageHeightPt,
+        int sharedReferenceCount = 1)
+    {
+        ArgumentNullException.ThrowIfNull(ocr);
+        ArgumentNullException.ThrowIfNull(camada);
+        ArgumentNullException.ThrowIfNull(plano);
+        ArgumentNullException.ThrowIfNull(paginaRenderizada);
+
+        if (pageWidthPt <= 0 || pageHeightPt <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(pageWidthPt),
+                $"Pagina com tamanho invalido ({pageWidthPt}x{pageHeightPt} pt).");
+        }
+
+        var largura = Math.Abs(paginaRenderizada.Width - ocr.BitmapWidth);
+        var altura = Math.Abs(paginaRenderizada.Height - ocr.BitmapHeight);
+        if (largura > ScannedEditPlanner.TolerancePx || altura > ScannedEditPlanner.TolerancePx)
+        {
+            throw new ArgumentException(
+                $"O bitmap tem {paginaRenderizada.Width}x{paginaRenderizada.Height} px e o OCR rodou em " +
+                $"{ocr.BitmapWidth}x{ocr.BitmapHeight}. A sessao exige o bitmap da MESMA resolucao do OCR " +
+                "(armadilha 2 da S20c): renderize na escala do plano raster guardado, nao de conta nova.",
+                nameof(paginaRenderizada));
+        }
+
+        Ocr = ocr;
+        Camada = camada;
+        Plano = plano;
+        PageWidthPt = pageWidthPt;
+        PageHeightPt = pageHeightPt;
+        SharedReferenceCount = sharedReferenceCount;
+        _paginaOriginal = paginaRenderizada;
+        _bitmapCorrente = Copiar(paginaRenderizada);
+    }
+
+    /// <summary>Copia um bitmap com o mesmo mecanismo do
+    /// <see cref="SkiaBitmapBridge"/> (canvas + DrawBitmap). O SKBitmap não
+    /// expõe <c>Clone()</c>; o bitblt do canvas é a cópia da casa — e a única
+    /// usada nos testes que provam "entrada nunca alterada".</summary>
+    private static SKBitmap Copiar(SKBitmap origem)
+    {
+        var copia = new SKBitmap(origem.Width, origem.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(copia);
+        canvas.DrawBitmap(origem, 0f, 0f, SKSamplingOptions.Default);
+        return copia;
+    }
+
+    /// <summary>
+    /// Compõe o preview de uma edição <b>sem mudar o estado da sessão</b> (o DoD
+    /// pede o preview a 400% antes de aplicar). Uma segunda chamada descarta a
+    /// prévia anterior — nenhum bitmap sobrevive ao replace (armadilha 4).
+    /// </summary>
+    /// <returns>
+    /// Os três previews a 400% (<see cref="ScannedTextRenderer.PreviewZoom"/>)
+    /// e o relatório. <b>Sem posse</b> (ver <see cref="ScannedEditPreview"/>):
+    /// os bitmaps valem até o próximo <see cref="Prever"/>,
+    /// <see cref="Aplicar"/>, <see cref="Desfazer"/> ou <see cref="Dispose"/>.
+    /// </returns>
+    public ScannedEditPreview Prever(
+        ScannedEditRegion regiao,
+        string novoTexto,
+        ScannedEditOptions? opcoes = null)
+    {
+        ArgumentNullException.ThrowIfNull(regiao);
+        RecusarSeDisposta();
+
+        DescartarCandidato();
+
+        // O Edit não altera a entrada: o candidato nasce de um bitmap novo e o
+        // corrente segue intocado — é o que permite descartar a prévia sem
+        // recompor nada.
+        _candidato = new ScannedEditDecision(regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
+        var resultado = ScannedRegionEditor.Edit(_bitmapCorrente, regiao, novoTexto, _candidato.Options);
+        _imagemCandidata = resultado.Image;
+        _linhaCandidata = resultado.UpdatedText;
+        _previewAntes = resultado.PreviewBefore;
+        _previewDepois = resultado.PreviewAfter;
+        _previewComparacao = resultado.PreviewComparison;
+        return new ScannedEditPreview(
+            resultado.PreviewBefore,
+            resultado.PreviewAfter,
+            resultado.PreviewComparison,
+            resultado.Report);
+    }
+
+    /// <summary>
+    /// Promove a prévia corrente a decisão pendente: o bitmap aprovado vira o
+    /// estado corrente e a linha do Edit entra com a decisão. Nada é re-executado
+    /// — o que o usuário viu a 400% é o que fica pendente.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Sem prévia pendente.</exception>
+    public void Aplicar()
+    {
+        RecusarSeDisposta();
+        if (_candidato is null || _imagemCandidata is null || _linhaCandidata is null)
+        {
+            throw new InvalidOperationException(
+                "Nenhuma previa pendente: chame Prever antes de Aplicar.");
+        }
+
+        // Movimento de posse em três passos: (1) tira tudo do candidato para
+        // variáveis locais (um novo Prever não derruba o que está sendo
+        // promovido), (2) registra a decisão, (3) troca o estado — os bitmaps
+        // antigos do corrente são descartados, os do candidato assumem.
+        var escolha = _candidato;
+        var imagem = _imagemCandidata;
+        var linha = _linhaCandidata;
+        var antes = _previewAntes;
+        var depois = _previewDepois;
+        var comparacao = _previewComparacao;
+
+        _candidato = null;
+        _imagemCandidata = null;
+        _linhaCandidata = null;
+        _previewAntes = null;
+        _previewDepois = null;
+        _previewComparacao = null;
+
+        _decisoes.Add(new Decisao(escolha, linha));
+
+        _bitmapCorrente.Dispose();
+        _bitmapCorrente = imagem;
+        _previewAntes = antes;
+        _previewDepois = depois;
+        _previewComparacao = comparacao;
+    }
+
+    /// <summary>
+    /// Desfaz a última decisão e recompõe o estado a partir do original
+    /// (determinístico: o mesmo Edit devolve o mesmo bitmap e a mesma linha).
+    /// Falso quando não há o que desfazer.
+    /// </summary>
+    public bool Desfazer()
+    {
+        RecusarSeDisposta();
+        if (_decisoes.Count == 0)
+        {
+            return false;
+        }
+
+        _decisoes.RemoveAt(_decisoes.Count - 1);
+        RecomporEstado();
+        return true;
+    }
+
+    /// <summary>
+    /// Recompõe o estado corrente do zero: original + decisões na ordem. Os
+    /// previews do estado anterior são descartados no caminho — só o estado
+    /// final sobrevive (armadilha 4). As linhas são regeneradas junto e
+    /// substituem as guardadas: recompor que divergisse das linhas gravadas
+    /// colocaria na camada um texto que não é o que a imagem mostra.
+    /// </summary>
+    private void RecomporEstado()
+    {
+        DescartarCandidato();
+
+        _bitmapCorrente.Dispose();
+        _previewAntes?.Dispose();
+        _previewDepois?.Dispose();
+        _previewComparacao?.Dispose();
+        _previewAntes = null;
+        _previewDepois = null;
+        _previewComparacao = null;
+
+        var atual = Copiar(_paginaOriginal);
+        var reconstruidas = new List<Decisao>(_decisoes.Count);
+        foreach (var decisao in _decisoes)
+        {
+            // Edit devolve bitmap NOVO (nunca altera a entrada): o anterior é
+            // descartado assim que o próximo passo consome o novo.
+            var escolha = decisao.Escolha;
+            var resultado = ScannedRegionEditor.Edit(atual, escolha.Region, escolha.NewText, escolha.Options);
+            atual.Dispose();
+            atual = resultado.Image;
+            resultado.PreviewBefore.Dispose();
+            resultado.PreviewAfter.Dispose();
+            resultado.PreviewComparison.Dispose();
+            reconstruidas.Add(new Decisao(escolha, resultado.UpdatedText));
+        }
+
+        _decisoes.Clear();
+        _decisoes.AddRange(reconstruidas);
+        _bitmapCorrente = atual;
+    }
+
+    /// <summary>Descarta a prévia pendente, se houver.</summary>
+    private void DescartarCandidato()
+    {
+        if (_candidato is null)
+        {
+            return;
+        }
+
+        _imagemCandidata?.Dispose();
+        _previewAntes?.Dispose();
+        _previewDepois?.Dispose();
+        _previewComparacao?.Dispose();
+        _imagemCandidata = null;
+        _linhaCandidata = null;
+        _previewAntes = null;
+        _previewDepois = null;
+        _previewComparacao = null;
+        _candidato = null;
+    }
+
+    /// <summary>
+    /// Monta o patch de gravação da página: <b>um</b> patch com a imagem final
+    /// (o tip da cadeia) e a camada completa com todas as trocas — nunca um
+    /// patch por região (armadilha 3: cada patch levaria um stream inteiro do
+    /// scan, ~24 MB por região, e o gravador escreve um corpo por entrada sem
+    /// dedupe). Nulo quando não há decisão — o save segue so-de-camada, como na
+    /// S20b, byte a byte.
+    /// </summary>
+    /// <param name="allowShared">
+    /// Confirmação para gravar com XObject compartilhado (armadilha 7): a tela
+    /// pergunta quando <see cref="SharedReferenceCount"/> &gt; 1.
+    /// </param>
+    public ScannedEditPatch? MontarPatch(bool allowShared = false)
+    {
+        RecusarSeDisposta();
+        if (_decisoes.Count == 0)
+        {
+            return null;
+        }
+
+        var imagem = _decisoes[0].Escolha.Region.Image;
+        return ScannedEditWriter.BuildPagePatchTip(
+            Ocr,
+            imagem,
+            _bitmapCorrente,
+            [.. _decisoes.Select(d => d.LinhaNova)],
+            PageWidthPt,
+            PageHeightPt,
+            updateLayer: true,
+            SharedReferenceCount,
+            allowShared);
+    }
+
+    /// <summary>Uso após o Dispose é recusa GERENCIADA, nunca um access
+    /// violation do Skia sobre bitmap disposto — medido: passar um SKBitmap
+    /// disposto ao Edit derruba o host de teste (0xC0000005, a família do
+    /// mutante B03 da S18).</summary>
+    private void RecusarSeDisposta()
+    {
+        ObjectDisposedException.ThrowIf(_disposta, this);
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposta)
+        {
+            return;
+        }
+
+        _disposta = true;
+        DescartarCandidato();
+        _previewAntes?.Dispose();
+        _previewDepois?.Dispose();
+        _previewComparacao?.Dispose();
+        _bitmapCorrente.Dispose();
+        _paginaOriginal.Dispose();
+    }
+}

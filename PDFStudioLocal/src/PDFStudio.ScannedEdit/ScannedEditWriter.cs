@@ -117,7 +117,83 @@ public static class ScannedEditWriter
             allowShared);
     }
 
-    /// <summary>Amostras da imagem editada no formato de XObject do PDF.</summary>
+    /// <summary>
+    /// Monta o patch de <b>todas</b> as edições de uma página a partir do bitmap
+    /// final da cadeia — a forma que a sessão da S20c usa (ScannedEditSession).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Por que NÃO passar N outcomes para o <see cref="BuildPagePatch"/>.</b>
+    /// Cada outcome leva a sua própria <see cref="ScannedImageReplacement"/> — e
+    /// o gravador anexa um corpo por entrada SEM deduplicar por número de objeto
+    /// (<c>BuildOutput</c> escreve a lista inteira e o xref aponta para o
+    /// último). Duas regiões no mesmo scan anexariam DOIS streams inteiros
+    /// (~24 MB cada) e o xref pegaria só o segundo — os N−1 primeiros seriam
+    /// bytes mortos no arquivo. Numa sessão de 5 regiões, ~120 MB de lixo por
+    /// página salva.
+    /// </para>
+    /// <para>
+    /// <b>O tip da cadeia já contém todas as edições.</b> A sessão mantém o
+    /// estado como original + decisões (recomposição determinística) e o bitmap
+    /// final é função de todas elas — passar só ele é <b>um</b> stream,
+    /// <b>um</b> objeto substituído. A camada sai das linhas atualizadas de cada
+    /// decisão, aplicadas sobre a página final — a mesma regra do
+    /// <see cref="BuildPagePatch"/> (uma camada só; cada patch com a camada do
+    /// seu próprio estado faria o último apagar a edição do outro). O bitmap
+    /// passado NÃO é consumido: quem chama continua dono (a sessão o mantém
+    /// para o preview e o desfazer).
+    /// </para>
+    /// </remarks>
+    /// <param name="page">Resultado do OCR da página, antes das edições.</param>
+    /// <param name="imagem">A imagem do scan que será substituída.</param>
+    /// <param name="imagemNovo">A página inteira com TODAS as regiões refeitas (o tip da cadeia).</param>
+    /// <param name="linhasAtualizadas">As linhas novas de cada decisão (do Edit), na ordem.</param>
+    /// <param name="pageWidthPt">Largura da página em pontos.</param>
+    /// <param name="pageHeightPt">Altura da página em pontos.</param>
+    /// <param name="updateLayer">Falso grava só a imagem.</param>
+    /// <param name="sharedReferenceCount">Quantas vezes o XObject é desenhado no documento.</param>
+    /// <param name="allowShared">Confirmação para gravar mesmo com XObject compartilhado.</param>
+    /// <exception cref="ArgumentException">Uma linha editada não pertence à página.</exception>
+    /// <exception cref="InvalidOperationException">Os pixels não puderam virar XObject.</exception>
+    public static ScannedEditPatch BuildPagePatchTip(
+        OcrPage page,
+        ImageObject imagem,
+        SkiaSharp.SKBitmap imagemNovo,
+        IReadOnlyList<OCRObject> linhasAtualizadas,
+        double pageWidthPt,
+        double pageHeightPt,
+        bool updateLayer = true,
+        int sharedReferenceCount = 1,
+        bool allowShared = false)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentNullException.ThrowIfNull(imagem);
+        ArgumentNullException.ThrowIfNull(imagemNovo);
+        ArgumentNullException.ThrowIfNull(linhasAtualizadas);
+
+        if (linhasAtualizadas.Count == 0)
+        {
+            throw new ArgumentException("Nenhuma linha editada.", nameof(linhasAtualizadas));
+        }
+
+        var comTexto = page;
+        foreach (var linha in linhasAtualizadas)
+        {
+            comTexto = WithReplacedText(comTexto, linha);
+        }
+
+        var linhas = updateLayer
+            ? SearchableTextLayerBuilder.FromOcr(comTexto, pageWidthPt, pageHeightPt).Lines
+            : null;
+
+        return new ScannedEditPatch(
+            page.PageIndex,
+            [new ScannedImageReplacement(imagem, Stream(imagemNovo))],
+            linhas,
+            sharedReferenceCount,
+            allowShared);
+    }
+
     private static ImageXObjectStream Stream(SkiaSharp.SKBitmap imagem)
     {
         var rgb = SkiaBitmapBridge.ToRgb(imagem);
