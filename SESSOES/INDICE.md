@@ -325,6 +325,10 @@ CORREÇÃO APLICADA`) achou R1 (guarda de adoção cego ao Prever sincrono →
 corrupção de decisão; corrigido com a época da sessão e ponto único de
 instalação) e R5 (cópia lendo bitmap da sessão dentro do `Task.Run` → crash
 0xC0000005; cópia tomada sincronamente) — `b9eb58f`, suíte **1423/1423**.
+**Checklist da máquina limpa** criado no mesmo dia (`CHECKLIST_MAQUINA_LIMPA.md`):
+passo a passo do fechamento do DoD do instalador (geração com ISCC, instalação,
+uso offline e desinstalação, com as medidas de rede e resíduos que o DoD pede) —
+pronto para executar numa máquina sem SDK/Inno Setup.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
