@@ -306,6 +306,12 @@ invariante no motor, recusa de edição identidade na porta, promove as opções
 previstas; leg `s20d` **3/3 PEGA** (C34–C36; C35 sobreviveu na 1ª rodada e
 exigiu teste novo pelo gate); harness com cronometragem nativa (`TEMPO` por
 id e total, estreou a 18s/mutante); build 0/0, suíte **1417/1417**.
+**Pendência 2 da S20c resolvida** no mesmo dia (`dd7642d`): diálogo de
+confirmação para XObject compartilhado no save (molde S14b; remonta com
+`allowShared` ao confirmar; teste de contagem/propagação no store) — build
+0/0, suíte **1418/1418**. Re-medidas de custos dos legs: W (`s26`) ~22
+s/mutante escopado, K (`s24`) **26/26 PEGA**, ~17 s/mutante limpo (A/B −35%);
+detalhes nos docs da S24/S26.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
