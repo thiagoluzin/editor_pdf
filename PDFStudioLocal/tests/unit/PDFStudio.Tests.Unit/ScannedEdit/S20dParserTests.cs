@@ -93,6 +93,21 @@ public sealed class S20dParserTests
     }
 
     [Fact]
+    public void CorComSeisCaracteresNaoHex_ErroSemLancar()
+    {
+        // O par (|| -> &&) deixaria passar um hex de 6 digitos invalido — e o
+        // Convert.ToByte lancaria FORA do contrato "parse nunca lanca" (a
+        // excecao estouraria no Prever da tela, nao como erro de campo).
+        var ex = Record.Exception(
+            () => ScannedEditOptionsParser.Parse(null, "abc!ef", null, null));
+        Assert.Null(ex);
+
+        var resultado = ScannedEditOptionsParser.Parse(null, "abc!ef", null, null);
+        Assert.False(resultado.Valida);
+        Assert.Contains(resultado.Erros, e => e.Contains("cor"));
+    }
+
+    [Fact]
     public void TamanhoNaoPositivo_Recusa()
     {
         var resultado = ScannedEditOptionsParser.Parse("0", null, null, null);

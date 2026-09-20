@@ -412,7 +412,17 @@ case "$SESSION" in
     IDS="C21 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C32 C33"
     FILTER='FullyQualifiedName~S20cSessaoTests|FullyQualifiedName~S20cStoreTests|FullyQualifiedName~S20cIntegracaoTests'
     ;;
-  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26, s27a ou s20c)"
+  s20d)
+    # Ajustes manuais do painel (pendencia 1 da S20c): parser com cultura
+    # invariante (armadilha 10) e o encaminhamento das opcoes ate o Edit.
+    #
+    # CONTAGEM DO FILTRO (regra 7, medida em 2026-09-20): 18 testes - 7 do
+    # parser e 11 da sessao (a sessao entra porque o C36 mora nela; o teste
+    # do offset, com a tinta comparada por metades, e o assassino dele).
+    IDS="C34 C35 C36"
+    FILTER='FullyQualifiedName~S20dParserTests|FullyQualifiedName~S20cSessaoTests'
+    ;;
+  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26, s27a, s20c ou s20d)"
     exit 2
     ;;
 esac
@@ -545,6 +555,9 @@ declare -A ALVO=(
   [C25]=S20cStoreTests   [C26]=S20cStoreTests   [C27]=S20cStoreTests   [C28]=S20cStoreTests
   [C29]=S20cStoreTests   [C30]=S20cStoreTests   [C31]=S20cStoreTests   [C32]=S20cStoreTests
   [C33]="S20cSessaoTests + S20cIntegracaoTests (oraculo de byte-identity e busca)"
+  [C34]="S20dParserTests + S20cSessaoTests (cultura dupla)"
+  [C35]="S20dParserTests + S20cSessaoTests (erros por campo)"
+  [C36]="S20cSessaoTests (offset por metades)"
 )
 
 declare -A ARQUIVO=(
@@ -856,6 +869,10 @@ declare -A ARQUIVO=(
   [C31]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
   [C32]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
   [C33]=src/PDFStudio.ScannedEdit/ScannedEditWriter.cs
+  # S20d - parser (C34/C35) e a fronteira das opcoes na sessao (C36).
+  [C34]=src/PDFStudio.ScannedEdit/ScannedEditOptionsParser.cs
+  [C35]=src/PDFStudio.ScannedEdit/ScannedEditOptionsParser.cs
+  [C36]=src/PDFStudio.ScannedEdit/ScannedEditSession.cs
 )
 
 TMP="/tmp/$SESSION"

@@ -2515,6 +2515,29 @@ MUTATIONS = {
         "foreach (var linha in linhasAtualizadas)\n        {\n            comTexto = WithReplacedText(comTexto, linha);\n        }\n\n        var linhas = updateLayer\n            ? SearchableTextLayerBuilder.FromOcr(page, pageWidthPt, pageHeightPt).Lines",
         "a camada do patch pelo tip sai do OCR original: nenhuma troca chega pesquisavel",
     ),
+    # S20d - ajustes manuais: parser com cultura invariante (armadilha 10)
+    # e o encaminhamento das opcoes (painel -> sessao -> Edit). A promocao
+    # das opcoes na VM do painel nao tem mutante: o painel e ligar-e-notificar
+    # sem teste unitario (mesmo recorte do R3 da S20b; quem prova a entrega e
+    # o C36 na fronteira da sessao).
+    "C34": (
+        "src/PDFStudio.ScannedEdit/ScannedEditOptionsParser.cs",
+        "if (!double.TryParse(\n                texto.Trim(),\n                NumberStyles.Float,\n                CultureInfo.InvariantCulture,\n                out var valor))",
+        "if (!double.TryParse(\n                texto.Trim(),\n                NumberStyles.Float,\n                CultureInfo.CurrentCulture,\n                out var valor))",
+        "tamanho/offset parseiam com a cultura do host: sob pt-BR, '1.5' vira 15 (armadilha 10)",
+    ),
+    "C35": (
+        "src/PDFStudio.ScannedEdit/ScannedEditOptionsParser.cs",
+        "if (hex.Length != 6 || !EHexadecimal(hex))",
+        "if (hex.Length != 6 && !EHexadecimal(hex))",
+        "hex de 6 digitos invalido (ex.: 'vermelho') entra sem erro: a cor errada vira pixels",
+    ),
+    "C36": (
+        "src/PDFStudio.ScannedEdit/ScannedEditSession.cs",
+        "_candidato = new ScannedEditDecision(regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);",
+        "_candidato = new ScannedEditDecision(regiao, novoTexto, ScannedEditOptions.Default);",
+        "as opcoes do ajuste manual morrem na fronteira painel -> sessao: offset nao sai do lugar",
+    ),
 }
 
 
