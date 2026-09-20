@@ -4,6 +4,7 @@ using PDFStudio.Imaging;
 
 namespace PDFStudio.Tests.Unit.Imaging;
 
+[Collection(ImageEngineCollection.Name)]
 public class S18PipelineTests
 {
     // --- Perfis --------------------------------------------------------------
