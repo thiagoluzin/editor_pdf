@@ -117,6 +117,24 @@ public sealed class S20dParserTests
     }
 
     [Fact]
+    public void NumeroNaoFinito_NaN_E_Infinito_Recusados()
+    {
+        // double.TryParse com NumberStyles.Float pode aceitar "NaN"/"Infinity"
+        // como valores especiais — e NaN escapa do gate de positivo (NaN <= 0
+        // e false). O contrato do parse e "erro de campo legivel, nunca valor
+        // nao-finito": SKPaint.TextSize = NaN desenha indefinido, fora do que
+        // o preview mostrou.
+        foreach (var texto in new[] { "NaN", "Infinity", "-Infinity" })
+        {
+            var resultado = ScannedEditOptionsParser.Parse(texto, null, texto, texto);
+
+            Assert.False(resultado.Valida, $"'{texto}' deveria ser recusado");
+            Assert.Contains(resultado.Erros, e => e.Contains("tamanho da fonte"));
+            Assert.Null(resultado.Options.FontSize);
+        }
+    }
+
+    [Fact]
     public void TemAjustes_DistingueEdicaoDeEstiloDeIdentidade()
     {
         Assert.False(ScannedEditOptionsParser.TemAjustes(ScannedEditOptions.Default));

@@ -95,11 +95,14 @@ public static class ScannedEditOptionsParser
             return null;
         }
 
+        // IsFinite no mesmo gate: "NaN"/"Infinity" parseiam como valores
+        // especiais e NaN escapa do teste de positivo (NaN <= 0 e false) —
+        // TextSize = NaN desenharia indefinido, fora do que o preview mostrou.
         if (!double.TryParse(
                 texto.Trim(),
                 NumberStyles.Float,
                 CultureInfo.InvariantCulture,
-                out var valor))
+                out var valor) || !double.IsFinite(valor))
         {
             erros.Add($"{campo}: '{texto}' não é número (use ponto decimal, ex.: 12.5).");
             return null;
