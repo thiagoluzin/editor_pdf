@@ -2829,13 +2829,24 @@ teste falhar sem defeito. O valor medido é impresso no `ITestOutputHelper`
 
 ---
 
-## S17 — `Split_de_500_paginas` ainda afirma um teto absoluto de tempo
+## S17 — ~~`Split_de_500_paginas` ainda afirma um teto absoluto de tempo~~ **RESOLVIDA (2026-09-20, turno noturno)**
 
-**O que:** `S17EvidenceTests.Split_de_500_paginas_em_um_arquivo_por_pagina`
-encerra com `Assert.True(watch.Elapsed.TotalSeconds < 30, ...)` — 500 PDFs
+**O que era:** `S17EvidenceTests.Split_de_500_paginas_em_um_arquivo_por_pagina`
+encerrava com `Assert.True(watch.Elapsed.TotalSeconds < 30, ...)` — 500 PDFs
 escritos em menos de 30 s, medidos contra o relógio da máquina.
 
-**Por que foi adiado:** visto falhar na verificação final do harness da **S11ba**
+**Como foi resolvida:** a técnica receitada abaixo foi aplicada — referência de
+50 páginas (mesmo `LargePdfFactory`, mesmo pipeline) medida **antes** na mesma
+execução, e a asserção passou a ser sobre a **razão** 500/50 ≤ 30× (invariante
+de escala; pega regressão quadrática ~100×, absorve ruído de máquina ocupada).
+Uma armadilha no caminho, anotada para a casa: a primeira versão passou o
+**documento de 500 páginas** para a rodada de referência com um plano de 50 —
+qpdf produz 500 `splitpart-*`, o contador não bate com `plan.PartCount` e todas
+as partes abortam ("não produziu esta parte"). A referência precisa do próprio
+documento de 50 páginas. Filtro Split: **83/83** (2 s, máquina livre); razão
+medida impressa no teste via `ITestOutputHelper`. Commit `d754ab3`.
+
+**Contexto original** (por que foi adiado): visto falhar na verificação final do harness da **S11ba**
 (2026-09-18): **36,0 s** logo depois de 8 builds seguidos. O teste passou **5/5**
 isolado e a suíte completa fechou **1345/1345** em repouso — ou seja, o número
 media a carga da máquina, não o código. Não foi corrigido ali porque é
