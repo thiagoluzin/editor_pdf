@@ -2917,10 +2917,18 @@ S20c a menos que o painel precise aceitar esses scans.**
    motivo (seguro: nunca troca o scan nas duas páginas em silêncio). O que
    falta é a UI perguntar e re-chamar com `allowShared: true` quando o
    usuário confirmar (padrão S14b).
-2. **Diálogo de confirmação para XObject compartilhado.** A contagem é medida
-   no registro (`EditPlanBuilder.SharedReferenceCount`) e o save chama
-   `MontarPatches` com o padrão `allowShared: false` — o writer recusa com
-   motivo (seguro: nunca troca o scan nas duas páginas em silêncio). O que
-   falta é a UI perguntar e re-chamar com `allowShared: true` quando o
-   usuário confirmar (padrão S14b).
+
+## S19/S24 — o teste de tempo do OCR estoura o teto sob host saturado (2026-09-20)
+
+`PaginaPortugues_RegistraTempoPorPagina` já falhou duas vezes por saturação,
+não por regressão: na REVISAO_S27a (padrão da partida do PowerShell sob
+carga) e na verificação final do leg K (34,7 s contra o teto de 30 s; sozinho
+na máquina livre passa em ~4,7 s). O teto é guarda contra regressão de ordem
+de grandeza, não orçamento (comentário do teste) — afrouxá-lo destruiria a
+guarda. Candidato a janela futura, decidindo medindo: uma segunda tentativa
+quando o teto estourar (o custo é re-roda o OCR de ~5 s) ou mover o teste de
+timing para collection exclusiva que a verificação final do harness exercite
+à parte. Enquanto isso, o padrão operacional vale: gate vermelho no teste de
+tempo do OCR sob ciclo longo de build+teste = re-executar sozinho antes de
+culpar o código.
 
