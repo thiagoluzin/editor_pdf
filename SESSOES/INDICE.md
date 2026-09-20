@@ -290,7 +290,8 @@ reproduzido pela S27a). **S27 revisada** (`REVISAO_S27.md`, `APROVADO COM
 RESSALVAS`) e **S20b revisada** (`REVISAO_S20b.md`, `APROVADO COM RESSALVAS`;
 leg `s20b` re-executado: 19/19). **S27a executada**
 (`S27a_Triagem_Transporte.md` — R1–R4 da revisão da S27 resolvidas; leg `s27a`
-**13/13 PEGA**). **Dívida de revisão zerada** — a S26 só deve a
+**13/13 PEGA**; **revisada** — `REVISAO_S27a.md`, `APROVADO SEM RESSALVAS`,
+modo rápido §6b). **Dívida de revisão zerada** — a S26 só deve a
 verificação do instalador em máquina limpa. Próxima sessão nomeada: **S20c**
 (edição de região em página escaneada) — **especificação endurecida**
 (`S20c_Edicao_Regiao_UI.md`, 2026-09-19, com terreno medido no código e 10

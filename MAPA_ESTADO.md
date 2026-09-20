@@ -3001,7 +3001,8 @@ do Jev) espera a `TYPESAFE_API_KEY`. Nota honesta registrada: sob host
 saturado, a partida do PowerShell pode estourar o teto ou morrer na escrita —
 a asserção do teste de exit aceita os três motivos explícitos de fallback e a
 invariante que mata o U13 é o `Source` (nenhum voto do Jev após falha de
-transporte).
+transporte). **Revisada em modo rápido** (`REVISAO_S27a.md`,
+`APROVADO SEM RESSALVAS`, 2026-09-19) antes de abrir a S20c.
 
 ### Estado vivo
 
