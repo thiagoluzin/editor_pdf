@@ -302,6 +302,44 @@ public sealed class S20cSessaoTests
     }
 
     [Fact]
+    public void Prever_ComAjusteManual_OTextoSaiDiferenteDoPadrao()
+    {
+        // S20d: a sessão encaminha as opções ao Edit — um offset muda os pixels
+        // do "depois". É o teste que mata a mutação que descarta as opções na
+        // fronteira painel → sessão (aí o ajuste manual viraria decoração).
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var (ocr, camada, plano) = Pecas(scan, LinhaDoValor(scan));
+        using var sessao = new ScannedEditSession(
+            ocr, camada, plano, scan, S20Support.LarguraPaginaPt, S20Support.AlturaPaginaPt);
+        var regiao = plano.Regions[0];
+
+        var comAjuste = sessao.Prever(
+            regiao, "R$ 750,00", ScannedEditOptions.Default with { OffsetY = 6 });
+
+        // Leitura ANTES do descarte: o registro é "sem posse" (válido até o
+        // próximo Prever/Descartar — medido: usar depois é 0xC0000005). A
+        // comparação é por METADES: deslocar o texto para baixo move tinta
+        // do topo para a base (a contagem total é invariante a translação —
+        // não prova nada).
+        var largura = comAjuste.Depois.Width;
+        var metade = comAjuste.Depois.Height / 2;
+        var topoAjuste = S20Support.PixelsEscuros(comAjuste.Depois, (0, 0, largura, metade));
+        var baseAjuste = S20Support.PixelsEscuros(comAjuste.Depois, (0, metade, largura, metade));
+
+        sessao.DescartarCandidato();
+        var padrao = sessao.Prever(regiao, "R$ 750,00");
+        var topoPadrao = S20Support.PixelsEscuros(padrao.Depois, (0, 0, largura, metade));
+        var basePadrao = S20Support.PixelsEscuros(padrao.Depois, (0, metade, largura, metade));
+
+        Assert.True(
+            topoAjuste < topoPadrao,
+            $"o topo nao perdeu tinta ({topoAjuste} vs {topoPadrao}): as opcoes nao chegaram ao Edit");
+        Assert.True(
+            baseAjuste > basePadrao,
+            $"a base nao ganhou tinta ({baseAjuste} vs {basePadrao}): as opcoes nao chegaram ao Edit");
+    }
+
+    [Fact]
     public void DescartarASessao_DispoeOriginalECorrente()
     {
         // A sessão é dona do bitmap passado e do estado — fechar o painel não
