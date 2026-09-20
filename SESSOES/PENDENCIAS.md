@@ -2338,11 +2338,11 @@ escreveu o detector.
 
 ---
 
-## S19 — a linha do DoD "funciona offline" não foi executada nem registrada (achado da revisão S19)
+## S19 — a linha do DoD "funciona offline" ~~não foi executada nem registrada~~ **RESOLVIDA NA S19a (2026-09-17)** (achado da revisão S19)
 
-**O que:** `offline` aparece **uma única vez** em todo o repositório — na própria
-caixa do DoD em `S19_RapidOCR.md:34`. Zero ocorrências nos testes e zero itens
-aqui. O contrato §8 exige critério **executado**, não presumido.
+**O que era:** `offline` aparecia **uma única vez** em todo o repositório — na
+própria caixa do DoD em `S19_RapidOCR.md:34`. Zero ocorrências nos testes e zero
+itens aqui. O contrato §8 exige critério **executado**, não presumido.
 
 **O que existe hoje:** a revisão provou a afirmação **estruturalmente** —
 `grep -rn "HttpClient\|System.Net\|Socket\|WebRequest\|Dns\.\|Uri(" src/` não
@@ -2384,15 +2384,16 @@ por `git diff`. Um `.gitattributes` com `* text=auto` fecha a recaída.
 
 ---
 
-## S19 — contagem de testes divergente entre o relatório e o log (achado da revisão S19)
+## S19 — contagem de testes divergente entre o relatório e o log (achado da revisão S19) — **RECONTADA (2026-09-20, turno noturno)**
 
-**O que:** o commit diz "suíte **958** aprovados, 0 falhas"; o `run-s19.log`
-termina a regressão final em **957**. Um dos dois está errado por um.
+**O que era:** o commit diz "suíte **958** aprovados, 0 falhas"; o `run-s19.log`
+termina a regressão final em **957**. Um dos dois estava errado por um.
 
-**Por que foi adiado:** ninguém recontou.
-
-**Risco se não resolver:** é baixo em si, mas afeta a confiança nos demais
-números do relatório da sessão — e o relatório é a única fonte de vários deles.
+**Reconto (turno noturno):** o `run-s19.log` registra **957** nas três rodadas
+finais (`Aprovado: 955/957/957`) — nenhuma rodada no log chegou a 958. O correto
+é **957**; o 958 do relatório da sessão era o número errado. Registrado aqui
+para o histórico: quem ler o relatório da S19 deve descontar um. (A suíte de
+hoje está em 1419; a diferença não é recuperável no commit antigo.)
 
 ---
 
