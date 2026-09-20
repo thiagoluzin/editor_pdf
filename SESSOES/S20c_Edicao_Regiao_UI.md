@@ -1,7 +1,7 @@
 # S20c — Edição de região na interface: painel de regiões, preview a 400%, aplicar/desfazer
 
 **Fase 5 · Tamanho: G · Depende de: S20, S20b (e da S20a para `/Rotate`) · Risco: ALTO**
-**Estado: especificação endurecida (2026-09-19), ainda não executada.**
+**Estado: executada (2026-09-19) — 6 marcos commitados, leg `s20c` 13/13 PEGA, suíte 1407/1407.**
 
 ## Objetivo
 
@@ -142,6 +142,97 @@ sessão.
 - Não aplicar em página inteira (proibição estrutural no `ScannedRegionEditor`).
 - Não prometer perfeição: aviso de confiança + desfazer visível são o DoD, não
   um extra.
+
+## Execução (2026-09-19) — modo rápido §6b
+
+**Desenho que o terreno impôs**: o projeto de teste não referencia App nem UI,
+então o cérebro da sessão vive em `PDFStudio.ScannedEdit` (testável e leg-ável)
+e o App fica fino — o mesmo recorte da S20b ("decisão que fica na tela não tem
+teste").
+
+**Descoberta medida que afiou a armadilha 3**: o `BuildOutput` do
+`IncrementalPatchWriter` escreve um corpo por entrada — N outcomes da mesma
+página anexariam N streams do mesmo XObject (N−1 mortos no arquivo, ~24 MB
+cada, xref no último). O patch da sessão sai do **tip da cadeia**
+(`BuildPagePatchTip`, sobrecarga nova no writer com o porquê medido no
+comentário): um bitmap só — que já contém todas as edições —, um patch, um
+stream. A montagem de camada continua sendo feita pelo writer (fonte única de
+verdade); a sessão só entrega o estado recomposto.
+
+Marcos (commit a cada marco, §6b.3):
+
+- `b767916` **marco 1** — `ScannedEditSession` (motor headless: dono do par
+  Ocr+bitmap corrente; `Prever` sem posse — o `ScannedRegionEdit` da prévia é
+  descartável pelo chamador sem tocar o estado; `Aplicar` promove a prévia
+  aprovada, **nunca re-executa** o Edit; desfazer = bitmap original + decisões,
+  recomposição determinística) + `BuildPagePatchTip` + 11 testes com o oráculo
+  de byte-identity (`S20Support.Patch`).
+- `8d97422` **marco 1b** — `ScannedEditStore`: fonte única do save por página
+  (tarefa 1; R2 da revisão da S20b resolvida), decisões em estado pequeno
+  (**sem bitmap** — o bitmap existe só na sessão transitória do painel ou do
+  save, o que mata a armadilha 4 estruturalmente), re-OCR substitui e descarta
+  as decisões antigas (elas apontam para o par anterior).
+- `159edea` **marco 2** — fiação da VM: o armazém registra o par INTEIRO no
+  fluxo do OCR (com `SharedReferenceCount` medido na hora do registro); o save
+  monta os patches **antes** do `CloseViewer` (o render precisa do documento
+  aberto — sequenciamento medido) e grava imagem+camada no MESMO fluxo da
+  S20b (armadilha 8); salvar cristaliza no reabrir.
+- `7a77acc` **marco 3** — integração de ponta a ponta com render REAL do
+  Pdfium: patch montado pela sessão ≡ oráculo da S20 sobre render de produção
+  (prefixo incremental, busca acha o texto novo) + prova da armadilha 3 (duas
+  regiões na mesma página → **um** patch com **um** stream).
+- `8309faf` **marco 4** — painel de regiões (F9): lista com texto/confiança,
+  seleção, texto novo, preview a 400% (`Prever` → `PreviewBefore/After/Comparison`),
+  aplicar/desfazer; dois conversores novos; fecha nas transições de página e
+  documento; portão herdado do OCR (classificação ainda não chegada = "ainda
+  não sei", armadilha 9).
+- `1091e37` **marco 4b** — testes do armazém que faltavam para os mutantes do
+  save/undo: desfazer sai do armazém e não há segundo desfazer, save por
+  página (armadilha 6 no save), camadas de todas as páginas no save.
+
+**Evidência UIA** (`artifacts/evidencia-s20c/`, driver
+`uia_evidencia_s20c.ps1`, PDF sintético gerado no ato): abertura → OCR (99%) →
+painel (F9) → seleção da linha → preview 400% → aplicar → salvar → reaberto.
+Prova material no disco: gravação incremental (2 `%%EOF`, 8421→35251 bytes) e
+a camada do arquivo salvo traz `VALOR TOTAL R$ 750,00` na decompilação do
+stream — a edição feita na UI chegou pesquisável ao PDF. Um falso alarme
+medido no caminho: a primeira rodada do driver digitou no "Ir para:" (primeiro
+Edit da árvore) e produziu uma edição identidade — o mecanismo funcionou de
+ponta a ponta; o driver aprendeu a escolher o Edit pelo valor pré-preenchido.
+
+## Verificação final (2026-09-19)
+
+- Leg `s20c` no harness (`apply.py` C21–C33 + caso no `run.sh` com arrays
+  `ALVO`/`ARQUIVO` registrados): **13/13 PEGA**, restauração md5-idêntica em
+  todas as rodadas. Assassinos: C21 o guarda-do-par da sessão; C22/C23/C24/C33
+  o oráculo de byte-identity (+ integração e busca); C25–C32 os testes do
+  armazém. **C28 sobreviveu ao filtro do armazém e morreu pelas duas
+  integrações com render real** — a escala do render do save só é medida pelo
+  oráculo sobre Pdfium; re-rodado com o filtro completo antes de declarar o
+  assassino, como o gate do próprio run.sh manda.
+- Filtro por nomes de classe (convenção S11ca, R4): `S20cSessaoTests` +
+  `S20cStoreTests` + `S20cIntegracaoTests` = **21 testes** (11+8+2, medidos —
+  regra 7).
+- Rodada executada **em fatias** (este ambiente não mantém processo de fundo;
+  gates `SKIP_FINAL`/`FILTER_OVERRIDE` adicionados ao run.sh com esse porquê
+  comentado) — a última fatia prova a árvore restaurada do zero.
+- Build completo `-c Release -warnaserror --no-incremental`: **0 avisos /
+  0 erros** (25s).
+- Suíte completa: **1407/1407** (1386 + 21 da sessão), 2m23s.
+
+## O que a S20c não faz (registrado, não escondido)
+
+- **Ajustes manuais de fonte/corpo/cor/posição**: a UI não expõe campos — o
+  painel edita o texto e usa `ScannedEditOptions.Default`. O motor, a sessão e
+  o armazém carregam as opções por decisão (testado); falta só a tela. Também
+  não se materializou a armadilha 10 (cultura): nenhum número viaja como
+  texto formatado.
+- **Confirmação de XObject compartilhado**: a contagem chega ao registro e o
+  save chama `MontarPatches` com o padrão `allowShared: false` — o writer
+  **recusa com motivo** (caminho seguro: nunca troca em silêncio o scan nas
+  duas páginas); o diálogo de confirmação é pendência.
+- Pendências herdadas (R1 da S20b — fileira além do crop) seguem em
+  `PENDENCIAS.md`; o painel não as agrava.
 
 ## Commit
 

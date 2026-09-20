@@ -3008,7 +3008,7 @@ transporte). **Revisada em modo rápido** (`REVISAO_S27a.md`,
 
 | Item | Estado |
 |---|---|
-| Próxima sessão nomeada | **S20c** — edição de região em página escaneada; **especificação endurecida** (`S20c_Edicao_Regiao_UI.md`, 2026-09-19: terreno medido, 10 armadilhas com teste, DoD com oráculo byte-identity), não executada |
+| Próxima sessão nomeada | **nenhuma aberta** — **S20c executada** em 2026-09-19 (`S20c_Edicao_Regiao_UI.md`: painel de regiões com preview a 400% e aplicar/desfazer, armazém por página, patch único por página via tip do writer; leg `s20c` **13/13 PEGA**, suíte **1407/1407**). Próximo passo pela cadência: **revisão da S20c**; fora de janela, seguem a verificação do instalador da S26 em máquina limpa e o R5 (latência real do Jev com `TYPESAFE_API_KEY`) |
 | Revisões em atraso | **nenhuma** — S27 e **S20b** revisadas em 2026-09-19 (`REVISAO_S20b.md`: leg `s20b` re-executado, 19/19; ressalvas R1 escala-pela-largura do raster, R2 camada/`OcrPage` separados no fluxo — destino S20c —, R3 `MainViewModel` sem teste) |
 | Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev/TypeSafe **registrado** em `DEPENDENCIAS.md` pela S27a |
 | `PENDENCIAS.md` | atualizado pela S27 com os três encaixes naturais do slot (lote, perfil da S18, teste de mão com a API real) |

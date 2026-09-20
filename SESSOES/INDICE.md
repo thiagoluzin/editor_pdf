@@ -292,10 +292,11 @@ leg `s20b` re-executado: 19/19). **S27a executada**
 (`S27a_Triagem_Transporte.md` — R1–R4 da revisão da S27 resolvidas; leg `s27a`
 **13/13 PEGA**; **revisada** — `REVISAO_S27a.md`, `APROVADO SEM RESSALVAS`,
 modo rápido §6b). **Dívida de revisão zerada** — a S26 só deve a
-verificação do instalador em máquina limpa. Próxima sessão nomeada: **S20c**
-(edição de região em página escaneada) — **especificação endurecida**
-(`S20c_Edicao_Regiao_UI.md`, 2026-09-19, com terreno medido no código e 10
-armadilhas com teste), **não executada**.
+verificação do instalador em máquina limpa. **S20c executada**
+(`S20c_Edicao_Regiao_UI.md`, 2026-09-19 — painel de regiões com preview a 400%
+e aplicar/desfazer fechando a Fase 5 pela janela; leg `s20c` **13/13 PEGA**;
+suíte **1407/1407**; o que ficou fora do escopo está registrado no doc).
+Próximo passo pela cadência: **revisão da S20c** antes de abrir nova janela.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +

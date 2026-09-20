@@ -398,7 +398,21 @@ case "$SESSION" in
     IDS="U01 U02 U03 U04 U05 U06 U07 U08 U09 U10 U11 U12 U13"
     FILTER='FullyQualifiedName~S27TriagemTests'
     ;;
-  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26 ou s27a)"
+  s20c)
+    # Edicao de regiao na UI: motor de sessao (ScannedEditSession), armazem
+    # por pagina (ScannedEditStore) e o patch pelo tip do writer
+    # (BuildPagePatchTip). O filtro cobre as TRES classes novas: sessao
+    # (motor + oraculo de byte-identity), armazem (armadilhas 6/9, re-OCR,
+    # acumulacao, undo, cristalizacao e save) e integracao com render real
+    # (oraculo da S20 sobre Pdfium + prova de UM stream por pagina).
+    #
+    # CONTAGEM DO FILTRO (regra 7, medida em 2026-09-19): 21 testes — 11 da
+    # sessao, 8 do armazem e 2 de integracao (estes usam OCR real e falham
+    # com Assert.Fail honesto se os modelos nao estiverem presentes).
+    IDS="C21 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C32 C33"
+    FILTER='FullyQualifiedName~S20cSessaoTests|FullyQualifiedName~S20cStoreTests|FullyQualifiedName~S20cIntegracaoTests'
+    ;;
+  *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26, s27a ou s20c)"
     exit 2
     ;;
 esac
@@ -409,6 +423,12 @@ esac
 # Uso: artifacts/mut/run.sh s15 "P01 P04"
 if [ -n "${2:-}" ]; then
   IDS="$2"
+fi
+# FILTER_OVERRIDE: fatiamento por classe-assassina (mesmo espírito do $2).
+# SOBREVIVEU sob filtro estreito e suspeita real: re-rode o id com o filtro
+# completo da sessao antes de declarar lacuna (assassino vizinho conta).
+if [ -n "${FILTER_OVERRIDE:-}" ]; then
+  FILTER="$FILTER_OVERRIDE"
 fi
 
 declare -A ALVO=(
@@ -520,6 +540,11 @@ declare -A ALVO=(
   [H06]=S20bPageOcrServiceTests
   [H07]=S20bPageOcrServiceTests
   [H08]=S20bPageOcrServiceTests
+  # S20c — motor de sessao (C21..C24), armazem (C25..C32) e tip do writer (C33).
+  [C21]=S20cSessaoTests  [C22]=S20cSessaoTests  [C23]=S20cSessaoTests  [C24]=S20cSessaoTests
+  [C25]=S20cStoreTests   [C26]=S20cStoreTests   [C27]=S20cStoreTests   [C28]=S20cStoreTests
+  [C29]=S20cStoreTests   [C30]=S20cStoreTests   [C31]=S20cStoreTests   [C32]=S20cStoreTests
+  [C33]="S20cSessaoTests + S20cIntegracaoTests (oraculo de byte-identity e busca)"
 )
 
 declare -A ARQUIVO=(
@@ -817,6 +842,20 @@ declare -A ARQUIVO=(
   [U11]=src/PDFStudio.Analysis/PageTriageService.cs
   [U12]=src/PDFStudio.Analysis/PageTriageService.cs
   [U13]=src/PDFStudio.Analysis/PageTriageService.cs
+  # S20c — sessao (C21..C24), store (C25..C32), writer (C33).
+  [C21]=src/PDFStudio.ScannedEdit/ScannedEditSession.cs
+  [C22]=src/PDFStudio.ScannedEdit/ScannedEditSession.cs
+  [C23]=src/PDFStudio.ScannedEdit/ScannedEditSession.cs
+  [C24]=src/PDFStudio.ScannedEdit/ScannedEditSession.cs
+  [C25]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C26]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C27]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C28]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C29]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C30]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C31]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C32]=src/PDFStudio.ScannedEdit/ScannedEditStore.cs
+  [C33]=src/PDFStudio.ScannedEdit/ScannedEditWriter.cs
 )
 
 TMP="/tmp/$SESSION"
@@ -936,6 +975,9 @@ fi
 # md5 igual prova o FONTE. Nao prova o BINARIO: se o mtime voltar para tras, o
 # MSBuild nao recompila e a suite segue rodando a mutacao. A unica prova de que a
 # restauracao vale e reconstruir do zero e rodar a suite inteira.
+# SKIP_FINAL=1: fatiamento da rodada (ambiente sem processo de fundo).
+# A fatia ULTIMA roda sem o flag e prova a arvore restaurada do zero.
+if [ "${SKIP_FINAL:-0}" != "1" ]; then
 echo "== verificacao final: build --no-incremental + suite completa =="
 if dotnetw build PDFStudioLocal.slnx -c Release -warnaserror --no-incremental > "$TMP-build-final.txt" 2>&1; then
   echo "build final: 0 erro(s)"
@@ -946,3 +988,4 @@ fi
 
 dotnetw test -c Release --no-build > "$TMP-test-final.txt" 2>&1
 grep -E "Com falha!|Aprovado:" "$TMP-test-final.txt" | tail -1
+fi

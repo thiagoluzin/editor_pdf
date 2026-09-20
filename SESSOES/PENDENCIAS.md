@@ -2898,3 +2898,18 @@ painel.
 **Registrada em 2026-09-19 a pedido da `REVISAO_S20b.md` (R1); nada a fazer na
 S20c a menos que o painel precise aceitar esses scans.**
 
+**S20c deixa duas pendências próprias (2026-09-19):**
+
+1. **Ajustes manuais de fonte/corpo/cor/posição no painel de regiões.** O
+   motor aceita `ScannedEditOptions` por decisão (sessão, armazém e writer
+   carregam as opções, testado); o painel edita o texto e usa
+   `ScannedEditOptions.Default` — faltam os campos na tela. Quando forem
+   adicionados, a armadilha 10 da spec (cultura invariante na fronteira)
+   volta a valer: nenhum número pode viajar como texto formatado.
+2. **Diálogo de confirmação para XObject compartilhado.** A contagem é medida
+   no registro (`EditPlanBuilder.SharedReferenceCount`) e o save chama
+   `MontarPatches` com o padrão `allowShared: false` — o writer recusa com
+   motivo (seguro: nunca troca o scan nas duas páginas em silêncio). O que
+   falta é a UI perguntar e re-chamar com `allowShared: true` quando o
+   usuário confirmar (padrão S14b).
+

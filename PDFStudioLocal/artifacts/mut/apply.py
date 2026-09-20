@@ -1084,11 +1084,9 @@ MUTATIONS = {
         "a ordem RGB na saida (B,G,R copiado como se fosse R,G,B: vermelho vira azul)",
     ),
     "V16": (
-        SE_WRITE,
-        "        var linhas = updateLayer\n"
-        "            ? SearchableTextLayerBuilder.FromOcr(comTexto, pageWidthPt, pageHeightPt).Lines\n"
-        "            : null;",
-        "        var linhas = SearchableTextLayerBuilder.FromOcr(comTexto, pageWidthPt, pageHeightPt).Lines;",
+        "src/PDFStudio.ScannedEdit/ScannedEditWriter.cs",
+        "            comTexto = WithReplacedText(comTexto, resultado.Edit.UpdatedText);\n        }\n\n        var linhas = updateLayer\n            ? SearchableTextLayerBuilder.FromOcr(comTexto, pageWidthPt, pageHeightPt).Lines\n            : null;",
+        "            comTexto = WithReplacedText(comTexto, resultado.Edit.UpdatedText);\n        }\n\n        var linhas = SearchableTextLayerBuilder.FromOcr(comTexto, pageWidthPt, pageHeightPt).Lines;",
         "o updateLayer=false (a camada e gravada mesmo quando o usuario pediu so a imagem)",
     ),
     "V17": (
@@ -2438,6 +2436,84 @@ MUTATIONS = {
         "        if (processo.ExitCode != 0)",
         "        if (processo.ExitCode is < 0)",
         "o exit != 0 (resposta parcial de processo que saiu com erro ganha voto)",
+    ),
+    "C21": (
+        "src/PDFStudio.ScannedEdit/ScannedEditSession.cs",
+        "public double Escala => Ocr.BitmapWidth / PageWidthPt;",
+        "public double Escala => Ocr.BitmapWidth / PageHeightPt;",
+        "a escala do raster (pixels/pt) trocada: o render sai da grade do OCR e a sessao recusa (armadilha 2)",
+    ),
+    "C22": (
+        "src/PDFStudio.ScannedEdit/ScannedEditSession.cs",
+        "_linhaCandidata = resultado.UpdatedText;",
+        "_linhaCandidata = regiao.Text;",
+        "a linha do Edit nao viaja com a decisao: a camada levaria o texto ANTIGO",
+    ),
+    "C23": (
+        "src/PDFStudio.ScannedEdit/ScannedEditSession.cs",
+        "Ocr,\n            imagem,\n            _bitmapCorrente,",
+        "Ocr,\n            imagem,\n            _paginaOriginal,",
+        "o patch sai do bitmap original em vez do tip: a imagem gravada fica SEM a edicao",
+    ),
+    "C24": (
+        "src/PDFStudio.ScannedEdit/ScannedEditSession.cs",
+        "updateLayer: true,",
+        "updateLayer: false,",
+        "o patch unico sai sem camada: o texto editado nunca chega pesquisavel",
+    ),
+    "C25": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "_porPagina[ocr.PageIndex] = new ScannedPageEditState(",
+        "_porPagina[0] = new ScannedPageEditState(",
+        "a chave do dicionario ignora a pagina: pendencia de A vaza em B (armadilha 6)",
+    ),
+    "C26": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "ocr, plano, camada, pageWidthPt, pageHeightPt, sharedReferenceCount, []);",
+        "ocr, plano, camada, pageWidthPt, pageHeightPt, sharedReferenceCount, [.. (Estado(ocr.PageIndex)?.Decisoes ?? [])]);",
+        "o re-OCR PRESERVA as decisoes antigas em vez de descarta-las (elas apontam para o par anterior)",
+    ),
+    "C27": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "_porPagina[pageIndex] = estado with { Decisoes = [.. estado.Decisoes, decisao] };",
+        "_porPagina[pageIndex] = estado with { Decisoes = [decisao] };",
+        "a acumulacao morre: cada aplicar substitui as anteriores",
+    ),
+    "C28": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "renderPage(pageIndex, estado.Escala),",
+        "renderPage(pageIndex, 1.0),",
+        "o render do save ignora a escala guardada: fora da grade do OCR (armadilha 2)",
+    ),
+    "C29": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "sessao.Prever(decisao.Region, decisao.NewText, decisao.Options);\n                sessao.Aplicar();",
+        "sessao.Prever(decisao.Region, decisao.NewText, decisao.Options);",
+        "o save re-executa o Edit mas nunca promove: a sessao nao acumula e o patch sai nulo",
+    ),
+    "C30": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "[.. _porPagina.Values.Select(e => e.Camada)];",
+        "[.. _porPagina.Values.Where(e => e.Decisoes.Count > 0).Select(e => e.Camada)];",
+        "o save so-de-camada perde as paginas sem decisao (a S20b so sobrevive nas editadas)",
+    ),
+    "C31": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "Decisoes = estado.Decisoes.Take(estado.Decisoes.Count - 1).ToArray(),",
+        "Decisoes = estado.Decisoes.Take(estado.Decisoes.Count).ToArray(),",
+        "o desfazer devolve true sem remover (a decisao desfeita seria gravada)",
+    ),
+    "C32": (
+        "src/PDFStudio.ScannedEdit/ScannedEditStore.cs",
+        "public bool TemDecisoes => _porPagina.Values.Any(e => e.Decisoes.Count > 0);",
+        "public bool TemDecisoes => true;",
+        "o armazem mente que ha trabalho pendente (a cristalizacao do salvar deixa de fechar)",
+    ),
+    "C33": (
+        "src/PDFStudio.ScannedEdit/ScannedEditWriter.cs",
+        "foreach (var linha in linhasAtualizadas)\n        {\n            comTexto = WithReplacedText(comTexto, linha);\n        }\n\n        var linhas = updateLayer\n            ? SearchableTextLayerBuilder.FromOcr(comTexto, pageWidthPt, pageHeightPt).Lines",
+        "foreach (var linha in linhasAtualizadas)\n        {\n            comTexto = WithReplacedText(comTexto, linha);\n        }\n\n        var linhas = updateLayer\n            ? SearchableTextLayerBuilder.FromOcr(page, pageWidthPt, pageHeightPt).Lines",
+        "a camada do patch pelo tip sai do OCR original: nenhuma troca chega pesquisavel",
     ),
 }
 
