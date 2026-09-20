@@ -2134,13 +2134,22 @@ região da S20c) passa `"regiao da pagina"`. Filtro `S20*` 110/110.
 
 ---
 
-## S20 — `ScannedRegionEditor.Edit` é síncrono e não reporta progresso
+## S20 — ~~`ScannedRegionEditor.Edit` é síncrono e não reporta progresso~~ **RESOLVIDA na S20e (2026-09-20, turno noturno)**
 
-**O que:** a API propaga `CancellationToken` e os passos pesados o checam, mas
+**O que era:** a API propaga `CancellationToken` e os passos pesados o checam, mas
 `Edit` é síncrono: fechamento morfológico 9×9 + `Inpaint` + `ToRgb` de uma página
-de 2500×3300 rodam **na thread que chamar**, sem `IProgress`. É consistente com o
-resto do `IncrementalPatchWriter` (`Apply`, `ApplySearchableLayer` também são
-síncronos), mas o custo por chamada aqui é muito maior.
+de 2500×3300 rodavam **na thread que chamar** — e a S20c chamava na thread da UI.
+
+**Como foi resolvida:** `ScannedEditSession.PreverAsync` (commit `a33da8d`) — o
+worker roda o Edit sobre uma **cópia** do bitmap corrente (nunca toca no estado
+da sessão); a adoção volta na thread chamadora e recusa se o estado andou no
+meio (corrida provada determinística). A VM usa `AsyncRelayCommand` com
+cancelamento e adoção exclusiva da última previsão. Relatório de progresso
+tipo `IProgress` ficou de fora: o cancelamento cobre o caso real (usuário
+desiste/fecha), e uma barra de progresso num Edit de ~1–3 s seria ornamento.
+Suíte **1422/1422**, App 0/0.
+
+**Contexto original:**
 
 **Por que foi adiado:** sem UI, não há thread de interface para travar. O
 consumidor é quem decide o `Task.Run`.
