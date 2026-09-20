@@ -2279,13 +2279,19 @@ corrigiu.
 
 ---
 
-## S21 — o harness de mutação continua fora do git
+## S21 — ~~o harness de mutação continua fora do git~~ **RESOLVIDA (2026-09-20, verificação do turno noturno)**
 
 Mesma dívida já registrada para a S20/S20a: `artifacts/` é ignorado pelo
 `.gitignore`, então a sessão `s21` do `artifacts/mut/run.sh` (19 mutações: `L01`–`L10`
 na leitura de layout, `F01`–`F09` na escrita do DOCX) só existe nesta máquina. O
 que fica versionado é o resultado (`artifacts/mut/run-s21.log` também não — só o
 número no relatório da sessão).
+
+**Resolvida de fato:** `apply.py`, `run.sh` e `state.py` estão trackeados
+(verificado com `git ls-files | grep artifacts/mut`) — as sessões vêm sendo
+commitadas com `-f` a cada marco desde a S20c, e o harness ganhou cronometragem
+nativa (`b9758b2`). Os logs de rodada seguem fora do git (gitignore), com os
+números registrados nos docs versionados.
 
 **Risco se não resolver:** a próxima janela não consegue reproduzir a medição de
 mutação sem reescrever as 19 âncoras.
