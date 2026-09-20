@@ -80,6 +80,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Disponibilidade dos modelos (T1), consultada a cada abertura.</summary>
     private OcrAvailability? _ocrDisponibilidade;
 
+    // ------------------------------------------ S20c: edicao de regiao ----
+
+    /// <summary>
+    /// S20c: o armazém unificado (tarefa 1 da spec) — o único dono do par
+    /// (OcrPage, camada) que a revisão da S20b achou separado (R2), e a fonte
+    /// única do Save. O OCR registra; o painel de regiões lê e decide; o Save
+    /// consulta camadas e patches daqui.
+    /// </summary>
+    private readonly ScannedEditStore _armazemS20c = new();
+
+    /// <summary>O armazém para a UI (painel de regiões). Sem setter: o dono é a VM.</summary>
+    internal ScannedEditStore ArmazemS20c => _armazemS20c;
+
     // ---------------------------------------------- S27: triagem da pagina ----
 
     /// <summary>
@@ -436,6 +449,45 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // T5: a camada vai para o armazem do viewer; e o PROXIMO Salvar que
             // a grava — na mesma janela de gravacao do texto e das paginas.
             _viewer.SetPendingScannedLayer(resultado.Camada!);
+
+            // S20c (tarefa 1): o armazem unificado registra o par INTEIRO - o
+            // OcrPage nao morre mais no outcome (R2 da revisao da S20b). O
+            // render para as decisoes futuras sai do documento aberto, na
+            // MESMA escala guardada (armadilha 2). A camada do viewer e a
+            // MESMA instancia registrada aqui - uma fonte, dois leitores.
+            var pageModelS20c = _viewer.ObjectProvider?.GetPageModel(pagina);
+            var (larguraPt, alturaPt) = S20cDimensoes(pageModelS20c);
+            var sharedCountS20c = 1;
+            if (pageModelS20c is not null && resultado.Ocr is not null)
+            {
+                var imagemS20c = pageModelS20c.ImageObjects.FirstOrDefault(
+                    i => i.WidthInSamples == resultado.Ocr.BitmapWidth)
+                    ?? pageModelS20c.ImageObjects.FirstOrDefault();
+                if (imagemS20c is not null)
+                {
+                    // A assinatura real leva TODAS as paginas do documento + a imagem.
+                    var paginasS20c = new List<PageModel>();
+                    for (var i = 0; i < _ocrDocumento!.PageCount; i++)
+                    {
+                        var pmS20c = _viewer.ObjectProvider?.GetPageModel(i);
+                        if (pmS20c is not null)
+                        {
+                            paginasS20c.Add(pmS20c);
+                        }
+                    }
+
+                    sharedCountS20c = EditPlanBuilder.SharedReferenceCount(paginasS20c, imagemS20c);
+                }
+            }
+
+            _armazemS20c.Registrar(
+                resultado.Ocr!,
+                resultado.Plano!,
+                resultado.Camada!,
+                larguraPt,
+                alturaPt,
+                sharedCountS20c);
+
             OnPropertyChanged(nameof(HasUnsavedEdits));
             SaveCommand.NotifyCanExecuteChanged();
             SaveAsCommand.NotifyCanExecuteChanged();
@@ -494,6 +546,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// corrompe: erros de gravacao sao capturados e mostrados, sem derrubar a
     /// janela.
     /// </summary>
+    /// <summary>
+    /// S20c: dimensoes pt da pagina (a mesma fonte que a S20b usou para a
+    /// camada: PageModel.WidthPt/HeightPt). Pagina ausente devolve zero — o
+    /// registro do armazem recusa.
+    /// </summary>
+    private static (double largura, double altura) S20cDimensoes(PageModel? pagina) =>
+        pagina is null ? (0, 0) : (pagina.WidthPt, pagina.HeightPt);
+
     private async Task WriteAndReloadAsync(
         string sourcePath, string outputPath, IReadOnlyList<TextEditPlan> plans)
     {
@@ -520,9 +580,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // para o ApplyScannedEdit so-de-camada.
             var temTrabalhoDeTexto = plans.Count > 0 || (_pages is { HasChanges: true });
 
+            // S20c (tarefa 4): patches de imagem+camada, montados ANTES de fechar o viewer — o render
+            // precisa do documento aberto (armadilha 8: mesmo fluxo de gravacao da S20b, sem segundo caminho).
+            var patchesS20c = _ocrDocumento is not null
+                ? _armazemS20c.MontarPatches((indice, escala) => _ocrDocumento.RenderPage(indice, escala, CancellationToken.None))
+                : [];
+
             // Fechar os leitores ANTES de gravar: o Pdfium mantem o arquivo
             // aberto por caminho enquanto o documento esta na tela, e o
-            // File.Replace dos gravadores falha com IOException enquanto ele
             // vive (medido na S20b com probe externo sobre o caminho real, app
             // aberto). E o que o nome WriteAndReload promete: fechar, gravar,
             // reabrir — o OpenFileAsync abaixo recria viewer, indice e analise
@@ -536,21 +601,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 {
                     new IncrementalPatchWriter().Apply(sourcePath, outputPath, plans, pages);
                 }
-                if (camadas.Count > 0)
+                if (camadas.Count > 0 || patchesS20c.Count > 0)
                 {
+                    // S20c: camadas so-de-camada para paginas SEM decisao, patches de
+                    // imagem+camada para paginas COM decisao - no MESMO ApplyScannedEdit.
+                    var porPaginaS20c = patchesS20c.ToDictionary(p => p.PageIndex);
+                    var listaS20c = camadas
+                        .Where(c => !porPaginaS20c.ContainsKey(c.PageIndex))
+                        .Select(c => new ScannedEditPatch(
+                            c.PageIndex, Images: [], Layer: c.Lines))
+                        .Concat(patchesS20c)
+                        .ToArray();
                     new IncrementalPatchWriter().ApplyScannedEdit(
                         outputPath,
                         outputPath,
-                        camadas.Select(c => new ScannedEditPatch(
-                            c.PageIndex,
-                            Images: [],
-                            Layer: c.Lines)).ToArray());
+                        listaS20c);
                 }
             }).ConfigureAwait(true);
 
             // Reabre o arquivo gravado: reanalisa (OperatorRange fresco) e o
             // bitmap passa a mostrar o texto editado. A pilha de undo e
             // reiniciada — coerente com "salvar cristaliza as edicoes".
+            // S20c: salvar cristaliza - decisoes viraram bytes no arquivo.
+            _armazemS20c.LimparTudo();
             await OpenFileAsync(outputPath);
 
             // Selo de verificacao (S13, tarefa 5). A afirmacao e sobre a
