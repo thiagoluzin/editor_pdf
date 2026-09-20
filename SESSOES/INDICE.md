@@ -317,6 +317,14 @@ escapavam do gate de positivo do parser (`NaN <= 0` é `false`), corrigido com
 `IsFinite` no mesmo gate + teste novo (`6591bc8`); filtro `S20dParser` 9/9.
 Pendência da S17 resolvida no mesmo turno (`d754ab3`: teto absoluto → invariante
 de escala com referência de 50 páginas na mesma execução; filtro Split 83/83).
+**S20e executada e revisada** no mesmo turno (pendência "Edit síncrono" da S20):
+`PreverAsync` na sessão (worker roda o Edit sobre cópia, adoção guardada na
+thread da UI) + `AsyncRelayCommand` com cancelamento e adoção exclusiva na VM
+(`a33da8d`); a revisão (`REVISAO_S20e.md`, modo rápido §6b — `APROVADO COM
+CORREÇÃO APLICADA`) achou R1 (guarda de adoção cego ao Prever sincrono →
+corrupção de decisão; corrigido com a época da sessão e ponto único de
+instalação) e R5 (cópia lendo bitmap da sessão dentro do `Task.Run` → crash
+0xC0000005; cópia tomada sincronamente) — `b9eb58f`, suíte **1423/1423**.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
