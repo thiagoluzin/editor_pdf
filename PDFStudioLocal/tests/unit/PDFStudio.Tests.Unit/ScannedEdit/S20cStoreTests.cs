@@ -212,4 +212,28 @@ public sealed class S20cStoreTests
         Assert.Empty(store.Paginas);
         Assert.False(store.TemDecisoes);
     }
+
+    [Fact]
+    public void XObjectCompartilhado_ContagemNoPatch_EConfirmacaoPropagaAllowShared()
+    {
+        // Pendência 2 da S20c: a contagem de desenhos medida no registro tem de
+        // chegar ao patch (é o que a UI consulta para perguntar) e a
+        // confirmação propaga allowShared — sem ela, o writer recusa com
+        // motivo (IncrementalPatchWriter); com ela, a troca vale para todas as
+        // páginas que desenham a mesma imagem.
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var store = new ScannedEditStore();
+        var regiao = RegistrarPagina(store, 0, scan, "p0/o0", sharedCount: 3);
+        store.AdicionarDecisao(0, new ScannedEditDecision(regiao, "R$ 750,00", ScannedEditOptions.Default));
+
+        var semConfirmacao = store.MontarPatches((_, _) => Copiar(scan));
+        var patch = Assert.Single(semConfirmacao);
+        Assert.Equal(3, patch.SharedReferenceCount);
+        Assert.False(patch.AllowShared); // a UI pergunta antes de prosseguir
+
+        var comConfirmacao = store.MontarPatches(
+            (_, _) => Copiar(scan), allowShared: true);
+        var confirmado = Assert.Single(comConfirmacao);
+        Assert.True(confirmado.AllowShared);
+    }
 }

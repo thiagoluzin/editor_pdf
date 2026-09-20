@@ -616,6 +616,25 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ? _armazemS20c.MontarPatches((indice, escala) => _ocrDocumento.RenderPage(indice, escala, CancellationToken.None))
                 : [];
 
+            // S20c (pendência 2): a contagem de desenhos é medida no registro e
+            // propagada no patch (AllowShared falso por padrão) — se alguma
+            // região editada cai num XObject desenhado mais de uma vez, gravar
+            // mudaria TODAS as páginas que o compartilham. Mesma invariante do
+            // portão do writer (IncrementalPatchWriter, confirmação S14b):
+            // recusar primeiro, prosseguir só com confirmação explícita.
+            if (patchesS20c.Any(p => p.SharedReferenceCount > 1 && !p.AllowShared))
+            {
+                if (!ConfirmarTrocaDeImagemCompartilhada(patchesS20c))
+                {
+                    return;
+                }
+                // Confirmou: remonta com allowShared — a pergunta aconteceu ANTES
+                // de fechar o viewer e de qualquer gravação.
+                patchesS20c = _armazemS20c.MontarPatches(
+                    (indice, escala) => _ocrDocumento!.RenderPage(indice, escala, CancellationToken.None),
+                    allowShared: true);
+            }
+
             // Fechar os leitores ANTES de gravar: o Pdfium mantem o arquivo
             // aberto por caminho enquanto o documento esta na tela, e o
             // vive (medido na S20b com probe externo sobre o caminho real, app
@@ -1386,6 +1405,36 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // Confirmou uma vez para ESTE documento. Reabrir zera (ver
         // OpenFileAsync), então confirmar aqui não vira licença permanente.
         _assinaturaConfirmada = true;
+        return true;
+    }
+
+    /// <summary>
+    /// S20c (pendência 2): confirmação para região editada sobre XObject
+    /// compartilhado — a mesma invariante do portão do
+    /// <see cref="PDFStudio.Core.Editing.IncrementalPatchWriter"/>, mas na
+    /// interface: antes de fechar o viewer e gravar, pergunta se a troca deve
+    /// valer para todas as páginas que desenham a mesma imagem.
+    /// </summary>
+    /// <param name="patchesS20c">Patches já montados a partir do armazém (com
+    /// <c>AllowShared</c> falso) — usados aqui só para medir o maior fator de
+    /// compartilhamento; a remontagem com a confirmação fica no chamador.</param>
+    /// <returns>Verdadeiro quando a gravação pode seguir (com os patches
+    /// possivelmente remontados).</returns>
+    private bool ConfirmarTrocaDeImagemCompartilhada(IReadOnlyList<ScannedEditPatch> patchesS20c)
+    {
+        var quantas = patchesS20c.Where(p => p.SharedReferenceCount > 1).Max(p => p.SharedReferenceCount);
+        var resposta = MessageBox.Show(
+            $"Uma região editada cai numa imagem desenhada {quantas} vezes no documento (página duplicada): " +
+            "gravar a região aqui mudaria também a outra página.\n\nAplicar em todas as páginas?",
+            "Imagem compartilhada entre páginas",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        if (resposta != MessageBoxResult.Yes)
+        {
+            StatusText = "Gravação cancelada: imagem compartilhada entre páginas";
+            return false;
+        }
         return true;
     }
 
