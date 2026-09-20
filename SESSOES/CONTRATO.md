@@ -97,9 +97,43 @@ funciona direto. Se mesmo com o helper o restore falhar, registre em
    não é durável. O que o commit afirma (N âncoras, N mortas, md5 da restauração)
    tem de estar escrito no `.md` da sessão, que é versionado.
 
+## 6b. Modo rápido — cadência de verificação e custo (adotado 2026-09-19)
+
+Medido na janela da S27a: quase metade do custo foi **re-trabalho** (reinícios
+de sessão, refação por erro de execução, re-execuções de verificação já verde)
+— não rigor. Estas regras atacam o re-trabalho **sem cortar as provas que pegam
+defeito**: suíte completa no fim, leg de mutação, evidência visual nas sessões
+de UI e oráculos de byte-identity continuam obrigatórios.
+
+1. **Um ciclo de verificação completo por janela.** Durante o desenvolvimento,
+   rode apenas o filtro da sessão. Suíte completa + build `-warnaserror` + leg
+   de mutação rodam **uma vez, no fim** — e são esses números que o documento
+   da sessão registra. Não re-execute leg nem suíte "para conferir o que já
+   está verde"; re-medida só existe quando algo mudou depois da medição.
+2. **Doc enxuto nas sessões de correção/extensão** (as de sufixo "a"/"b"):
+   por que existe, o que foi entregue, verificação com as contagens medidas
+   (regra 7) e pendências — nada mais. Análises longas moram nos docs de
+   revisão. Sessões do plano (tamanho G, risco ALTO) mantêm o formato completo
+   com o terreno medido antes das armadilhas.
+3. **Commit a cada marco estável.** Em sessão longa, commite quando código +
+   testes da sessão estão verdes (o marco é o ponto recuperável): queda de
+   conexão, reinício da janela ou um checkout errado **não pode apagar
+   trabalho** — medido na S27a, onde um `git checkout` apagou a entrega não
+   commitada e a recuperação custou mais que o commit custaria. O commit final
+   da sessão (item 7) continua sendo o que fecha a janela.
+4. **Uma atualização de registros por janela.** `INDICE`/`MAPA_ESTADO`/
+   `PENDENCIAS` são atualizados uma única vez, no fim — nunca a cada passo.
+5. **Backup antes de operação destrutiva.** Antes de `git checkout`,
+   restauração de mutante ou regeneração de arquivo em edição, o estado do
+   trabalho vai para fora do alvo (ex.: `artifacts/`). "Está salvo" é
+   propriedade do commit, não da memória da janela.
+
 ## 7. Commits
 
 - Um commit por sessão: `git commit -m "S07: PdfAnalyzer — extração de objetos"`.
+- Emenda do modo rápido (6b.3): em sessão longa, **commits de marco** são
+  permitidos e esperados; o commit final segue o padrão `SXX: ...` e é o que
+  a contabilidade da casa registra.
 - Nunca commitar: `bin/`, `obj/`, `native/`, `models/`, `workspace/`, `.vs/`.
 - O `git status` deve ficar limpo ao final (sem arquivos esquecidos).
 

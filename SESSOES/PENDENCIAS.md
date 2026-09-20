@@ -2880,3 +2880,21 @@ o contrato no doc da S27 foi reconciliado com a API entregue
 (`DecidirAsync`/`PageTriageDecision`). O item 3 segue em pé: a API real nunca
 foi consultada e a latência do Jev segue não medida (R5) — depende de
 `TYPESAFE_API_KEY`.
+
+## S20b (R1 da revisão) — a escala do raster OCR vem da LARGURA
+
+`OcrRasterPlan.EscalaPara(amostras, larguraPt)` deriva a escala do render de OCR
+pela **largura** da página. Para uma grade proporcional isso é correto; o caso
+não coberto é o **scan cuja imagem é mais larga que a página** (fileira preta
+capturada além do crop): o render na escala da largura fica mais **alto** que a
+grade da imagem e o plano recusa por estouro de altura — quando a escala que
+casa a **altura** produziria uma imagem mais estreita que a grade (que também
+recusa, mas por outro motivo). Para grades não proporcionais a recusa é correta
+e barata. **Consequência para a S20c:** páginas com scan de fileira além do crop
+não chegam ao painel de regiões — o OCR recusa antes, com motivo. Se a S20c
+quiser aceitar esses casos, é o `OcrRasterPlan` que muda (casar altura), não o
+painel.
+
+**Registrada em 2026-09-19 a pedido da `REVISAO_S20b.md` (R1); nada a fazer na
+S20c a menos que o painel precise aceitar esses scans.**
+

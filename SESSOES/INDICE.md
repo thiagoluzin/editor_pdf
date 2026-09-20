@@ -292,7 +292,9 @@ leg `s20b` re-executado: 19/19). **S27a executada**
 (`S27a_Triagem_Transporte.md` — R1–R4 da revisão da S27 resolvidas; leg `s27a`
 **13/13 PEGA**). **Dívida de revisão zerada** — a S26 só deve a
 verificação do instalador em máquina limpa. Próxima sessão nomeada: **S20c**
-(edição de região em página escaneada); especificação ainda não endurecida.
+(edição de região em página escaneada) — **especificação endurecida**
+(`S20c_Edicao_Regiao_UI.md`, 2026-09-19, com terreno medido no código e 10
+armadilhas com teste), **não executada**.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
