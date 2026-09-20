@@ -3002,7 +3002,18 @@ saturado, a partida do PowerShell pode estourar o teto ou morrer na escrita —
 a asserção do teste de exit aceita os três motivos explícitos de fallback e a
 invariante que mata o U13 é o `Source` (nenhum voto do Jev após falha de
 transporte). **Revisada em modo rápido** (`REVISAO_S27a.md`,
-`APROVADO SEM RESSALVAS`, 2026-09-19) antes de abrir a S20c.
+`APROVADO SEM RESSALVAS`, 2026-09-19) antes de abrir a S20c. **Re-medida do
+maior leg com o build escopado** (`s26`, W01–W22, 2026-09-19, mesma máquina,
+fatias cronometradas): **22/22 PEGA**, restauração idêntica, loop de ~8,1 min
+(~22 s/mutante), verificação final 1407/1407 — com correção honesta: na rodada
+original **W10 não compilou** (o "22/22" então registrado era 21 PEGA + 1
+inválida); hoje a mesma mutação compila e morre por 5 testes. **Economia real
+(A/B pareado W01/W05/W06):** escopado 25,9 s vs solution 28,7 s por mutante —
+**−10% em árvore quente (~1 min por rodada)**, bem menos que o **−52%** do A/B
+de origem (10 s vs 21 s no `s27a`), que refletia um estado de build menos
+quente — o valor dominante do escopado segue estrutural (grafo = o que o teste
+carrega, bin coerente com o fonte mutado, imune a quebra alheia de App/XAML).
+Detalhes na seção nova do doc da S26.
 
 ### Estado vivo
 
