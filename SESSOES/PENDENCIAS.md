@@ -2906,6 +2906,11 @@ S20c a menos que o painel precise aceitar esses scans.**
    `ScannedEditOptions.Default` — faltam os campos na tela. Quando forem
    adicionados, a armadilha 10 da spec (cultura invariante na fronteira)
    volta a valer: nenhum número pode viajar como texto formatado.
+   *Nota da revisão (2026-09-20): a mesma tela é o lugar natural para a
+   recusa de edição identidade — Prever/Aplicar com `NovoTexto ==
+   CurrentText` hoje aplica uma decisão sem efeito (o mecanismo funciona,
+   gravou decisão inútil na evidência UIA); avisar ou desabilitar o Aplicar
+   nesse caso.*
 2. **Diálogo de confirmação para XObject compartilhado.** A contagem é medida
    no registro (`EditPlanBuilder.SharedReferenceCount`) e o save chama
    `MontarPatches` com o padrão `allowShared: false` — o writer recusa com

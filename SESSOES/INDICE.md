@@ -296,7 +296,10 @@ verificação do instalador em máquina limpa. **S20c executada**
 (`S20c_Edicao_Regiao_UI.md`, 2026-09-19 — painel de regiões com preview a 400%
 e aplicar/desfazer fechando a Fase 5 pela janela; leg `s20c` **13/13 PEGA**;
 suíte **1407/1407**; o que ficou fora do escopo está registrado no doc).
-Próximo passo pela cadência: **revisão da S20c** antes de abrir nova janela.
+**S20c revisada** em 2026-09-20 (`REVISAO_S20c.md`, modo rápido §6b —
+`APROVADO COM CORREÇÃO APLICADA`: R1 vazamento dos previews promovidos no
+Prever pós-Aplicar, corrigido no `dc5c8e5` com teste assassino; filtro S20c
+**22/22** pós-fix). Dívida de revisão **zerada**.
 
 Resumo anterior (2026-09-17): **31 de 36** sessões concluídas (S01–S14 + S03a + S11b +
 S11c + S11d + S12b + S14b + S14c + S14d + S15 + S16 + S17 + S18 + S19 + **S19a** +
