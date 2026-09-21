@@ -50,6 +50,14 @@ instalado por você, sem nada deste projeto. Anotar a versão do Windows.
 
 - [ ] Verificar o hash do instalador copiado (igual ao anotado no passo 1).
 - [ ] Rodar o `PDFStudioLocal-Setup.exe` como usuário normal (sem admin).
+- [ ] **Não usar `/VERYSILENT`** (medido em 2026-09-21, na máquina de
+      desenvolvimento): com as flags de silêncio o setup **abre o assistente
+      mesmo assim** e termina num processo `.tmp` **elevado** que não pode ser
+      encerrado sem admin — e a instalação **não acontece** (o diretório fica com
+      os arquivos antigos, `PDFStudio.App.dll` com hash anterior, e nenhum log é
+      escrito apesar de `/LOG=`). Três tentativas silenciosas, três vezes o mesmo
+      resultado; o modo silencioso só saiu do ciclo quando os processos pendurados
+      foram encerrados. Use o **assistente**, que é o caminho exercitado.
 - [ ] Conferir no assistente: idioma único pt-BR (sem tela de idioma — ShowLanguageDialog=no),
       destino padrão `{localappdata}\Programs\PDFStudioLocal`,
       tarefa "atalho na área de trabalho" **desmarcada por padrão** (Flags: unchecked).
@@ -90,6 +98,21 @@ instalado por você, sem nada deste projeto. Anotar a versão do Windows.
       limpa") e o `MAPA_ESTADO.md` — a dívida de entrega fecha com este registro.
 - [ ] Se algo falhar: registrar o passo exato, a mensagem, e NÃO consertar por
       cima da evidência — abrir a sessão de correção com o fato medido.
+
+## Armadilhas JÁ MEDIDAS (para não perder tempo na máquina limpa)
+
+1. **O assistente do Inno NÃO é uma janela `#32770`.** A classe é **`TWizardForm`**
+   e a janela pertence a um **processo filho** (`PDFStudioLocal-Setup.tmp`), não ao
+   `PDFStudioLocal-Setup.exe` que se lança — procurar por `#32770` ou pelo `pid`
+   do processo lançado devolve "janela não apareceu" com o assistente na tela.
+   Medido com `EnumWindows` + `AutomationElement.FromHandle`.
+2. **Processos do assistente ficam elevados.** Quando o setup reinicia elevado,
+   `taskkill /F` responde **"Acesso negado"** e o UIA do assistente só enxerga a
+   janela de topo (0 botões, 0 textos — UIPI). Ou seja: um assistente aberto e
+   esquecido **trava as tentativas seguintes** (o setup novo sai com código 2
+   porque já existe instância) e só o usuário o fecha.
+3. **O `+` do carregador é o `.tmp`.** O `PDFStudioLocal-Setup.exe` extrai e
+   relança; o que se vê na barra de tarefas é o `.tmp`.
 
 ## Riscos conhecidos a observar (não são defeitos comprovados)
 

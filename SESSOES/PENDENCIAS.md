@@ -3122,3 +3122,55 @@ controles de edicao 6 -> 7) e o texto digitado e aceito ("Texto editado: \"...\"
 desta rodada foram de *alcance*, nao de motor — uma funcionalidade construida,
 testada e **inalcancavel**. O teste de unidade nunca vai pegar isso; o que pega e
 abrir o arquivo do usuario e tentar fazer o que ele tentou fazer.
+
+---
+
+## S26 — o instalador NAO instala em modo silencioso (e eleva sem precisar) — ABERTA
+
+**Medido em 2026-09-21**, na tentativa de reinstalar pela linha de comando:
+
+- `PDFStudioLocal-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=...`
+  **abre o assistente de qualquer jeito** (janela `TWizardForm`, "PDFStudioLocal
+  versao 1.0.0 - Instalador"), em um **processo filho `PDFStudioLocal-Setup.tmp`
+  elevado** (o `PDFStudioLocal-Setup.exe` que se lanca e so o carregador, que
+  extrai e relanca). Rodou por mais de 7 minutos sem instalar nada.
+- **O resultado e medido no diretorio**: `PDFStudio.App.dll` continuou com o hash
+  do build anterior e o `PDFStudio.Office.dll` (novo) nunca apareceu. **Nenhum
+  log foi escrito**, apesar do `/LOG=`.
+- **Tres lancamentos silenciosos, tres vezes o mesmo**: o primeiro ficou vivo
+  130 s e nao instalou; os seguintes sairam na hora com **codigo 2** (abortado
+  antes de comecar) porque o assistente anterior continuava vivo — o setup tem
+  exclusao mutua.
+- **Os processos do assistente nao podem ser encerrados sem admin**: `taskkill
+  /F` responde "Acesso negado" para eles, e o UIA de um processo sem elevacao so
+  enxerga a janela de topo (0 botoes, 0 textos — UIPI). Ou seja: um assistente
+  esquecido aberto **trava as tentativas seguintes e nao ha como fecha-lo por
+  script**.
+- **Contradiz a promessa declarada no proprio `setup.iss`** ("instala em
+  %LOCALAPPDATA%\Programs, SEM privilegio de administrador;
+  `PrivilegesRequired=lowest`"). O setup termina elevado. O suspeito direto e
+  `PrivilegesRequiredOverridesAllowed=dialog`: e a diretiva que faz o Inno querer
+  escolher o modo de instalacao (e reiniciar elevado para o oferecer).
+
+**O que NAO ficou resolvido por isso:** a reinstalacao pela linha de comando e a
+verificacao silenciosa do checklist. Para desbloquear a maquina do usuario, a
+versao nova foi **copiada sobre a pasta instalada exatamente como a secao
+`[Files]` do setup faz** (`Source: {#PublishDir}\*; DestDir: {app}; Flags:
+ignoreversion recursesubdirs`), e o resultado foi conferido por hash:
+`PDFStudio.App.dll` instalado **identico** ao publicado (507 arquivos copiados,
+`PDFStudio.Office.dll`, `PDFStudio.LayoutEngine.dll` e
+`DocumentFormat.OpenXml.dll` presentes).
+
+**Proximo passo (janela curta, quando o assistente estiver fechado):** tirar
+`PrivilegesRequiredOverridesAllowed=dialog` — a instalacao e por usuario e nao
+precisa de escolha de modo —, recompilar e **medir** com `/VERYSILENT` numa
+maquina sem assistente pendurado. Se o silencioso passar a instalar sem elevar, a
+diretiva era a causa; se continuar elevando, o motivo e outro e o registro acima
+(medido) ja evita perder a proxima hora.
+
+**O que esta provado no app INSTALADO** (mesmo sem o setup ter rodado):
+`artifacts/uia_validar_instalado.ps1` abre o exe instalado com o laudo real e
+mede: janela WPF de verdade (classe `Window`, nao `#32770` de dialogo de erro),
+**zero Fatal** no log, o menu **Arquivo > Exportar para** presente com o item Word
+habilitado, e — com `Tab` selecionando um objeto — o botao **"Editar texto"**
+presente e habilitado, que abre o editor (controles de edicao 6 -> 7).
