@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using PDFStudio.App.Services;
 using PDFStudio.App.ViewModels;
 using PDFStudio.Analysis;
+using PDFStudio.Office;
 using PDFStudio.Compression;
 using PDFStudio.Core;
 using PDFStudio.Core.Editing;
@@ -138,6 +139,15 @@ public partial class App : Application
         services.AddTransient<CompressionWindow>();
 
         services.AddSingleton<IPdfDocumentService, PdfiumDocumentService>();
+
+        // Fase 6: a exportacao Office. Registrado por fabrica explicita pelos
+        // mesmos dois motivos do compressor: o pipeline tem parametros opcionais
+        // que o container resolveria sozinho (criando um SEGUNDO PdfiumDocumentService
+        // fora do container) e o analisador e criado por dentro — quem chama nao
+        // escolhe o motor. A instancia do `IPdfDocumentService` vem do container
+        // para que o handle do PDFium seja o mesmo caminho de todo mundo.
+        services.AddSingleton<IOfficeExportPipeline>(sp =>
+            new OfficeExportPipeline(documents: sp.GetRequiredService<IPdfDocumentService>()));
 
         // S16: o merge e uma operacao de producao (qpdf subprocesso), sem
         // estado por solicitacao — singleton. O view-model da janela e

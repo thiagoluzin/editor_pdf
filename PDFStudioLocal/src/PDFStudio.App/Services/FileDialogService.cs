@@ -1,6 +1,7 @@
 using System.IO;
 using Microsoft.Win32;
 using PDFStudio.Compression;
+using PDFStudio.Office;
 using PDFStudio.UI.Batch;
 using PDFStudio.UI.Compression;
 using PDFStudio.UI.Merge;
@@ -173,6 +174,54 @@ public sealed class FileDialogService
         };
 
         return dialog.ShowDialog() == true ? dialog.FolderName : null;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Fase 6: o destino do DOCX/XLSX/PPTX. A extensao, o filtro e o titulo saem
+    /// do formato pedido — o chamador nao escolhe o que o dialogo oferece, e por
+    /// isso o arquivo gravado nao pode sair com a extensao de outro formato.
+    /// </remarks>
+    public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath)
+    {
+        var (titulo, extensao, filtro) = format switch
+        {
+            OfficeExportFormat.Word =>
+                ("Exportar para Word", ".docx", "Documento do Word (*.docx)|*.docx"),
+
+            OfficeExportFormat.Excel =>
+                ("Exportar para Excel", ".xlsx", "Planilha do Excel (*.xlsx)|*.xlsx"),
+
+            OfficeExportFormat.PowerPoint =>
+                ("Exportar para PowerPoint", ".pptx", "Apresentacao do PowerPoint (*.pptx)|*.pptx"),
+
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(format), format, "formato de exportacao desconhecido."),
+        };
+
+        // Mesmo nome do PDF com a extensao nova: "nota-fiscal.pdf" vira
+        // "nota-fiscal.docx". Nome generico obrigaria o usuario a redigitar o que
+        // ele ja tinha escrito no arquivo de origem.
+        var nome = string.IsNullOrWhiteSpace(sourcePath)
+            ? "documento"
+            : Path.GetFileNameWithoutExtension(sourcePath);
+
+        var dialog = new SaveFileDialog
+        {
+            Title = titulo,
+            Filter = filtro,
+            DefaultExt = extensao,
+            AddExtension = true,
+            FileName = nome + extensao,
+        };
+
+        if (!string.IsNullOrWhiteSpace(sourcePath) &&
+            Path.GetDirectoryName(sourcePath) is { Length: > 0 } pasta)
+        {
+            dialog.InitialDirectory = pasta;
+        }
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
     /// <inheritdoc cref="ICompressionTargetPicker.EscolherDestino"/>

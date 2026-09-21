@@ -56,6 +56,12 @@
          perfil vira operacao de verdade (CompressionService), porque so o App
          conhece o Pdfium e o analisador. -->
     <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+    <!-- Fase 6: a exportacao Office. Sem esta referencia os tres exportadores
+         (DOCX, XLSX, PPTX) existiam no repositorio e nao eram alcancaveis pela
+         janela — nao havia nem item de menu para eles: o App simplesmente nao
+         conhecia o PDFStudio.Office. Aqui o pipeline entra como servico
+         (OfficeExportPipeline) e o menu "Arquivo > Exportar para" chama. -->
+    <ProjectReference Include="..\PDFStudio.Office\PDFStudio.Office.csproj" />
     <ProjectReference Include="..\PDFStudio.UI\PDFStudio.UI.csproj" />
   </ItemGroup>
 

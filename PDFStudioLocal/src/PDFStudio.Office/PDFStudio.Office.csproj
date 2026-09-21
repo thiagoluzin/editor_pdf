@@ -45,6 +45,13 @@
     <ProjectReference Include="..\PDFStudio.LayoutEngine\PDFStudio.LayoutEngine.csproj" />
     <ProjectReference Include="..\PDFStudio.Tables\PDFStudio.Tables.csproj" />
     <ProjectReference Include="..\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
+    <!-- Fase 6 (fiacao): o `OfficeExportPipeline` e quem transforma um CAMINHO de
+         PDF no arquivo Office. Para isso ele analisa o arquivo (PdfAnalyzer), e o
+         PdfAnalyzer mora no Analysis. A alternativa seria deixar a composicao no
+         App, e ai ela ficaria fora do alcance da suite (o projeto de testes nao
+         referencia o App) — que e exatamente como a exportacao passou a
+         existir sem janela nenhuma. -->
+    <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
   </ItemGroup>
 
 </Project>

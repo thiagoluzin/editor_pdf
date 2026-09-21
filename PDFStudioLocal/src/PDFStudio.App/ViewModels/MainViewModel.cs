@@ -9,6 +9,7 @@ using PDFStudio.Core.Editing;
 using PDFStudio.DocumentModel;
 using PDFStudio.Imaging;
 using PDFStudio.OCR;
+using PDFStudio.Office;
 using PDFStudio.Rendering;
 using PDFStudio.Security;
 using PDFStudio.ScannedEdit;
@@ -37,6 +38,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// S25: quem pede a senha ao usuário. Só é usado quando o arquivo exige.
     /// </summary>
     private readonly IPasswordPrompt _passwordPrompt;
+
+    /// <summary>
+    /// Fase 6: quem transforma o PDF em DOCX/XLSX/PPTX. A composição inteira
+    /// (analisar, montar o layout, gravar) vive no motor — aqui só se escolhe o
+    /// destino e se conta o que aconteceu.
+    /// </summary>
+    private readonly IOfficeExportPipeline _officeExport;
 
     /// <summary>
     /// S25: o que a detecção disse sobre o documento aberto. Nulo até abrir algo.
@@ -153,17 +161,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IFileDialogService fileDialog,
         IImageFileDialogs imageDialogs,
         IPasswordPrompt passwordPrompt,
+        IOfficeExportPipeline officeExport,
         IPageTriageService? triagem = null)
     {
         ArgumentNullException.ThrowIfNull(documentService);
         ArgumentNullException.ThrowIfNull(fileDialog);
         ArgumentNullException.ThrowIfNull(imageDialogs);
         ArgumentNullException.ThrowIfNull(passwordPrompt);
+        ArgumentNullException.ThrowIfNull(officeExport);
 
         _documentService = documentService;
         _fileDialog = fileDialog;
         _imageDialogs = imageDialogs;
         _passwordPrompt = passwordPrompt;
+        _officeExport = officeExport;
 
         // S27: sem servico injetado, triagem offline pura (Jev desativado).
         _triagem = triagem ?? new PageTriageService(JevOptions.Desativado);
@@ -248,6 +259,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SaveCommand = new AsyncRelayCommand(SaveAsync, () => HasUnsavedEdits);
         SaveAsCommand = new AsyncRelayCommand(SaveAsAsync, () => HasUnsavedEdits);
 
+        // Fase 6: exportacao Office. Depende do documento aberto (o PDF que
+        // esta na tela e o que vai ser lido do disco), e nao da analise ter
+        // chegado: o pipeline analisa o arquivo por conta propria, entao o item
+        // de menu nao tem por que esperar a classificacao.
+        ExportWordCommand = new AsyncRelayCommand(
+            () => ExportarOfficeAsync(OfficeExportFormat.Word), CanExportOffice);
+        ExportExcelCommand = new AsyncRelayCommand(
+            () => ExportarOfficeAsync(OfficeExportFormat.Excel), CanExportOffice);
+        ExportPowerPointCommand = new AsyncRelayCommand(
+            () => ExportarOfficeAsync(OfficeExportFormat.PowerPoint), CanExportOffice);
+
         // S20b: o OCR da pagina. CanExecute consulta o QUE FOI MEDIDO na
         // abertura (armadilha 2): sem modelos, o item fica desabilitado e o
         // tooltip diz onde se procurou — o item não some.
@@ -327,6 +349,113 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         await WriteAndReloadAsync(_viewer.FilePath, _viewer.FilePath, plans);
     }
+
+    /// <summary>
+    /// Fase 6: exporta o documento aberto para o formato Office escolhido.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Quem exporta e o arquivo em disco.</b> O pipeline le o PDF pelo
+    /// caminho; edicao ainda nao salva nao esta nele. Como isso nao e obvio para
+    /// quem acabou de editar uma regiao, a pergunta vem <b>antes</b> do dialogo
+    /// de destino: gravar um DOCX que ignora o trabalho do usuario sem avisar
+    /// seria trocar trabalho por silencio.
+    /// </para>
+    /// <para>
+    /// <b>A recusa e mostrada, nao engolida.</b> O Excel sem tabela nao grava
+    /// arquivo nenhum e devolve o motivo; sem esta caixa o usuario acharia que o
+    /// arquivo foi para algum lugar.
+    /// </para>
+    /// </remarks>
+    private async Task ExportarOfficeAsync(OfficeExportFormat format)
+    {
+        if (_viewer is null || IsBusy)
+        {
+            return;
+        }
+
+        var nome = NomeDoFormato(format);
+        var origem = _viewer.FilePath;
+
+        if (HasUnsavedEdits &&
+            MessageBox.Show(
+                $"Ha edicoes ainda nao salvas. A exportacao para {nome} le o arquivo em disco " +
+                "e elas NAO entram.\n\nSalvar antes de exportar?",
+                "PDF Studio Local",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            await SaveAsync();
+        }
+
+        var destino = _fileDialog.SaveOfficeAs(format, origem);
+        if (string.IsNullOrEmpty(destino))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        StatusText = $"Exportando para {nome}...";
+
+        try
+        {
+            // Fora da thread da interface: a analise e a gravacao levam segundos
+            // num documento grande, e o pipeline nao toca em nada da tela.
+            var resultado = await Task.Run(() => _officeExport.Export(origem, format, destino))
+                .ConfigureAwait(true);
+
+            if (!resultado.Success)
+            {
+                StatusText = $"Exportacao para {nome} recusada";
+                MessageBox.Show(
+                    $"Nada foi gravado.\n\n{resultado.Refusal ?? "o motor nao produziu arquivo"}",
+                    "PDF Studio Local",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            var arquivo = Path.GetFileName(resultado.OutputPath);
+            StatusText = resultado.FidelityPageCount > 0
+                ? $"Exportado para {nome}: {arquivo} ({resultado.FidelityPageCount} pagina(s) como imagem)"
+                : $"Exportado para {nome}: {arquivo}";
+
+            // Aviso so quando ha o que avisar: uma caixa de sucesso em toda
+            // exportacao viraria ruido e seria fechada sem leitura.
+            if (resultado.Warnings.Count > 0)
+            {
+                MessageBox.Show(
+                    $"Arquivo gravado: {resultado.OutputPath}\n\nAvisos do motor:\n\n" +
+                    string.Join("\n", resultado.Warnings),
+                    "PDF Studio Local",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao exportar {Arquivo} para {Formato}.", origem, nome);
+            StatusText = $"Falha ao exportar para {nome}";
+            MessageBox.Show(
+                $"Nao foi possivel exportar para {nome}:\n\n{ex.Message}",
+                "PDF Studio Local",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Como o formato se chama para quem esta lendo a tela.</summary>
+    private static string NomeDoFormato(OfficeExportFormat format) => format switch
+    {
+        OfficeExportFormat.Word => "Word",
+        OfficeExportFormat.Excel => "Excel",
+        OfficeExportFormat.PowerPoint => "PowerPoint",
+        _ => "Office",
+    };
 
     /// <summary>Grava as edicoes em um novo arquivo e reabre-o.</summary>
     private async Task SaveAsAsync()
@@ -786,6 +915,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
     public bool HasUnsavedEdits => _viewer?.HasUnsavedEdits == true;
+
+    // ------------------------------------------------- Fase 6: exportacao ----
+
+    /// <summary>Exporta o documento aberto para DOCX (Word).</summary>
+    public IAsyncRelayCommand ExportWordCommand { get; }
+
+    /// <summary>Exporta as tabelas do documento aberto para XLSX (Excel).</summary>
+    public IAsyncRelayCommand ExportExcelCommand { get; }
+
+    /// <summary>Exporta o documento aberto para PPTX (PowerPoint).</summary>
+    public IAsyncRelayCommand ExportPowerPointCommand { get; }
+
+    /// <summary>
+    /// Ha documento aberto para exportar.
+    /// </summary>
+    /// <remarks>
+    /// <b>A analise nao entra no portao, de proposito.</b> O pipeline analisa o
+    /// arquivo em disco por conta propria (ver <see cref="IOfficeExportPipeline"/>),
+    /// entao esperar a classificacao da tela so atrasaria o item — que era o
+    /// defeito do portao do "Comprimir...", onde a estimativa depende do modelo.
+    /// </remarks>
+    private bool CanExportOffice() => _viewer is not null;
 
     /// <summary>Ctrl+R? Nao: a S20b nao pede atalho — item de menu com tooltip.</summary>
     public IAsyncRelayCommand OcrPageCommand { get; }

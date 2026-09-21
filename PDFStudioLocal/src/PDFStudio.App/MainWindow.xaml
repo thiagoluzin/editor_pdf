@@ -42,6 +42,24 @@
                 <MenuItem Header="Salvar" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
                 <MenuItem Header="Salvar como..." Command="{Binding SaveAsCommand}" />
                 <Separator />
+                <!-- Fase 6: a exportacao Office. O motor (LayoutEngine +
+                     WordExporter/ExcelExporter/PowerPointExporter) existe desde a
+                     S21/S22/S23 e nao tinha porta de entrada na janela — este
+                     submenu e a fiacao. Cada item diz o que sai: o usuario
+                     precisa saber que o Excel leva SO as tabelas antes de
+                     escolher o formato. -->
+                <MenuItem Header="Exportar para">
+                    <MenuItem Header="Word (.docx)..."
+                              Command="{Binding ExportWordCommand}"
+                              ToolTip="Le o PDF aberto e grava um DOCX com texto, tabelas e imagens editaveis no Word" />
+                    <MenuItem Header="Excel (.xlsx) - tabelas..."
+                              Command="{Binding ExportExcelCommand}"
+                              ToolTip="Grava um XLSX com as tabelas detectadas no PDF, com celula tipada (numero e numero). Sem tabela, nenhum arquivo e gravado." />
+                    <MenuItem Header="PowerPoint (.pptx)..."
+                              Command="{Binding ExportPowerPointCommand}"
+                              ToolTip="Grava um PPTX com uma pagina do PDF por slide" />
+                </MenuItem>
+                <Separator />
                 <MenuItem Header="Sair" InputGestureText="Alt+F4" Click="OnExitClick" />
             </MenuItem>
             <MenuItem Header="Editar" IsEnabled="False">

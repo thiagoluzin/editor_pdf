@@ -527,6 +527,14 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 _pagesNeedingOverlay.UnionWith(_pagesWithObjectOverlays);
                 MarkVisiblePagesDirty();
                 RefreshOverlays();
+
+                // A analise acabou de chegar. Se o usuario JA tinha ligado o modo
+                // edicao (e recebido o "aguarde um instante"), a mensagem sai
+                // agora — senao ela ficaria na barra descrevendo um passado.
+                if (_isEditMode)
+                {
+                    AvisarSobreEdicaoDoObjeto();
+                }
             }
         }
     }
@@ -582,7 +590,54 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             _pagesNeedingOverlay.UnionWith(_pagesWithObjectOverlays);
             MarkVisiblePagesDirty();
             RefreshOverlays();
+
+            if (value)
+            {
+                AvisarSobreEdicaoDoObjeto();
+            }
         }
+    }
+
+    /// <summary>
+    /// Explica, na barra de status, por que um clique pode nao abrir nada.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>O silencio era o defeito.</b> Num PDF escaneado nao existe objeto de
+    /// texto no conteudo: o modo "Editar PDF" liga, o usuario clica num campo e
+    /// <i>nada</i> acontece — sem uma linha de explicacao em lugar nenhum. A
+    /// pagina escaneada se edita pelo painel de regioes (<c>F9</c>) ou pelo OCR,
+    /// e o usuario nao tem como adivinhar isso pela tela.
+    /// </para>
+    /// <para>
+    /// A mesma cortesia vale para a analise em andamento: ela roda em segundo
+    /// plano, e ate ela chegar o clique tambem nao responde. Dizer "aguarde um
+    /// instante" e melhor que deixar concluir que o programa esta quebrado.
+    /// </para>
+    /// </remarks>
+    private void AvisarSobreEdicaoDoObjeto()
+    {
+        var pagina = CurrentPage - 1;
+
+        if (_objectProvider?.GetPageModel(pagina) is not { } modelo)
+        {
+            EditMessage =
+                "A analise desta pagina ainda nao chegou — aguarde um instante e clique de novo.";
+            return;
+        }
+
+        // O que decide e o texto VISIVEL, nao a existencia de blocos: uma pagina
+        // escaneada depois do OCR tem a camada invisivel (Tr 3) e `HasText` seria
+        // verdadeiro — mas nada aqui pode ser editado no lugar, porque o que esta
+        // na folha e tinta, nao texto. Quem edita scan e o painel de regioes.
+        EditMessage = modelo.VisibleTextCount == 0
+            ? modelo.InvisibleTextCount > 0
+                ? "Esta pagina e uma imagem escaneada: o texto que o OCR gravou e invisivel e " +
+                  "nao se edita no lugar. Use Regioes da pagina escaneada (F9)."
+                : "Esta pagina nao tem texto vetorial para editar (pagina escaneada). " +
+                  "Rode o OCR (Documento > Reconhecer texto da pagina) ou use " +
+                  "Regioes da pagina escaneada (F9)."
+            : null;
     }
 
     /// <summary>Objeto selecionado no inspetor, ou <c>null</c>.</summary>
@@ -1887,6 +1942,16 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 // acabou de ser ligado.
                 IsImageInsertMode = false;
                 ClearObjectSelection();
+
+                // A analise pode nao ter chegado: sem ela o arrasto nao desenha
+                // caixa nenhuma, e ate agora isso era silencioso.
+                if (!CanInspectObjects)
+                {
+                    EditMessage =
+                        "A analise desta pagina ainda nao chegou — aguarde um instante " +
+                        "e arraste a caixa de novo.";
+                }
+
                 return;
             }
 
@@ -1927,6 +1992,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     {
         if (!CanInsertText || _objectProvider?.GetPageModel(pageIndex) is null)
         {
+            // O arrasto nao comecou: dizer por que, em vez de deixar o usuario
+            // repetir o gesto achando que errou o movimento.
+            EditMessage = CanInsertText
+                ? "A analise desta pagina ainda nao chegou — aguarde um instante e arraste de novo."
+                : "Ligue \"Inserir texto\" na barra de ferramentas antes de arrastar a caixa.";
+
             return false;
         }
 
