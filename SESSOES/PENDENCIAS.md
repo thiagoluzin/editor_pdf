@@ -3232,3 +3232,80 @@ mede: janela WPF de verdade (classe `Window`, nao `#32770` de dialogo de erro),
 **zero Fatal** no log, o menu **Arquivo > Exportar para** presente com o item Word
 habilitado, e — com `Tab` selecionando um objeto — o botao **"Editar texto"**
 presente e habilitado, que abre o editor (controles de edicao 6 -> 7).
+
+---
+
+## S26 (achado no laudo do usuario, 2026-09-21) — PDF com /ObjStm nao salva, e a mensagem mandava rodar uma flag que nao existe
+
+**O que:** o laudo real do usuario (`MODELO_Laudo_Caracterizador.pdf`) tem objetos
+comprimidos (`/Type/ObjStm`). O `IncrementalPatchWriter` recusa gravar esses
+arquivos (guard correto do S12: ele nao reescreve dentro de object streams). O
+efeito **medido** no app instalado, com o fluxo completo:
+
+- a edicao funciona normalmente e a barra diz "Texto editado: ... use Salvar
+  (Ctrl+S) para gravar no arquivo";
+- o `Ctrl+S` **nao grava nada**: abre um **dialogo modal** de recusa — ou seja, a
+  recusa aparece so no fim do caminho, depois de o usuario ter feito o trabalho —
+  e a barra fica em "Salvando..." enquanto o dialogo espera o OK;
+- o log registra `[WRN] PDF fora do MVP de gravacao: ... NotSupportedException:
+  PDF com /ObjStm (objetos comprimidos)`.
+
+**A mensagem estava errada.** Ela mandava "Reabra com `qpdf --decode=ObjStm`
+(S16)", e essa flag **nao existe**: medido no qpdf 12.4.1 que o aplicativo
+embarca (`qpdf --decode=ObjStm` -> `qpdf: unrecognized argument --decode=ObjStm`).
+O comando certo foi medido: **`qpdf --object-streams=disable entrada.pdf
+saida.pdf`** — assim o arquivo decodificado salva normalmente (474 456 ->
+574 089 bytes com a edicao e o bloco novo). Corrigido em
+`IncrementalPatchWriter.RejectUnsupportedFeatures`.
+
+**O que falta (proximo passo natural):** o aplicativo ja embarca o qpdf e ja tem
+`QpdfTool` — a decodificacao podia ser oferecida pela janela (um "preparar para
+editar" no dialogo de recusa, ou uma opcao no Abrir), em vez de depender de linha
+de comando. Enquanto isso, a recusa acontece no Save; seria melhor no Abrir.
+
+**Licao:** um guard honesto no motor vira armadilha quando a janela so o mostra no
+fim do caminho e com uma instrucao que nao funciona. O teste que pega isso nao e
+de unidade: e abrir o arquivo do usuario e tentar fazer o que ele tentou.
+
+## Fluxo completo no app INSTALADO (editar + inserir + salvar) — medido com o PDFium, 2026-09-21
+
+**O que ficou provado**, contra o laudo real (decodificado com
+`--object-streams=disable`, porque o original nao salva — entrada acima):
+
+1. **Editar um campo:** o clique seleciona `p0/t1` (conferido pelo id no inspetor
+   E pelo texto no painel), o botao "Editar texto" abre o editor, digitar + Enter
+   substitui o texto — a barra confirma "Texto editado: ...".
+2. **Inserir texto novo numa area em branco:** arrasto de **222,2 x 30,6 pt** (a
+   propria barra informa a caixa), digitar + Enter, "Aplicar bloco" ->
+   "Inserido p0/new1 - bloco novo em 1 linha(s) ... (use Salvar para gravar)".
+3. **Salvar:** `Ctrl+S` -> o arquivo muda em disco.
+4. **Conferencia com o proprio PDFium** (ferramenta nova, `tools/pdfium-probe.py`):
+   - `laudo revisado 2026` = 1 e `bloco novo 456` = 1 no arquivo gravado;
+   - `LAUDO CARACTERIZADOR DE DEFICIENCIA` = **0** (o texto original sumiu);
+   - na zona em branco planejada (22,580 210x30 pt): tinta **0 px antes -> 1124
+     px depois**;
+   - **1625 pixels diferentes, TODOS dentro das duas regioes editadas — 0 fora**;
+   - zona de controle de 200x100 pt: **11233 px de tinta identicos** nos dois;
+   - **zero Fatal** no log do app.
+
+**Ferramenta nova (versionada):** `tools/pdfium-probe.py` — texto, tinta por zona
+e diferenca entre dois PDFs, usando o **mesmo `pdfium.dll` que o aplicativo
+embarca** (a API de texto nao esta nas ligacoes do projeto; aqui ela e chamada por
+`ctypes`). Tres armadilhas ja pagas e escritas no arquivo: o `FPDF_InitLibrary`
+legado **nao inicializa** neste binario (usar `FPDF_InitLibraryWithConfig`),
+`FPDF_GetPageWidthF` devolve **float** (ler como double da zero, e o bitmap nasce
+com tamanho zero) e o bitmap nasce **preto opaco** (o conteudo da pagina nao pinta
+fundo: pintar branco antes de renderizar).
+
+**O harness da janela** (`artifacts/uia_evidencia_fluxo_laudo.ps1`, nao versionado
+como o resto de `artifacts/`) leva no corpo do arquivo as armadilhas medidas:
+primeiro plano e foco (clique de mouse e tecla so chegam na janela da frente; os
+`InvokePattern` da UIA chegam sempre, e isso engana e faz parecer que o app
+"ignorou" o gesto), `Write-Output` dentro de funcao contamina o valor de retorno,
+`[string]$Param` cria **restricao de tipo na variavel** (e `$p` e `$P` sao a
+mesma — o objeto JSON era convertido em string na atribuicao), a caixa do item da
+pagina tem ~13 px de moldura (usar crua erra o mapa ponto->pixel em ~6%) e o zoom
+de ajuste **redesenha** a pagina quando um modo e armado (medir imediatamente
+antes do gesto). O texto digitado pelo harness chega em **minusculas**
+(`SendKeys` perde o Shift neste caminho) — registrado para nao confundir quem ler
+a evidencia depois.

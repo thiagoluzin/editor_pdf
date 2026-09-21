@@ -2530,9 +2530,15 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         if (ContainsToken(bytes, "/Type/ObjStm") || ContainsToken(bytes, "/Type /ObjStm"))
         {
+            // A flag aqui era `--decode=ObjStm`, que NAO existe no qpdf (medido em
+            // 2026-09-21 no qpdf 12.4.1: "unrecognized argument"). A mensagem
+            // mandava o usuario rodar um comando que falha, e o defeito so aparece
+            // com um PDF real (o laudo do usuario) na mao. O comando certo foi
+            // medido: o arquivo decodificado assim SALVA normalmente.
             throw new NotSupportedException(
                 "PDF com /ObjStm (objetos comprimidos): a S12 nao mexe dentro deles. " +
-                "Reabra com qpdf --decode=ObjStm (S16).");
+                "Reabra com o qpdf que acompanha o aplicativo: " +
+                "qpdf --object-streams=disable original.pdf editavel.pdf (S16).");
         }
 
         if (ContainsToken(bytes, "/Type/XRef") || ContainsToken(bytes, "/Type /XRef"))
