@@ -2555,10 +2555,16 @@ contra **recurso WPF**, mas o `.ico` só existia como ícone Win32
 Include="appicon.ico" />` no csproj (as DUAS formas: Win32 para explorador/
 taskbar, recurso WPF para a janela). Lição de validação: "processo vivo" não
 prova janela — o diálogo de erro mantém o processo vivo; o critério certo é o
-**título da janela** (`MainWindowTitle`), e foi ele que fechou a prova no
-app reinstalado. O `/VERYSILENT` demora minutos (lzma2 de 374 MB) e não
-devolve controle ao shell do agente — a máquina limpa deve rodá-lo fora do
- harness. **Falta para o DoD:** a MESMA sequência numa máquina sem
+**título da janela** (`MainWindowTitle`) — critério depois **descartado**, porque
+o próprio diálogo de erro tem o mesmo título; o que não se deixa enganar é a
+**classe** do HWND (`Window` real vs `#32770` de diálogo de erro).
+
+> **Correção de 2026-09-21:** o parágrafo acima dizia que o `/VERYSILENT`
+> "demora minutos e não devolve controle ao shell". Estava errado: ele **não
+> instalava nada** — o setup parava no diálogo de escolha de modo e reiniciava
+> elevado. Com a diretiva removida, o modo silencioso roda em **~20 s**, com
+> **exit code 0** e log escrito. Ver a entrada "S26 — o instalador NAO instala em
+> modo silencioso", agora **RESOLVIDA**. **Falta para o DoD:** a MESMA sequência numa máquina sem
 SDK/Inno, com a medida de rede e o teste de desinstalação — o checklist está
 em `SESSOES/CHECKLIST_MAQUINA_LIMPA.md`.
 
@@ -3125,9 +3131,63 @@ abrir o arquivo do usuario e tentar fazer o que ele tentou fazer.
 
 ---
 
-## S26 — o instalador NAO instala em modo silencioso (e eleva sem precisar) — ABERTA
+## S26 — o instalador NAO instala em modo silencioso (e eleva sem precisar) — RESOLVIDA (2026-09-21)
 
-**Medido em 2026-09-21**, na tentativa de reinstalar pela linha de comando:
+**Causa raiz (medida, e era exatamente a suspeita registrada):**
+`PrivilegesRequiredOverridesAllowed=dialog` no `[Setup]`. A doc do Inno
+([Setup]: PrivilegesRequiredOverridesAllowed) diz que o dialogo de escolha de
+modo e *suppressible* — e "suppressible" **nao** quer dizer pulado em modo
+silencioso: o setup para no dialogo, reinicia elevado para o oferecer e **nunca
+chega a copiar um unico arquivo**. Nao era lentidao; era nao-instalacao.
+
+**Correcao:** a diretiva foi **removida** (`installer/setup.iss`). Com
+`PrivilegesRequired=lowest` e sem overrides, o setup **nunca eleva** e nao ha
+dialogo de modo. O comentario no arquivo registra a licao e diz que, se algum dia
+fizer falta instalar para todos os usuarios, volta **somente** `commandline`
+(aceita `/ALLUSERS` e `/CURRENTUSER` sem abrir dialogo) — **nunca** `dialog`.
+
+**Medicao final** (instalador recompilado no ISCC; maquina sem assistente
+pendurado; shell do agente **nao** elevada, `IsInRole(Administrator)=False`):
+
+- **Sentinela plantado antes**: os arquivos que so existem no build novo
+  (`PDFStudio.App.dll`, `PDFStudio.Office.dll`, `DocumentFormat.OpenXml.dll`)
+  foram **apagados** da pasta instalada.
+- `PDFStudioLocal-Setup.exe /VERYSILENT /NORESTART /LOG=...` rodou destacado sem
+  `RunAs`: **exit code 0** em ~20 s e **zero** processos pendurados no fim.
+- **O log do proprio setup** (que antes nao existia, apesar do `/LOG=`) confirma
+  o requisito: `User privileges: None`, `Administrative install mode: No`,
+  `Install mode root key: HKEY_CURRENT_USER`,
+  `Installation process succeeded.`
+- **O diretorio recebeu os arquivos novos**: os sentinelas voltaram e a varredura
+  completa deu **507/507 identicos ao publish, 0 faltando, 0 diferentes**.
+  Repetido uma segunda vez, plantando os sentinelas de novo: mesmo resultado.
+- **So escreve no perfil do usuario**: a entrada de desinstalacao ficou em
+  `HKCU\...\Uninstall\{B4F2A1C8-...}_is1` (escrita as 16:50:33 — a minha
+  instalacao silenciosa).
+- **O app que o setup instalou abre e funciona**:
+  `artifacts/uia_validar_instalado.ps1` no exe instalado — janela WPF de verdade
+  (classe `Window`, nao `#32770`), menu **Arquivo > Exportar para** presente com o
+  item Word habilitado, botao **"Editar texto"** habilitado abrindo o editor
+  (controles de edicao 6 -> 7), **zero Fatal** no log antes e depois.
+
+**Residuo NESTA maquina (nao afeta maquina limpa):** existe uma entrada de
+desinstalacao em `HKLM\SOFTWARE\WOW6432Node\...\Uninstall\{B4F2A1C8-...}_is1`,
+**residuo da tentativa elevada de antes da correcao** — datada por P/Invoke
+(`RegQueryInfoKey`) em **14:32:28**, anterior a todos os lancamentos silenciosos
+corrigidos (16:49/16:50). Efeito visivel: o Windows mostra **dois**
+"PDFStudioLocal" em Aplicativos instalados, e o desinstalador dela pede admin.
+Remover exige uma operacao elevada; o instalador corrigido **nao a recria**, e
+numa maquina limpa ela nao existe (o setup escreve so `HKCU`).
+
+**Licao:** diretiva de instalador e contrato, e "suppressible" nao significa
+"pulado em silencio". Modo silencioso nao se valida por sensacao: o que decide e
+`exit code` **+** linha do log **do proprio setup** **+** hash dos arquivos no
+destino.
+
+---
+
+**Historico — o que foi medido em 2026-09-21 ANTES da correcao**, na tentativa
+de reinstalar pela linha de comando:
 
 - `PDFStudioLocal-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=...`
   **abre o assistente de qualquer jeito** (janela `TWizardForm`, "PDFStudioLocal
@@ -3152,8 +3212,8 @@ abrir o arquivo do usuario e tentar fazer o que ele tentou fazer.
   `PrivilegesRequiredOverridesAllowed=dialog`: e a diretiva que faz o Inno querer
   escolher o modo de instalacao (e reiniciar elevado para o oferecer).
 
-**O que NAO ficou resolvido por isso:** a reinstalacao pela linha de comando e a
-verificacao silenciosa do checklist. Para desbloquear a maquina do usuario, a
+**Contorno usado na hora (historico, antes da correcao):** a reinstalacao pela
+linha de comando e a verificacao silenciosa do checklist ainda nao funcionavam. Para desbloquear a maquina do usuario, a
 versao nova foi **copiada sobre a pasta instalada exatamente como a secao
 `[Files]` do setup faz** (`Source: {#PublishDir}\*; DestDir: {app}; Flags:
 ignoreversion recursesubdirs`), e o resultado foi conferido por hash:
@@ -3161,12 +3221,10 @@ ignoreversion recursesubdirs`), e o resultado foi conferido por hash:
 `PDFStudio.Office.dll`, `PDFStudio.LayoutEngine.dll` e
 `DocumentFormat.OpenXml.dll` presentes).
 
-**Proximo passo (janela curta, quando o assistente estiver fechado):** tirar
-`PrivilegesRequiredOverridesAllowed=dialog` — a instalacao e por usuario e nao
-precisa de escolha de modo —, recompilar e **medir** com `/VERYSILENT` numa
-maquina sem assistente pendurado. Se o silencioso passar a instalar sem elevar, a
-diretiva era a causa; se continuar elevando, o motivo e outro e o registro acima
-(medido) ja evita perder a proxima hora.
+**Fechado em 2026-09-21:** a diretiva foi tirada, o instalador recompilado e o
+silencioso medido numa maquina sem assistente pendurado — e a diretiva **era** a
+causa (bloco "RESOLVIDA" no topo desta entrada). O texto acima fica como o
+registro honesto de como o defeito foi encontrado.
 
 **O que esta provado no app INSTALADO** (mesmo sem o setup ter rodado):
 `artifacts/uia_validar_instalado.ps1` abre o exe instalado com o laudo real e

@@ -25,7 +25,12 @@ nenhum serviço externo.
 ## Instalação
 
 - **Onde:** `%LOCALAPPDATA%\Programs\PDFStudioLocal` — instalação **por usuário**,
-  sem privilégio de administrador (`PrivilegesRequired=lowest`).
+  sem privilégio de administrador (`PrivilegesRequired=lowest`). O instalador
+  **não oferece escolha de modo de instalação** (nenhum
+  `PrivilegesRequiredOverridesAllowed`): ele nunca eleva e nunca pede UAC — nem
+  no assistente, nem em `/VERYSILENT`. Medido em 2026-09-21 no log do próprio
+  setup: `User privileges: None`, `Administrative install mode: No`,
+  `Install mode root key: HKEY_CURRENT_USER`.
 - **O que grava fora da pasta:** nada. Nenhuma chave de registro de execução
   automática, nenhuma associação forçada de arquivo.
 - **O que vem junto:** os binários nativos (`native\`: pdfium para renderizar,

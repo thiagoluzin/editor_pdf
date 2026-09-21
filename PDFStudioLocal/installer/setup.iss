@@ -31,8 +31,21 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 ; Sem admin: um editor local e pessoal nao precisa de acesso de maquina.
+;
+; NAO ha escolha de modo (nenhum PrivilegesRequiredOverridesAllowed). A versao
+; anterior tinha `=dialog` e isso quebrava a instalacao silenciosa: pela doc do
+; Inno ([Setup]: PrivilegesRequiredOverridesAllowed) o dialogo de escolha de modo
+; e "suppressible", ou seja, ele NAO e pulado em /VERYSILENT — o setup para no
+; dialogo, reinicia elevado para o oferecer e nunca chega a copiar arquivo algum
+; (medido em 2026-09-20: tres lancamentos silenciosos, zero arquivos trocados,
+; nenhum log escrito, e o assistente esquecido aberto travando as tentativas
+; seguintes por exclusao mutua).
+;
+; A instalacao e por usuario ({localappdata}) e nao precisa de escolha: com
+; PrivilegesRequired=lowest e sem overrides, o setup nunca eleva. Se algum dia
+; fizer falta instalar para todos os usuarios, acrescente SOMENTE `commandline`
+; (aceita /ALLUSERS e /CURRENTUSER sem abrir dialogo) — nunca `dialog`.
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 ; Nada de "executar ao sair" com surpresa, nada de auto-update.
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}

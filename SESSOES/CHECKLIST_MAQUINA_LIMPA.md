@@ -50,14 +50,20 @@ instalado por você, sem nada deste projeto. Anotar a versão do Windows.
 
 - [ ] Verificar o hash do instalador copiado (igual ao anotado no passo 1).
 - [ ] Rodar o `PDFStudioLocal-Setup.exe` como usuário normal (sem admin).
-- [ ] **Não usar `/VERYSILENT`** (medido em 2026-09-21, na máquina de
-      desenvolvimento): com as flags de silêncio o setup **abre o assistente
-      mesmo assim** e termina num processo `.tmp` **elevado** que não pode ser
-      encerrado sem admin — e a instalação **não acontece** (o diretório fica com
-      os arquivos antigos, `PDFStudio.App.dll` com hash anterior, e nenhum log é
-      escrito apesar de `/LOG=`). Três tentativas silenciosas, três vezes o mesmo
-      resultado; o modo silencioso só saiu do ciclo quando os processos pendurados
-      foram encerrados. Use o **assistente**, que é o caminho exercitado.
+- [ ] **Duas formas válidas** (o `/VERYSILENT` foi consertado em 2026-09-21:
+      `PrivilegesRequiredOverridesAllowed=dialog` saiu do `setup.iss` — era ela
+      que fazia o setup parar no diálogo de escolha de modo e reiniciar elevado,
+      sem instalar nada).
+      **Assistente:** exercita o que se quer ver (ícone, idioma, tarefas).
+      **Silencioso:** `/VERYSILENT /NORESTART /LOG=%TEMP%\pdfstudio-inst.log` —
+      medido em ~20 s, exit code 0, sem UAC.
+- [ ] O que **prova** a instalação silenciosa (não é "não apareceu janela"):
+      `exit code 0` **e** no log do setup `User privileges: None` +
+      `Administrative install mode: No` + `Installation process succeeded.`
+      **e** os arquivos do destino **idênticos ao `artifacts\publish`** (hash).
+      Truque barato que não mente: apagar `PDFStudio.App.dll` e mais um do
+      destino antes de instalar — se voltarem com o hash do publish, o setup
+      escreveu de verdade.
 - [ ] Conferir no assistente: idioma único pt-BR (sem tela de idioma — ShowLanguageDialog=no),
       destino padrão `{localappdata}\Programs\PDFStudioLocal`,
       tarefa "atalho na área de trabalho" **desmarcada por padrão** (Flags: unchecked).
@@ -66,6 +72,11 @@ instalado por você, sem nada deste projeto. Anotar a versão do Windows.
       no Menu Iniciar + (se marcado) atalho no desktop. **Nenhuma chave nova** em
       `HKCU\Software` além do desinstalador; nada em `HKLM` que não seja o
       padrão do Inno.
+- [ ] **Nada em `HKLM`**: não deve existir
+      `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{B4F2A1C8-6D3E-4A57-9C21-5E8D7F0A1B62}_is1`
+      — o setup é `PrivilegesRequired=lowest` e escreve **só** em `HKCU`. Se
+      aparecer, houve instalação elevada (o modo de falha antigo) e ela precisa
+      de admin para sair; ver a entrada S26 do `PENDENCIAS.md`.
 
 ### 2.3 O app abre e funciona (offline, máquina sem SDK)
 
