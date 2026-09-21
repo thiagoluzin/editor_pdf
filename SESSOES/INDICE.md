@@ -114,6 +114,7 @@ estão em `S14d_UI_Dialogos_Imagem.md`.
 | S22a | Correção da revisão S22: mutação e evidência | P | S22 | [x] |
 | S23 | Export PPTX | M | S21 | [x] |
 | S23a | Correção da revisão S23: corpus, imagem real e evidência | P | S23 | [x] |
+| S23b | Fiação de UI da exportação Office (menu "Exportar para") | M | S21, S22, S23 | [x] |
 
 ## Fase 7 — Finalização
 
@@ -168,6 +169,17 @@ S24/S25 podem vir logo após S12.
   proporção, o negativo do modo editável, o controle independente pelo
   LibreOffice (PPTX → PDF de 3 páginas, lido pelo PdfPig) e **11 âncoras, 11
   mortas**. Ver `SESSOES/S23a_Corpus_ImagemReal.md`.
+- `S23b` fiação de UI da exportação Office: **os três exportadores existiam e não
+  eram alcançáveis** — o `PDFStudio.App` nunca referenciou o `PDFStudio.Office`
+  (`grep "Exportar"` no app devolvia **0**), então não havia nem item de menu.
+  Achado pelo uso, não por revisão: o DoD da Fase 6 fala de formato e conteúdo, e
+  não de janela (as sessões da Fase 5 diziam "pela janela"; as da Fase 6, não).
+  **Entregue em 2026-09-21**: `OfficeExportPipeline` (analisar → layout → gravar,
+  com recusa explícita e relatório), `SaveOfficeAs` no diálogo, o submenu *Arquivo
+  → Exportar para* (Word/Excel/PowerPoint) e **7 testes** sobre o corpus real;
+  fiacao provada pela janela em `artifacts/uia_evidencia_fase6.ps1` (DOCX e PPTX
+  gravados a partir do menu, com o texto conferido dentro do pacote). Ver a secao
+  da Fase 6 em `SESSOES/PENDENCIAS.md`.
 - `S10a` correção da revisão S10 (**a mais antiga da dívida**, e a primeira das
   sessões curtas que **mexe em código de produção** — as outras eram só teste).
   Três achados: o `ReadAll` do journal **não valida `version`**, então um journal com

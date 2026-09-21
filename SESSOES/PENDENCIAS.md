@@ -2988,3 +2988,88 @@ timing para collection exclusiva que a verificação final do harness exercite
 tempo do OCR sob ciclo longo de build+teste = re-executar sozinho antes de
 culpar o código.
 
+
+---
+
+## Fase 6 — a exportacao Office nao tinha JANELA (RESOLVIDA em 2026-09-21)
+
+**O achado, e veio do uso.** O usuario abriu o programa, procurou exportar o PDF
+para Word e **nao encontrou a opcao** — nao porque ela estivesse escondida, mas
+porque **nao existia**: o `PDFStudio.App` nunca referenciou o `PDFStudio.Office`.
+Medido: `grep -rn "Exportar\|Export" src/PDFStudio.App` devolvia **0** linhas, e
+`src/PDFStudio.App/*.cs` nao mencionava `Office` nem `LayoutEngine`. As tres
+sessoes da Fase 6 (S21, S22, S23 + as correcoes S22a/S23a) entregaram **motor**:
+`WordExporter`, `ExcelExporter`, `PowerPointExporter`, todos com teste. Nenhuma
+tinha porta de entrada.
+
+**Por que as revisoes nao pegaram.** Cada sessao foi revisada contra o proprio
+DoD, e o DoD da Fase 6 fala de formato e conteudo ("extrato bancario em PDF vira
+XLSX com colunas corretas"), nao de janela. As sessoes da Fase 5 diziam "pela
+janela" explicitamente; as da Fase 6, nao. Uma funcionalidade que existe e nao e
+alcancavel passou por cinco revisoes porque ninguem perguntou "onde o usuario
+clica?".
+
+**O que ficou (2026-09-21).** `OfficeExportPipeline` (em `PDFStudio.Office`)
+compõe analisar -> layout -> gravar, com `OfficeExportFormat` e
+`OfficeExportResult` (recusa explicita, avisos, paginas em fidelidade); o modo
+padrao e `ExportMode.Fidelity`, que **so** manda para imagem as paginas que o
+motor marcou como arriscadas — num PDF digital a lista e vazia e o resultado e
+identico ao Editavel. No App: `IFileDialogService.SaveOfficeAs` (filtro e
+extensao saem do formato pedido), os tres comandos na `MainViewModel` e o
+submenu **Arquivo > Exportar para** (Word/Excel/PowerPoint). O Excel recusa sem
+tabela **dizendo o motivo**, e a pergunta "ha edicoes nao salvas" vem antes do
+dialogo de destino — a exportacao le o arquivo em disco, e o usuario precisa
+saber disso antes de perder trabalho.
+
+**Cobertura nova:** 7 testes (`OfficeExportPipelineTests`) sobre o corpus real
+(DOCX com texto de verdade, relatorio ao lado, modo Editavel sem fidelidade,
+XLSX com tabela, XLSX recusando sem tabela e sem gravar, PPTX com um slide por
+pagina, caminho vazio recusado). Fiacao da janela exercitada por
+`artifacts/uia_evidencia_fase6.ps1`: abre o app, navega o menu, preenche o
+"Salvar como", confirma e confere o **arquivo gravado** (DOCX: 2734 bytes com
+`word/document.xml` e o texto do PDF; PPTX: 2 slides) e a barra de status
+("Exportado para Word: ...").
+
+**Nota de armadilha (medida, para nao repetir).** O "Salvar como" nativo do
+Windows 11 **nao** oferece `ValuePattern` no campo de nome nem `InvokePattern` no
+botao ("Padrao sem-suporte") — a conducao por UIA tem que ser por teclado. E o
+dialogo **nao** aparece entre os filhos da raiz UIA filtrados por `ProcessId`:
+ele e encontrado pela API nativa (`#32770`) e o elemento vem de
+`AutomationElement.FromHandle`.
+
+## Fase 6 — "Converter para Office" no LOTE continua sem lugar para o destino
+
+**Nao e regressao da fiacao acima.** O `MergePipeline` converte Office -> PDF
+(entrada), e o lote nao tem onde guardar o **formato de destino** (saida
+Office). Registrado desde antes; continua aberto e fora do escopo da fiacao.
+
+## Editar "campo" de formulario (AcroForm) — **nao existe**, e o app nao diz isso
+
+**O segundo e o terceiro relato do mesmo uso**, e a leitura do codigo separa dois
+casos que o usuario viveu como um so:
+
+- **Se "campo" era campo de formulario** (AcroForm): o `PdfAnalyzer` **detecta** a
+  presenca de `/AcroForm` (a classificacao e o diagnostico usam isso), mas **nao
+  existe** caminho de preenchimento: nenhuma leitura de `/Fields`, nenhum `/V`,
+  nenhum `NeedAppearances`, nenhuma UI. O `hard-13-formulario-widgets.pdf` esta no
+  corpus exatamente para isso e nao ha teste de escrita sobre ele. **E o item S28
+  do roadmap pos-plano** (preencher formulario), ainda nao especificado.
+- **Se "campo" era uma area em branco da folha**: existe caminho, e ele e um
+  **arrasto** — ligar "Inserir texto" na barra e arrastar uma caixa sobre a
+  pagina (um clique sem arrasto e recusado de proposito, com motivo no painel).
+
+**O que mudou agora (2026-09-21), nos dois casos.** O silencio. Antes, com
+"Editar PDF" ligado num PDF escaneado, o clique nao fazia nada e **nada na tela
+explicava por que**; se a analise ainda nao tivesse chegado, o arrasto tambem nao
+fazia nada, em silencio. Agora a barra de status diz o motivo e o caminho:
+"Esta pagina nao tem texto vetorial para editar (pagina escaneada). Rode o OCR
+(Documento > Reconhecer texto da pagina) ou use Regioes da pagina escaneada
+(F9)", a variante para quem ja rodou o OCR ("o texto que o OCR gravou e invisivel
+e nao se edita no lugar. Use Regioes da pagina escaneada (F9)") e "A analise
+desta pagina ainda nao chegou — aguarde um instante". A decisao usa
+`VisibleTextCount` (nao `HasText`): uma pagina escaneada depois do OCR tem a
+camada invisivel (`Tr 3`) e `HasText` seria verdadeiro.
+
+**Fica aberto:** preencher formulario (S28) e — enquanto ele nao existir —
+**dizer na tela que o formulario foi detectado e nao e preenchivel**, em vez de
+aceitar o clique em silencio. A segunda parte e barata e independe da S28.
