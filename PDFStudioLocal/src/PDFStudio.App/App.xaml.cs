@@ -72,8 +72,13 @@ public partial class App : Application
             // Falha na composicao: o log e a ultima saida antes de encerrar.
             Log.Fatal(ex, "Falha ao iniciar a aplicacao.");
             Log.CloseAndFlush();
+            // A excecao de topo de XAML e generica ("iniciou uma excecao") — o
+            // diagnostico mora na MAIS INTERNA (S26: o crash do icone dizia so
+            // "Baml2006..." na caixa e "Nao e possivel localizar o recurso"
+            // dentro). Mostrar a causa de verdade na primeira tela.
+            var causa = ex.GetBaseException().Message;
             MessageBox.Show(
-                $"Falha ao iniciar o PDF Studio Local:\n\n{ex.Message}",
+                $"Falha ao iniciar o PDF Studio Local:\n\n{causa}",
                 "PDF Studio Local",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
