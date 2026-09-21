@@ -163,6 +163,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         ExtractSelectedImageCommand = new RelayCommand(
             () => ExtractSelectedImage(), () => CanExtractSelectedImage);
 
+        // Edicao do texto selecionado: a porta VISIVEL do gesto que existia so
+        // como duplo clique (ver o remarks da propriedade).
+        EditSelectedTextCommand = new RelayCommand(
+            () => EditSelectedText(), () => CanEditSelectedText);
+
         PageSizes = Array.Empty<PdfSize>();
         Pages = new ObservableCollection<PdfPageViewModel>();
 
@@ -1337,6 +1342,51 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     /// <summary>Extrai a imagem selecionada (botão "Extrair imagem…").</summary>
     public IRelayCommand ExtractSelectedImageCommand { get; }
+
+    /// <summary>
+    /// Abre a edicao no lugar para o <b>objeto de texto ja selecionado</b>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Existe porque o gesto de edicao era um duplo clique e nada mais.</b>
+    /// Medido no laudo real que o usuario trouxe (345 objetos de texto, todos
+    /// <c>Nativo</c> — ou seja, editaveis): um clique simples so seleciona e
+    /// mostra o inspetor, o duplo clique abre a caixa de edicao, e <b>nenhum
+    /// texto na tela dizia isso</b> — nem o tooltip do botao, nem o painel. Quem
+    /// clica e comeca a digitar conclui, com razao, que o programa nao edita.
+    /// </para>
+    /// <para>
+    /// <b>Nao cria um segundo caminho de edicao.</b> Chama o mesmo
+    /// <see cref="BeginInlineEdit"/> do duplo clique, com as coordenadas do
+    /// centro do objeto — o botao e uma porta, nao uma regra nova.
+    /// </para>
+    /// </remarks>
+    public IRelayCommand EditSelectedTextCommand { get; }
+
+    /// <summary>Ha texto selecionado que a edicao nativa aceita abrir.</summary>
+    private bool CanEditSelectedText =>
+        SelectedObject is { IsNativelyEditable: true } && !IsInsertingText;
+
+    /// <summary>
+    /// Abre a edicao no lugar do objeto selecionado, como o duplo clique faria.
+    /// </summary>
+    private void EditSelectedText()
+    {
+        if (SelectedObject is not { } texto ||
+            _objectProvider?.GetPageModel(texto.PageIndex) is not { } page)
+        {
+            return;
+        }
+
+        // O centro do quadrilatero, na MESMA geometria que o overlay usa: e o
+        // ponto que cai dentro do proprio objeto que o usuario selecionou.
+        var geometry = TextObjectHitTester.DisplayGeometry(page, _zoom);
+        var cantos = TextObjectHitTester.DeviceCorners(geometry, texto.Quad);
+        var x = (cantos.Min(c => c.X) + cantos.Max(c => c.X)) / 2.0;
+        var y = (cantos.Min(c => c.Y) + cantos.Max(c => c.Y)) / 2.0;
+
+        BeginInlineEdit(texto.PageIndex, x, y);
+    }
 
     /// <summary>Dá para trocar a imagem selecionada.</summary>
     /// <remarks>
@@ -2528,6 +2578,22 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanDragSelectedImage));
         OnPropertyChanged(nameof(ShowsImageTransformWarning));
         NotifyImageDescription();
+
+        // O botao "Editar texto" do inspetor depende de QUEM esta selecionado e
+        // de a edicao nativa aceitar abrir. Sem este aviso ele ficaria com o
+        // estado da selecao anterior (habilitado sobre um objeto que o motor
+        // recusa, ou apagado sobre um que aceita).
+        EditSelectedTextCommand.NotifyCanExecuteChanged();
+
+        // A dica do gesto, no momento em que o usuario seleciona. O duplo clique
+        // era o UNICO caminho de edicao e nao havia nada na tela que o dissesse
+        // (medido no laudo real: o duplo clique abre o editor, o clique simples
+        // nao).
+        if (text is { IsNativelyEditable: true })
+        {
+            EditMessage =
+                "Texto selecionado - duplo clique nele (ou o botao \"Editar texto\" no painel) para editar.";
+        }
 
         // O painel de estilo e de texto: selecionar imagem tem de esvazia-lo, e
         // nao deixa-lo descrevendo o bloco anterior.

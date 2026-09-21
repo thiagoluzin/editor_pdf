@@ -88,6 +88,40 @@
                 <StackPanel Visibility="{Binding HasObjectSelection,
                                          Converter={StaticResource BooleanToVisibilityConverter}}">
 
+                    <!-- ===== Porta visivel da edicao (Fase 3b) =====
+
+                         O gesto de edicao sempre foi o duplo clique no objeto, e
+                         nada na tela o dizia: o tooltip do botao falava do
+                         inspetor, o painel nao tinha botao, e quem clicava e
+                         comecava a digitar concluia que o programa nao editava
+                         (medido no laudo real do usuario: 345 objetos, todos
+                         editaveis, e o editor abrindo no duplo clique).
+
+                         O botao NAO e um segundo caminho: chama o mesmo
+                         BeginInlineEdit do duplo clique, pelo centro do objeto
+                         selecionado. A habilitacao e do proprio comando
+                         (CanExecute), que consulta o motor - nao ha regra de
+                         editabilidade escrita aqui. -->
+                    <Border Background="#EEF4FB"
+                            BorderBrush="#B9CFE6"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="6,5"
+                            Margin="0,8,0,0">
+                        <StackPanel>
+                            <Button Content="Editar texto"
+                                    Command="{Binding EditSelectedTextCommand}"
+                                    Padding="8,3"
+                                    HorizontalAlignment="Left"
+                                    FontSize="12" />
+                            <TextBlock FontSize="10"
+                                       Foreground="#54637A"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,0"
+                                       Text="Duplo clique no objeto tambem abre a edicao. O texto digitado so vai para o arquivo no Salvar (Ctrl+S)." />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Selo de nao-editavel (armadilha nº 13: com motivo legivel). -->
                     <Border Background="#FDECEA"
                             BorderBrush="#E0A9A2"

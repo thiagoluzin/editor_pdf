@@ -178,7 +178,7 @@
                               Padding="8,2"
                               IsEnabled="{Binding HasDocument}"
                               IsChecked="{Binding Viewer.IsEditMode, Mode=TwoWay}"
-                              ToolTip="Mostra o contorno de cada objeto de texto e o inspetor de propriedades (Tab navega, Esc limpa)." />
+                              ToolTip="Mostra o contorno de cada objeto de texto e o inspetor de propriedades. Clique para selecionar, DUPLO CLIQUE sobre um texto para edita-lo no lugar (Tab navega, Esc limpa)." />
                 <!--
                     Modo "Inserir texto" (S11d). E um SEGUNDO modo, e nao uma
                     variacao do "Editar PDF": aqui um ARRASTO cria um bloco que
