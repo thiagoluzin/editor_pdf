@@ -3073,3 +3073,52 @@ camada invisivel (`Tr 3`) e `HasText` seria verdadeiro.
 **Fica aberto:** preencher formulario (S28) e — enquanto ele nao existir —
 **dizer na tela que o formulario foi detectado e nao e preenchivel**, em vez de
 aceitar o clique em silencio. A segunda parte e barata e independe da S28.
+
+---
+
+## Edicao de texto: o gesto existia e nao estava escrito em lugar nenhum (RESOLVIDA em 2026-09-21)
+
+**Achado com o arquivo real do usuario** (`MODELO_Laudo_Caracterizador.pdf`,
+452 KB, trazido por ele). Medido com o analisador de producao, nao com hipotese:
+
+- **1 pagina, 345 blocos de texto, 1 imagem (JPEG 103x39 pt, fora do texto),
+  490 paths.** `HasAcroForm = false` e `FormWidgetCount = 0`: **nao ha formulario
+  nenhum** — a hipotese de AcroForm estava descartada antes de virar trabalho.
+- **Os 345 objetos sao `EditCapability.Native`** ("Texto decodificado, fonte
+  resolvida: edicao nativa"). As fontes sao `ABCDEE+Calibri` e
+  `ABCDEE+Calibri-Bold`, TrueType embutidas, `ToUnicode = false` — e isso **nao**
+  bloqueia: a regra do `NativeEditCapabilityEvaluator` so recusa CID sem
+  `/ToUnicode`, e estes nao sao CID. Ou seja: **o arquivo era editavel.**
+
+**Entao o que falhou foi o gesto.** Com o modo "Editar PDF" ligado e o arquivo na
+tela, um **clique simples apenas seleciona** o objeto (o inspetor abre, com os
+campos de estilo) e **so o duplo clique abre a caixa de edicao** — e nada na
+interface dizia isso: o tooltip do botao falava do inspetor de propriedades e
+mais nada, e o painel nao tinha botao de editar. Quem clica num "campo", ve o
+contorno e tenta digitar (ou quem nem chega a clicar duas vezes) conclui, com
+razao, que o programa nao edita. Medido na interface com sonda de UIA: clique
+simples em 8 pontos -> inspetor em 3 deles, **zero** caixas de edicao; duplo
+clique -> **caixa de edicao abre**.
+
+**O que ficou (2026-09-21).** O duplo clique continua valendo (nao se muda um
+gesto que funciona), mas deixou de ser o unico caminho:
+
+- botao **"Editar texto"** no inspetor de propriedades, com a nota "Duplo clique
+  no objeto tambem abre a edicao. O texto digitado so vai para o arquivo no Salvar
+  (Ctrl+S)". Ele **nao** e um segundo caminho de edicao: chama o mesmo
+  `BeginInlineEdit` do duplo clique, pelo centro do quadrilatero do objeto
+  selecionado, e a habilitacao e o `CanExecute` do comando, que consulta o motor;
+- **a barra de status ensina o gesto ao selecionar**: "Texto selecionado - duplo
+  clique nele (ou o botao \"Editar texto\" no painel) para editar";
+- o **tooltip do "Editar PDF"** passou a dizer "clique seleciona, DUPLO CLIQUE
+  edita".
+
+Evidencia em `artifacts/uia_evidencia_editar_texto.ps1`, rodada contra o laudo
+real: um clique seleciona (e a barra ensina), o botao abre o editor (contagem de
+controles de edicao 6 -> 7) e o texto digitado e aceito ("Texto editado: \"...\"
+- use Salvar (Ctrl+S) para gravar no arquivo"). Suite **1430/1430**, build 0/0.
+
+**Licao registrada (e a mesma familia do buraco da Fase 6):** as duas falhas
+desta rodada foram de *alcance*, nao de motor — uma funcionalidade construida,
+testada e **inalcancavel**. O teste de unidade nunca vai pegar isso; o que pega e
+abrir o arquivo do usuario e tentar fazer o que ele tentou fazer.
