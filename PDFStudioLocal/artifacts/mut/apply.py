@@ -2564,7 +2564,7 @@ MUTATIONS = {
     "S02": (
         "src/PDFStudio.Core/Editing/SuporteDeGravacao.cs",
         'if (Contem(bytes, "/Type/ObjStm") || Contem(bytes, "/Type /ObjStm"))',
-        "if (false)",
+        'if (Contem(bytes, "/Type/NaoExiste"))',
         "objetos comprimidos deixam de ser recusados: o writer grava dentro de /ObjStm",
     ),
     "S03": (
@@ -2581,9 +2581,9 @@ MUTATIONS = {
     ),
     "S05": (
         "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
-        "            if (!ocupado(candidato))",
-        "            if (true)",
-        "o nome da copia ignora o que ja existe: a copia anterior (ou o trabalho do usuario) e sobrescrita",
+        "        ocupado ??= File.Exists;",
+        "        ocupado ??= _ => false;",
+        "o padrao de ocupacao deixa de olhar o disco: o preparo sobrescreve a copia da sessao anterior",
     ),
     "S06": (
         "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
@@ -2600,7 +2600,7 @@ MUTATIONS = {
     "S08": (
         "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
         "        if (!_qpdf.IsAvailable)",
-        "        if (false)",
+        "        if (_qpdf.IsAvailable && !_qpdf.IsAvailable)",
         "sem qpdf o preparo segue em frente: o usuario recebe erro de arquivo inexistente em vez do motivo",
     ),
     "S09": (

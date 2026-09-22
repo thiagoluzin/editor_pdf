@@ -153,6 +153,17 @@ S24/S25 podem vir logo após S12.
 - `S26a` correção: `publish.ps1` 100% ASCII (o `pwsh` documentado não existia e o
   5.1 morria no parser) e idempotente (a 2ª publicação aninhava `native/native`).
   Ver `SESSOES/S26a_Publish_Executavel.md`.
+- `S26b` extensão: a cópia editável do PDF que o gravador incremental recusa é
+  oferecida **na abertura** — o achado da S26 dizia que "a decodificação podia ser
+  oferecida pela janela". Medida **única** do suporte de gravação no motor (o
+  writer passou a delegar), preparo com o qpdf embarcado
+  (`--object-streams=disable`, que resolve `/ObjStm`, xref stream e
+  linearização) sem nunca tocar no original, e uma pergunta antes de abrir, com a
+  barra dizendo o que foi aberto. Verificação: suíte **1452/1452**, leg de mutação
+  novo (`s26b`, 10 âncoras, **10 mortas**, filtro de 33 testes) e evidência de
+  janela no app **instalado** com o laudo real nas duas respostas, com o arquivo
+  gravado conferido pelo `pdfium.dll` embarcado. Ver
+  `SESSOES/S26b_Copia_Editavel.md`.
 - `S22a` correção da revisão S22: a S22 era a única sessão da Fase 6 **sem leg de
   mutação** e **sem evidência em disco**, e o formato numérico do XLSX (moeda,
   percentual, data) não era afirmado por nenhum teste. **Entregue em 2026-09-18**:

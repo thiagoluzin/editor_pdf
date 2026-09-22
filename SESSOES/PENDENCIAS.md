@@ -3235,7 +3235,7 @@ presente e habilitado, que abre o editor (controles de edicao 6 -> 7).
 
 ---
 
-## S26 (achado no laudo do usuario, 2026-09-21) — PDF com /ObjStm nao salva, e a mensagem mandava rodar uma flag que nao existe
+## S26 (achado no laudo do usuario, 2026-09-21) — ~~PDF com /ObjStm nao salva, e a mensagem mandava rodar uma flag que nao existe~~ **RESOLVIDA na S26b (2026-09-21, turno noturno)**
 
 **O que:** o laudo real do usuario (`MODELO_Laudo_Caracterizador.pdf`) tem objetos
 comprimidos (`/Type/ObjStm`). O `IncrementalPatchWriter` recusa gravar esses
@@ -3258,10 +3258,13 @@ saida.pdf`** — assim o arquivo decodificado salva normalmente (474 456 ->
 574 089 bytes com a edicao e o bloco novo). Corrigido em
 `IncrementalPatchWriter.RejectUnsupportedFeatures`.
 
-**O que falta (proximo passo natural):** o aplicativo ja embarca o qpdf e ja tem
+**O que faltava (proximo passo natural):** o aplicativo ja embarca o qpdf e ja tem
 `QpdfTool` — a decodificacao podia ser oferecida pela janela (um "preparar para
 editar" no dialogo de recusa, ou uma opcao no Abrir), em vez de depender de linha
 de comando. Enquanto isso, a recusa acontece no Save; seria melhor no Abrir.
+
+**RESOLVIDO na S26b (2026-09-21):** a abertura mede o arquivo e oferece preparar a
+copia editavel com o qpdf embarcado; ver a secao da S26b no fim deste arquivo.
 
 **Licao:** um guard honesto no motor vira armadilha quando a janela so o mostra no
 fim do caminho e com uma instrucao que nao funciona. O teste que pega isso nao e
@@ -3309,3 +3312,36 @@ de ajuste **redesenha** a pagina quando um modo e armado (medir imediatamente
 antes do gesto). O texto digitado pelo harness chega em **minusculas**
 (`SendKeys` perde o Shift neste caminho) — registrado para nao confundir quem ler
 a evidencia depois.
+
+---
+
+## S26b (2026-09-21, turno noturno) — a copia editavel e oferecida na ABERTURA (resolve o S26)
+
+**O que:** a abertura agora MEDE o arquivo antes de abrir (`SuporteDeGravacao`, a
+mesma medida que o gravador incremental usa — ele passou a delegar a ela) e, quando
+ha o que preparar (`/ObjStm`, xref stream ou `/Linearized`), oferece uma copia
+editavel feita com o qpdf embarcado (`EditableCopyPreparer`,
+`qpdf --object-streams=disable`). A copia e um arquivo NOVO ao lado do original
+(nunca sobrescreve; temporario da sessao se a pasta nao aceitar escrita) e o
+resultado e reconferido com a mesma medida antes de ser entregue. "Sim" abre a
+copia; "Nao" abre o original com a barra avisando que o Salvar vai recusar.
+Criptografado (fluxo de senha da S25) e assinado (decisao do usuario) continuam
+fora da oferta, de proposito.
+
+**Pendencia que fica:** quem responde "Nao" e volta a editar **na mesma sessao** so
+descobre a recusa no Save (a oferta nao e refeita). Abrir de novo oferece. A
+fiacao na tela (`MainViewModel`) nao tem teste unitario — o projeto de teste nao
+referencia `PDFStudio.App` (mesmo recorte da S20b): quem prova e a evidencia de
+janela. O ramo "pasta sem permissao de escrita" so e exercitado pelo codigo (o
+teste de unidade nao monta pasta somente-leitura; nota no `apply.py`).
+
+**Licao:** a UIA **nao ve** o dialogo modal deste app —
+`AutomationElement.RootElement.FindAll(Children, pid)` devolveu **zero** `#32770`
+enquanto o `EnumWindows` passivo mostrava o dialogo visivel com a janela principal
+desabilitada atras dele. Deteccao e clique passaram a ser de Win32
+(`EnumWindows`/`EnumChildWindows` + `BM_CLICK`). E o rotulo tem acento (`&Nao`):
+comparar com `"Nao"` custou uma rodada.
+
+**Verificacao completa:** `SESSOES/S26b_Copia_Editavel.md` (suite 1452/1452, leg
+`s26b` 10/10 mortas, evidencia de janela no app instalado nas duas respostas e o
+fluxo completo na copia preparada pelo proprio app).

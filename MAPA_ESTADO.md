@@ -727,9 +727,12 @@ Regressão geral (S12): **329 testes verdes** (318 herdados + 11 novos), build
 
 ### 12.4 Limitações conhecidas (MVP — revisor deve cobrar)
 
-- **`/ObjStm` e xref stream:** fora do escopo; recusados. O corpus do Word
-  cai aqui (objetos comprimidos) — por isso o teste real varre e pega um
-  arquivo tradicional. Reabertura via qpdf fica na S16.
+- **`/ObjStm` e xref stream:** o gravador incremental nao mexe dentro deles
+  (guard da S12, mantido) e o corpus do Word cai aqui — por isso o teste real
+  varre e pega um arquivo tradicional. **Desde a S26b o app resolve isso para o
+  usuario:** ao abrir, ele mede o arquivo e oferece preparar uma copia editavel
+  com o qpdf embarcado (`--object-streams=disable`, que tambem remove xref stream
+  e a linearizacao). O original nunca e alterado.
 - **Assinatura:** recusada com erro claro; o fluxo de "avisar e confirmar"
   (UI) é da S15. A S12 não tenta preservar assinatura falsamente.
 - **Criptografia:** recusada; regravar mantendo o handler é trabalho futuro.
@@ -3022,6 +3025,35 @@ saturado mediram 41–43 s/mutante: carga domina a variância, a amostra pareada
 OCR da S19 (34,7 s > teto 30 s): saturação provada (sozinho, ~4,7 s, padrão
 da REVISAO_S27a); na máquina livre o gate fecha verde — build 0/0 (41 s) e
 suíte **1417/1417** (1m17s). Detalhes no doc da S24.
+
+### S26b — cópia editável oferecida na abertura (2026-09-21, turno noturno)
+
+**O que mudou para o usuário.** Um PDF com objetos comprimidos (`/ObjStm`) — o
+caso do laudo real — abria, deixava editar e **só recusava no `Ctrl+S`**, depois
+do trabalho feito. Agora a **abertura** mede o arquivo e oferece preparar uma
+cópia editável com o qpdf embarcado: o original não é alterado, a cópia nasce ao
+lado dele (`-editavel.pdf`, nunca sobrescrevendo) e é ela que abre. Quem responde
+"Não" continua lendo o original, mas a barra de status passa a dizer que o Salvar
+vai recusar e por quê.
+
+**Arquitetura.** O veredito "o gravador aceita este PDF?" virou uma medida única
+(`SuporteDeGravacao`): o `IncrementalPatchWriter` **delega** a ela em vez de ter a
+sua própria lista de marcadores, e a abertura consulta a mesma fonte — a
+divergência entre as duas seria a pior possível (a tela prometendo o que o Salvar
+recusa). O preparo (`EditableCopyPreparer`) escreve sempre um arquivo **novo** e
+**reconfere** o resultado com a mesma medida antes de entregá-lo. Medido no qpdf
+12.4.1 da árvore: `--object-streams=disable` resolve `/ObjStm`, xref stream e
+`/Linearized`, o `--check` do próprio qpdf aprova, e a reescrita é **neutra em
+pixels** (0 pixels diferentes do original).
+
+**Verificação.** Suíte **1452/1452** (22 novos), build 0/0; leg de mutação **novo**
+(`s26b`, `S01..S10`, filtro de **33** testes) com **10/10 mortas** e restauração
+idêntica; evidência de janela no app **instalado** com o laudo real nas **duas**
+respostas; e o fluxo completo (editar + inserir + salvar) rodado **na cópia que o
+próprio app preparou** — 474 456 → 574 089 bytes, conferido com o `pdfium.dll`
+embarcado (os dois marcadores novos presentes, o título original ausente,
+**5612 pixels diferentes, todos nas duas regiões editadas, 0 fora**), zero
+`Fatal`. Ver `SESSOES/S26b_Copia_Editavel.md`.
 
 ### Estado vivo
 
