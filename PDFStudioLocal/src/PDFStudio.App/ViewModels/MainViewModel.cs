@@ -156,17 +156,43 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </remarks>
     private PageSequence? _pages;
 
+    /// <summary>
+    /// S26b: quem prepara a copia editavel (qpdf) dos PDFs que o gravador
+    /// incremental recusaria.
+    /// </summary>
+    /// <remarks>
+    /// A <b>medida</b> e a mesma do gravador (<c>SuporteDeGravacao</c>); este
+    /// campo existe para o preparo, que e um subprocesso — nao pode rodar na
+    /// thread de UI, e nao pode ser escondido dentro do <c>OpenFileAsync</c>
+    /// como um efeito colateral invisivel. Injetado pela mesma razao que o
+    /// qpdf do merge: nos testes entra um falso, e nada de I/O acontece.
+    /// </remarks>
+    private readonly IEditableCopyPreparer _copiaEditavel;
+
+    /// <summary>
+    /// S26b: o que a abertura tem a dizer sobre a copia editavel — qual arquivo
+    /// foi aberto no lugar do original, ou por que o Salvar vai recusar.
+    /// </summary>
+    /// <remarks>
+    /// Propriedade de <b>documento</b>, nao de evento: e zerada a cada abertura e
+    /// entra no <see cref="BuildStatus"/>, porque a barra e recalculada do zero no
+    /// zoom, na rolagem e no fim da classificacao.
+    /// </remarks>
+    private string? _avisoCopiaEditavel;
+
     public MainViewModel(
         IPdfDocumentService documentService,
         IFileDialogService fileDialog,
         IImageFileDialogs imageDialogs,
         IPasswordPrompt passwordPrompt,
         IOfficeExportPipeline officeExport,
+        IEditableCopyPreparer copiaEditavel,
         IPageTriageService? triagem = null)
     {
         ArgumentNullException.ThrowIfNull(documentService);
         ArgumentNullException.ThrowIfNull(fileDialog);
         ArgumentNullException.ThrowIfNull(imageDialogs);
+        ArgumentNullException.ThrowIfNull(copiaEditavel);
         ArgumentNullException.ThrowIfNull(passwordPrompt);
         ArgumentNullException.ThrowIfNull(officeExport);
 
@@ -175,6 +201,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _imageDialogs = imageDialogs;
         _passwordPrompt = passwordPrompt;
         _officeExport = officeExport;
+        _copiaEditavel = copiaEditavel;
 
         // S27: sem servico injetado, triagem offline pura (Jev desativado).
         _triagem = triagem ?? new PageTriageService(JevOptions.Desativado);
@@ -1335,6 +1362,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         StatusText = $"Abrindo {Path.GetFileName(path)}...";
 
+        // S26b: medir ANTES de abrir. O gravador incremental recusa /ObjStm, xref
+        // stream e linearizacao — e a recusa so apareceria no Ctrl+S, com o
+        // trabalho ja feito (medido no laudo do usuario, 2026-09-21). O marcador
+        // esta no arquivo desde o primeiro byte: a informacao existe aqui.
+        _avisoCopiaEditavel = null;
+        var (caminho, avisoDeCopia) = await OferecerCopiaEditavelAsync(path).ConfigureAwait(true);
+        _avisoCopiaEditavel = avisoDeCopia;
+        path = caminho;
+
         // S10: cada documento aberto ganha sua propria pilha de undo/redo.
         // A S11 empilha comandos conforme o usuario edita.
         _stack = new CommandStack();
@@ -1432,6 +1468,86 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    // ------------------------------------------------- S26b: copia editavel ----
+
+    /// <summary>
+    /// Mede o arquivo antes de abrir e, quando o gravador incremental o
+    /// recusaria, oferece preparar a copia editavel com o qpdf embarcado.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Por que a pergunta vem na abertura.</b> O PDF com objetos comprimidos
+    /// ABRE, deixa editar e deixa inserir texto; a recusa so aparecia no
+    /// primeiro <c>Ctrl+S</c>, com o trabalho ja feito. A pergunta custa um
+    /// dialogo uma vez; descobrir no Salvar custa o trabalho.
+    /// </para>
+    /// <para>
+    /// <b>Nunca bloqueia a abertura.</b> Medicao impossivel (arquivo sumiu entre
+    /// o dialogo e a leitura, permissao, qpdf ausente) devolve o caminho
+    /// original: um passo OPCIONAL de preparo nao pode impedir de abrir um PDF.
+    /// </para>
+    /// <para>
+    /// <b>Recusar tambem e resposta valida.</b> Quem diz "nao" continua lendo,
+    /// exportando e imprimindo o original — mas a barra de status diz desde ja
+    /// que o Salvar vai recusar, em vez de deixar a descoberta para o fim.
+    /// </para>
+    /// </remarks>
+    /// <param name="path">Caminho pedido pelo usuario.</param>
+    /// <returns>
+    /// O caminho a abrir (a copia, quando preparada) e o aviso para a barra de
+    /// status, ou <c>null</c> quando nao ha o que avisar.
+    /// </returns>
+    private async Task<(string Caminho, string? Aviso)> OferecerCopiaEditavelAsync(string path)
+    {
+        try
+        {
+            // Fora da thread de UI: a varredura le o arquivo inteiro, e num PDF
+            // grande isso e dezenas de megabytes.
+            var suporte = await Task.Run(() => _copiaEditavel.Avaliar(path)).ConfigureAwait(true);
+            if (!suporte.TemCopiaEditavel)
+            {
+                return (path, null);
+            }
+
+            var pergunta = suporte.PerguntaDeCopiaEditavel(Path.GetFileName(path)) ?? string.Empty;
+            if (MessageBox.Show(
+                    pergunta,
+                    "PDF Studio Local",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.Yes) != MessageBoxResult.Yes)
+            {
+                return (path,
+                    $"salvar indisponivel: {suporte.Rotulo} — abra o arquivo de novo para preparar a copia editavel");
+            }
+
+            StatusText = $"Preparando a copia editavel de {Path.GetFileName(path)}...";
+            var resultado = await Task.Run(() => _copiaEditavel.Preparar(path)).ConfigureAwait(true);
+            if (!resultado.Preparada)
+            {
+                Log.Warning(
+                    "Copia editavel nao preparada para {Arquivo}: {Motivo}", path, resultado.Motivo);
+                MessageBox.Show(
+                    $"Nao foi possivel preparar a copia editavel:\n\n{resultado.Motivo}\n\n" +
+                    "O arquivo original sera aberto; editar nele funciona, mas o Salvar vai recusa-lo.",
+                    "PDF Studio Local",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return (path, null);
+            }
+
+            return (resultado.Caminho,
+                $"copia editavel: {Path.GetFileName(resultado.Caminho)} — o original nao foi alterado");
+        }
+        catch (Exception ex)
+        {
+            // Um preparo opcional nao pode derrubar a abertura. O original segue
+            // sendo aberto, e a recusa do Salvar continua sendo a rede embaixo.
+            Log.Warning(ex, "Falha ao oferecer a copia editavel de {Arquivo}.", path);
+            return (path, null);
         }
     }
 
@@ -2049,9 +2165,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // se o commit foi aceito e, quando nao foi, por que — sem isso o
         // usuario digita, a pagina nao muda (a gravacao e a S12) e parece
         // que nada aconteceu.
-        return string.IsNullOrEmpty(_viewer.EditMessage)
+        status = string.IsNullOrEmpty(_viewer.EditMessage)
             ? status
             : $"{status}  ·  {_viewer.EditMessage}";
+
+        // S26b: o aviso da copia editavel e do documento aberto, nao de um
+        // evento. Ele precisa sobreviver ao proximo BuildStatus — que roda no
+        // zoom, na rolagem e no fim da classificacao —, senao a informacao de
+        // que o Salvar vai recusar apareceria por dois segundos e sumiria.
+        return string.IsNullOrEmpty(_avisoCopiaEditavel)
+            ? status
+            : $"{status}  ·  {_avisoCopiaEditavel}";
     }
 
     private void CloseViewer()

@@ -55,6 +55,55 @@ public interface IQpdfTool
     /// Junta varios PDFs em um, na ordem da lista.
     /// </summary>
     QpdfResult Merge(IReadOnlyList<string> inputPdfs, string outputPdf, CancellationToken cancellationToken = default);
+
+}
+
+/// <summary>
+/// O que o preparo de uma copia editavel precisa do qpdf — e <b>so</b> isso.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Interface estreita, e nao uma linha a mais no <see cref="IQpdfTool"/>.</b> O
+/// <see cref="IQpdfTool"/> e a costura do merge, do split e do gerenciador de
+/// paginas: quem o implementa (os falsos de S16a/S17, o compressor) nao tem o que
+/// fazer com um metodo a mais, e um membro novo naquela interface obrigaria tres
+/// arquivos de outras sessoes a mudar sem necessidade. Aqui a costura e do
+/// consumidor: <see cref="EditableCopyPreparer"/>.
+/// </para>
+/// <para>
+/// <b><see cref="QpdfTool"/> implementa as duas</b>, com o mesmo subprocesso e a
+/// mesma regra de argumentos.
+/// </para>
+/// </remarks>
+public interface IEditableCopyTool
+{
+    /// <summary>O executavel foi encontrado.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>
+    /// Reescreve o PDF <b>sem</b> objetos comprimidos, sem xref stream e sem a
+    /// dica de linearizacao — os tres marcadores que o gravador incremental
+    /// recusa.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Medido em 2026-09-21 (qpdf 12.4.1), e o resultado e um so comando para
+    /// tres recusas.</b> Partindo de um PDF com <c>/Type /ObjStm</c> e
+    /// <c>/Type /XRef</c> gerados pelo proprio qpdf, o
+    /// <c>--object-streams=disable</c> produziu um arquivo com <b>zero</b>
+    /// ocorrencias dos dois marcadores e <b>zero</b> de <c>/Linearized</c>, e o
+    /// <c>--check</c> do proprio qpdf aprovou ("No syntax or stream encoding
+    /// errors found").
+    /// </para>
+    /// <para>
+    /// <b>Nunca no mesmo caminho do original.</b> A saida e sempre um arquivo
+    /// novo: o mapa de objetos e reescrito inteiro, entao o journal de edicoes do
+    /// original deixa de valer — e o original do usuario nao pode ser tocado por
+    /// uma operacao de preparo.
+    /// </para>
+    /// </remarks>
+    QpdfResult DisableObjectStreams(
+        string sourcePdf, string outputPdf, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -74,7 +123,7 @@ public interface IQpdfTool
 /// operacao e recusada com motivo legivel — nunca "finge que funcionou".
 /// </para>
 /// </remarks>
-public sealed class QpdfTool : IQpdfTool
+public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
 {
     /// <summary>Nome do executavel procurado em <c>native/qpdf/</c>.</summary>
     private const string ExecutableName = "qpdf.exe";
@@ -198,6 +247,26 @@ public sealed class QpdfTool : IQpdfTool
         arguments.Add(Normalize(outputPdf));
 
         return Run(arguments, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reescreve o PDF sem objetos comprimidos, sem xref stream e sem a dica de
+    /// linearizacao.
+    /// </summary>
+    /// <remarks>
+    /// Mesma regra de argumentos das demais operacoes: vetor, nunca string
+    /// concatenada. O <c>--object-streams=disable</c> e um valor de opcao (com
+    /// <c>=</c>), e nao uma flag seguida de argumento.
+    /// </remarks>
+    public QpdfResult DisableObjectStreams(
+        string sourcePdf, string outputPdf, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePdf);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPdf);
+
+        return Run(
+            ["--object-streams=disable", Normalize(sourcePdf), Normalize(outputPdf)],
+            cancellationToken);
     }
 
     /// <summary>

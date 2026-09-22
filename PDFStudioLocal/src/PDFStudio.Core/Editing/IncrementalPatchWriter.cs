@@ -2519,55 +2519,20 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
     private static void RejectUnsupportedFeatures(byte[] bytes)
     {
-        // Percorre o arquivo todo (os dicionarios de trailer/objetos podem
-        // estar em qualquer ordem) procurando os marcadores problematicos.
-        if (ContainsToken(bytes, "/Encrypt"))
+        // A REGRA NAO MORA AQUI (S26b). A varredura dos marcadores e o veredito
+        // ficam em SuporteDeGravacao: a abertura consulta a MESMA medida para
+        // oferecer a copia editavel antes de o usuario editar. Duas listas de
+        // marcadores divergiriam no primeiro marcador novo, e o sintoma seria a
+        // tela prometer gravacao que o Ctrl+S recusa.
+        var suporte = SuporteDeGravacao.Avaliar(bytes);
+        if (!suporte.PodeGravar)
         {
-            throw new NotSupportedException(
-                "PDF criptografado: a S12 ainda nao preserva o crypt handler. " +
-                "Descriptografe antes de editar (S15).");
-        }
-
-        if (ContainsToken(bytes, "/Type/ObjStm") || ContainsToken(bytes, "/Type /ObjStm"))
-        {
-            // A flag aqui era `--decode=ObjStm`, que NAO existe no qpdf (medido em
-            // 2026-09-21 no qpdf 12.4.1: "unrecognized argument"). A mensagem
-            // mandava o usuario rodar um comando que falha, e o defeito so aparece
-            // com um PDF real (o laudo do usuario) na mao. O comando certo foi
-            // medido: o arquivo decodificado assim SALVA normalmente.
-            throw new NotSupportedException(
-                "PDF com /ObjStm (objetos comprimidos): a S12 nao mexe dentro deles. " +
-                "Reabra com o qpdf que acompanha o aplicativo: " +
-                "qpdf --object-streams=disable original.pdf editavel.pdf (S16).");
-        }
-
-        if (ContainsToken(bytes, "/Type/XRef") || ContainsToken(bytes, "/Type /XRef"))
-        {
-            throw new NotSupportedException(
-                "PDF com xref stream (/Type /XRef): a S12 so escreve xref tradicional. " +
-                "Reabra com qpdf (S16).");
-        }
-
-        if (ContainsToken(bytes, "/Type/Sig") || ContainsToken(bytes, "/Type /Sig"))
-        {
-            throw new NotSupportedException(
-                "PDF assinado (/Sig): a edicao invalida a assinatura. Remova a assinatura " +
-                "antes de editar (S15) ou confirme a perda explicitamente.");
-        }
-
-        if (ContainsToken(bytes, "/Linearized"))
-        {
-            throw new NotSupportedException(
-                "PDF linearizado: o incremental quebra a dica de linearizacao. " +
-                "Reabra sem a linearizacao (S16).");
+            throw new NotSupportedException(suporte.Mensagem);
         }
     }
 
-    private static bool ContainsToken(byte[] bytes, string token)
-    {
-        var needle = Encoding.Latin1.GetBytes(token);
-        return IndexOf(bytes, needle, 0, bytes.Length) >= 0;
-    }
+    private static bool ContainsToken(byte[] bytes, string token) =>
+        SuporteDeGravacao.Contem(bytes, token);
 
     private static Dictionary<int, (long offset, int gen)> BuildObjectMap(byte[] bytes, long lastXrefOffset)
     {

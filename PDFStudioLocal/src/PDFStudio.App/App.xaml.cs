@@ -152,7 +152,21 @@ public partial class App : Application
         // S16: o merge e uma operacao de producao (qpdf subprocesso), sem
         // estado por solicitacao — singleton. O view-model da janela e
         // transient, e ganha um CreatePdfViewModel fresco a cada abertura.
-        services.AddSingleton<IQpdfTool, QpdfTool>();
+        // A instancia concreta e registrada uma vez e servida pelas duas
+        // costuras (merge/split/paginas e o preparo da copia editavel): sao o
+        // mesmo executavel, resolvido do mesmo jeito, num subprocesso por
+        // chamada.
+        services.AddSingleton(_ => new QpdfTool());
+        services.AddSingleton<IQpdfTool>(sp => sp.GetRequiredService<QpdfTool>());
+
+        // S26b: o preparo da copia editavel — o mesmo qpdf, e nao um segundo
+        // caminho de subprocesso. Registrado por fabrica explicita porque quem
+        // chama nao escolhe o executavel (ele vem de native/qpdf/, resolvido
+        // pelo proprio QpdfTool).
+        services.AddSingleton<IEditableCopyTool>(sp => sp.GetRequiredService<QpdfTool>());
+        services.AddSingleton<IEditableCopyPreparer>(sp =>
+            new EditableCopyPreparer(sp.GetRequiredService<IEditableCopyTool>()));
+
         services.AddSingleton<IMergePipeline, MergePipeline>();
         services.AddTransient<CreatePdfViewModel>();
         services.AddTransient<CreatePdfWindow>();

@@ -2538,6 +2538,83 @@ MUTATIONS = {
         "_candidato = new ScannedEditDecision(regiao, novoTexto, ScannedEditOptions.Default);",
         "as opcoes do ajuste manual morrem na fronteira painel -> sessao: offset nao sai do lugar",
     ),
+
+    # S26b - copia editavel oferecida na abertura. Os mutantes atacam a MEDIDA
+    # unica do suporte (SuporteDeGravacao), o preparo (EditableCopyPreparer), a
+    # linha de comando do qpdf e a delegacao do writer.
+    #
+    # DESCARTADAS, com nota, para nao virarem "SOBREVIVEU" fingindo lacuna:
+    #  - trocar a ORDEM dos marcadores em Avaliar (Sig antes de ObjStm): nenhum
+    #    teste monta um arquivo com /Type /Sig E /Type /ObjStm. A ordem entre
+    #    eles e indistinguivel com o corpus sintetico - mutante equivalente.
+    #  - o fallback para o temporario dentro de Preparar (pasta sem permissao):
+    #    exige uma pasta somente-leitura, que o teste de unidade nao monta; o
+    #    caminho e medido pela EVIDENCIA (harness), nao pela suite.
+    #  - a fiacao na tela (MainViewModel.OferecerCopiaEditavelAsync): o projeto
+    #    de teste nao referencia PDFStudio.App (mesmo recorte da S20b). Quem
+    #    prova e a evidencia de janela.
+    "S01": (
+        "src/PDFStudio.Core/Editing/SuporteDeGravacao.cs",
+        "public bool TemCopiaEditavel => Recusa is RecusaDeGravacao.ObjetosComprimidos\n"
+        "        or RecusaDeGravacao.XRefStream\n"
+        "        or RecusaDeGravacao.Linearizado;",
+        "public bool TemCopiaEditavel => false;",
+        "a medida diz que nao ha copia a preparar: a abertura para de oferecer (a recusa volta ao Ctrl+S)",
+    ),
+    "S02": (
+        "src/PDFStudio.Core/Editing/SuporteDeGravacao.cs",
+        'if (Contem(bytes, "/Type/ObjStm") || Contem(bytes, "/Type /ObjStm"))',
+        "if (false)",
+        "objetos comprimidos deixam de ser recusados: o writer grava dentro de /ObjStm",
+    ),
+    "S03": (
+        "src/PDFStudio.Core/Editing/SuporteDeGravacao.cs",
+        'if (Contem(bytes, "/Type/ObjStm") || Contem(bytes, "/Type /ObjStm"))',
+        'if (Contem(bytes, "/Type/ObjStm"))',
+        "so a forma SEM espaco e reconhecida: quem escreve '/Type /ObjStm' passa como gravavel",
+    ),
+    "S04": (
+        "src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs",
+        "        if (!suporte.PodeGravar)\n        {\n            throw new NotSupportedException(suporte.Mensagem);\n        }",
+        "        if (false)\n        {\n            throw new NotSupportedException(suporte.Mensagem);\n        }",
+        "o writer deixa de delegar a medida unica: a recusa some e o arquivo e gravado por cima",
+    ),
+    "S05": (
+        "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
+        "            if (!ocupado(candidato))",
+        "            if (true)",
+        "o nome da copia ignora o que ja existe: a copia anterior (ou o trabalho do usuario) e sobrescrita",
+    ),
+    "S06": (
+        "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
+        "        var pasta = Path.GetDirectoryName(Path.GetFullPath(pdfPath));",
+        "        var pasta = string.Empty;",
+        "a copia vai sempre para o temporario: o usuario salva num arquivo que nao escolheu",
+    ),
+    "S07": (
+        "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
+        "        var suporte = SuporteDeGravacao.AvaliarArquivo(destino);",
+        "        var suporte = SuporteDeGravacao.Gravavel;",
+        "o preparo CONFIA no qpdf em vez de reconferir: copia que ainda nao grava vai para a tela",
+    ),
+    "S08": (
+        "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
+        "        if (!_qpdf.IsAvailable)",
+        "        if (false)",
+        "sem qpdf o preparo segue em frente: o usuario recebe erro de arquivo inexistente em vez do motivo",
+    ),
+    "S09": (
+        "src/PDFStudio.Core/Editing/EditableCopyPreparer.cs",
+        "                return limpa;",
+        '                return "sem mensagem do qpdf";',
+        "o motivo do qpdf nao chega a tela: quem le so sabe que falhou",
+    ),
+    "S10": (
+        "src/PDFStudio.Core/Editing/QpdfTool.cs",
+        '            ["--object-streams=disable", Normalize(sourcePdf), Normalize(outputPdf)],',
+        '            ["--object-streams=generate", Normalize(sourcePdf), Normalize(outputPdf)],',
+        "o comando do preparo e o INVERSO (gera object streams): a copia nasce com o marcador",
+    ),
 }
 
 

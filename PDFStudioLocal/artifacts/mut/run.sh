@@ -422,6 +422,23 @@ case "$SESSION" in
     IDS="C34 C35 C36"
     FILTER='FullyQualifiedName~S20dParserTests|FullyQualifiedName~S20cSessaoTests'
     ;;
+  s26b)
+    # Copia editavel oferecida na abertura (SuporteDeGravacao +
+    # EditableCopyPreparer + QpdfTool). O filtro cobre as duas classes novas e a
+    # classe do writer: a delegacao (Q04) e a recusa por marcador so morrem na
+    # teoria de recusas do IncrementalPatchWriterTests.
+    #
+    # CONTAGEM DO FILTRO (regra 7, medida em 2026-09-21): 33 testes - 22 das duas
+    # classes novas + 11 do IncrementalPatchWriterTests.
+    #
+    # Nenhuma mutacao e declarada SOBREVIVENTE. O que NAO tem mutante (nota no
+    # apply.py): a ordem entre marcadores (equivalente sem um arquivo com /Sig E
+    # /ObjStm), o fallback para o temporario numa pasta sem permissao (exige
+    # pasta somente-leitura) e a fiacao na tela (o projeto de teste nao referencia
+    # PDFStudio.App) - este ultimo e provado pela evidencia de janela.
+    IDS="S01 S02 S03 S04 S05 S06 S07 S08 S09 S10"
+    FILTER='FullyQualifiedName~S26bSuporteDeGravacaoTests|FullyQualifiedName~S26bCopiaEditavelTests|FullyQualifiedName~IncrementalPatchWriterTests'
+    ;;
   *)    echo "sessao desconhecida: $SESSION (use s14b, s11d, s11c, s14c, s14d, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26, s27a, s20c ou s20d)"
     exit 2
     ;;
@@ -873,6 +890,18 @@ declare -A ARQUIVO=(
   [C34]=src/PDFStudio.ScannedEdit/ScannedEditOptionsParser.cs
   [C35]=src/PDFStudio.ScannedEdit/ScannedEditOptionsParser.cs
   [C36]=src/PDFStudio.ScannedEdit/ScannedEditSession.cs
+  # S26b - copia editavel oferecida na abertura (SuporteDeGravacao,
+  # EditableCopyPreparer, QpdfTool e a delegacao no IncrementalPatchWriter).
+  [S01]=src/PDFStudio.Core/Editing/SuporteDeGravacao.cs
+  [S02]=src/PDFStudio.Core/Editing/SuporteDeGravacao.cs
+  [S03]=src/PDFStudio.Core/Editing/SuporteDeGravacao.cs
+  [S04]=src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs
+  [S05]=src/PDFStudio.Core/Editing/EditableCopyPreparer.cs
+  [S06]=src/PDFStudio.Core/Editing/EditableCopyPreparer.cs
+  [S07]=src/PDFStudio.Core/Editing/EditableCopyPreparer.cs
+  [S08]=src/PDFStudio.Core/Editing/EditableCopyPreparer.cs
+  [S09]=src/PDFStudio.Core/Editing/EditableCopyPreparer.cs
+  [S10]=src/PDFStudio.Core/Editing/QpdfTool.cs
 )
 
 TMP="/tmp/$SESSION"
