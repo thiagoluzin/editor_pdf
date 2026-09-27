@@ -91,7 +91,7 @@ public partial class App : Application
     /// Registro de servicos. Cada fase adiciona os seus; aqui ficam apenas
     /// os objetos do shell.
     /// </summary>
-    private static void ConfigureServices(HostBuilderContext context, IServiceCollection services)
+    internal static void ConfigureServices(HostBuilderContext context, IServiceCollection services)
     {
         services.AddSingleton<MainWindow>();
 
@@ -167,7 +167,9 @@ public partial class App : Application
         services.AddSingleton<IEditableCopyPreparer>(sp =>
             new EditableCopyPreparer(sp.GetRequiredService<IEditableCopyTool>()));
 
-        services.AddSingleton<IMergePipeline, MergePipeline>();
+        services.AddSingleton<IExternalConverter>(_ => new LibreOfficeConverter());
+        services.AddSingleton<IMergePipeline>(sp => new MergePipeline(
+            sp.GetRequiredService<IQpdfTool>(), sp.GetRequiredService<IExternalConverter>()));
         services.AddTransient<CreatePdfViewModel>();
         services.AddTransient<CreatePdfWindow>();
 

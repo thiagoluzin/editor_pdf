@@ -198,11 +198,10 @@ public sealed class S23aCorpusTests : IDisposable
             Assert.True(TemTinta(bitmap), $"o fundo do slide {i + 1} decodificou em branco.");
         }
 
-        // O fundo nao engole o texto: os elementos de alta confianca continuam
-        // editaveis por cima. Medido nesta fixture: 15 de 15 blocos passam pelo
-        // portao, entao "nenhum texto" e sempre defeito — e um portao que
-        // descartasse tudo passaria em todas as outras assercoes deste teste.
-        Assert.NotEmpty(slides[0].Slide.Descendants<D.Text>());
+        // Fidelidade conserva a pagina renderizada sem duplicar texto sobre ela.
+        // O modo Editavel e verificado separadamente abaixo.
+        Assert.Empty(slides[0].Slide.Descendants<D.Text>());
+        Assert.Equal(3, resultado.FidelityPageCount);
 
         // Paginas diferentes, fundos diferentes. Sem isso, "usa o fundo" fica
         // verdadeiro para um exportador que rasteriza sempre a pagina 1.

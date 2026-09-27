@@ -169,6 +169,7 @@ public sealed class CreatePdfViewModel : ObservableObject, IDisposable
     public void AddFiles(IEnumerable<string> paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        if (IsBusy || _disposed) return;
 
         var quantos = 0;
         foreach (var path in paths)
@@ -254,9 +255,11 @@ public sealed class CreatePdfViewModel : ObservableObject, IDisposable
         // containers da tela (armadilha 27).
         var items = Items.Select(i => new MergeItem { Path = i.Path, Kind = i.Kind }).ToList();
 
-        _cancellation = new CancellationTokenSource();
+        var cancellation = new CancellationTokenSource();
+        _cancellation = cancellation;
         var progresso = new Progress<MergeProgress>(p =>
         {
+            if (!IsBusy || _disposed) return;
             Current = p.Current;
             Total = p.Total;
             CurrentFile = p.FileName;
@@ -267,8 +270,8 @@ public sealed class CreatePdfViewModel : ObservableObject, IDisposable
         ClearResults();
         try
         {
-            var report = await _pipeline.RunAsync(
-                items, saida, MergeOptions.A4, progresso, _cancellation.Token);
+            var report = await Task.Run(() => _pipeline.RunAsync(
+                items, saida, MergeOptions.A4, progresso, cancellation.Token), cancellation.Token);
 
             // Devolve o resultado para a linha certa da lista.
             for (var i = 0; i < items.Count && i < Items.Count; i++)
@@ -299,7 +302,7 @@ public sealed class CreatePdfViewModel : ObservableObject, IDisposable
             IsBusy = false;
             Current = 0;
             CurrentFile = string.Empty;
-            _cancellation.Dispose();
+            cancellation.Dispose();
             _cancellation = null;
         }
     }
@@ -323,7 +326,6 @@ public sealed class CreatePdfViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         _cancellation?.Cancel();
-        _cancellation?.Dispose();
-        _cancellation = null;
+        // A operacao ainda pode estar usando o token; ela e dona do Dispose.
     }
 }

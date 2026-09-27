@@ -60,6 +60,7 @@ public sealed class CommandStack
     /// limite de memoria. A UI exibe um aviso nao-silencioso (armadilha 12).
     /// </summary>
     public event EventHandler<OldestUndoDiscardedEventArgs>? OldestEntryDiscarded;
+    public event EventHandler? Changed;
 
     public CommandStack(int undoLimit = DefaultUndoLimit)
     {
@@ -98,6 +99,8 @@ public sealed class CommandStack
 
         if (_undo.Last is { Value: { } lastEntry } && command.TryCoalesce(lastEntry.Command))
         {
+            _redo.Clear();
+            Changed?.Invoke(this, EventArgs.Empty);
             // O anterior incorporou este. Descarta a entrada nova.
             return;
         }
@@ -119,6 +122,7 @@ public sealed class CommandStack
                 this,
                 new OldestUndoDiscardedEventArgs(oldest.Value.Command.Description));
         }
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -136,6 +140,7 @@ public sealed class CommandStack
         _undo.RemoveLast();
         entry.Command.Undo();
         _redo.Push(entry);
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -152,6 +157,7 @@ public sealed class CommandStack
         var entry = _redo.Pop();
         entry.Command.Execute();
         _undo.AddLast(entry);
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -163,6 +169,7 @@ public sealed class CommandStack
     {
         _undo.Clear();
         _redo.Clear();
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>

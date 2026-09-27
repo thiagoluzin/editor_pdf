@@ -14,10 +14,12 @@
 ; exige que o app funcione com a internet desligada.
 
 #define MyAppName "PDFStudioLocal"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "PDFStudioLocal"
 #define MyAppExeName "PDFStudio.App.exe"
-#define PublishDir "..\artifacts\publish"
+#ifndef PublishDir
+  #define PublishDir "..\artifacts\publish"
+#endif
 #define RepoRoot ".."
 
 [Setup]
@@ -75,7 +77,7 @@ Name: "desktopicon"; Description: "Atalho na area de trabalho"; GroupDescription
 
 [Files]
 ; O executavel e TUDO que o publish gerou, incluindo native\ e models\.
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.lib"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

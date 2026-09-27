@@ -16,4 +16,7 @@ public interface IPdfDocumentService
     /// <exception cref="PDFStudio.Core.Pdf.PdfCorruptedException">PDF invalido.</exception>
     /// <exception cref="PDFStudio.Core.Pdf.PdfUnsupportedException">Recurso nao suportado.</exception>
     IPdfDocument Open(string path, string? password = null);
+
+    /// <summary>Opens a private snapshot so a live viewer never locks the original.</summary>
+    IPdfDocument OpenSnapshot(string path, string? password = null) => Open(path, password);
 }

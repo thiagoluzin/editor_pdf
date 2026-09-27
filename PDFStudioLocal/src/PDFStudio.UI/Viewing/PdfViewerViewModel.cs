@@ -154,6 +154,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         _dispatcher = Dispatcher.CurrentDispatcher;
         TextStyle = new TextStylePanelViewModel(_fontCatalog);
         Insertion = new TextInsertionPanelViewModel(_fontCatalog);
+        Insertion.PropertyChanged += (_, _) => OnPropertyChanged(nameof(HasUnsavedEdits));
 
         // S14d — os dois botoes de arquivo do inspetor de imagem. O
         // `CanExecute` le as propriedades publicas, entao nao ha estado
@@ -1909,6 +1910,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         var novoTexto = _activeEdit.Text;
+        if (novoTexto == SelectedObject.CurrentText)
+        {
+            CancelInlineEdit();
+            return true;
+        }
         var plan = _textEngine.Edit(SelectedObject, novoTexto);
 
         if (!plan.CanApply)
@@ -1929,14 +1935,40 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Fecha a caixa de edicao sem aplicar (<c>Esc</c>).</summary>
     public void CancelInlineEdit()
     {
-        if (_activeEditPage >= 0 && _activeEditPage < Pages.Count)
-        {
-            Pages[_activeEditPage].InlineEdit = null;
-        }
-
+        var page = _activeEditPage;
+        if (_activeEdit is not null) _activeEdit.PropertyChanged -= OnDraftTextChanged;
         _activeEdit = null;
         _activeEditPage = -1;
+        if (page >= 0 && page < Pages.Count)
+        {
+            Pages[page].InlineEdit = null;
+        }
         OnPropertyChanged(nameof(IsEditingObject));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+    }
+
+    /// <summary>Accept active text and insertion drafts before any save/export.</summary>
+    public bool CommitPendingText()
+    {
+        if (_activeEdit is not null && !CommitInlineEdit()) return false;
+        if (_insertEdit is not null) CommitInsertText();
+        if (Insertion.HasBox && !string.IsNullOrWhiteSpace(Insertion.Text))
+        {
+            if (!Insertion.CanApplyNow)
+            {
+                EditMessage = Insertion.Message ?? "O texto nao cabe na caixa. Ajuste o tamanho ou a fonte.";
+                return false;
+            }
+            Insertion.ApplyCommand.Execute(null);
+            if (!string.IsNullOrWhiteSpace(Insertion.Text)) return false;
+        }
+        return true;
+    }
+
+    private void OnDraftTextChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(InlineTextEdit.Text))
+            OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
     // ------------------------------------- S11d: inserir texto novo ----
@@ -2101,6 +2133,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // A borracha ja foi atualizada no ultimo movimento, mas repetir aqui
         // garante que o retangulo final e o do ponto em que o botao subiu — o
         // ultimo pixel pode nao ter disparado MouseMove.
+        // A click in empty space creates a usable box; dragging still sizes it explicitly.
+        if (Math.Abs(xPx - _insertAnchorX) < 3 && Math.Abs(yPx - _insertAnchorY) < 3)
+        {
+            xPx = Math.Min(Pages[dragPage].Width, _insertAnchorX + 220 * _zoom);
+            yPx = Math.Min(Pages[dragPage].Height, _insertAnchorY + 32 * _zoom);
+        }
         InsertBoxOn(dragPage).FromCorners(_insertAnchorX, _insertAnchorY, xPx, yPx);
 
         // <b>A unica conversao do gesto.</b> A geometria e a do MODELO — a mesma
@@ -2185,6 +2223,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public void CancelInsertText()
     {
         var page = _insertEditPage;
+        if (_insertEdit is not null) _insertEdit.PropertyChanged -= OnDraftTextChanged;
         _insertEdit = null;
         _insertEditPage = -1;
 
@@ -2194,6 +2233,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(IsInsertingText));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
     /// <summary>
@@ -2258,6 +2298,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         _insertEdit = edit;
+        edit.PropertyChanged += OnDraftTextChanged;
         _insertEditPage = pageIndex;
         Pages[pageIndex].InlineEdit = edit;
         OnPropertyChanged(nameof(IsInsertingText));
@@ -2354,6 +2395,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     {
         get
         {
+            if (_activeEdit is not null && _activeEdit.Text != SelectedObject?.CurrentText) return true;
+            if (!string.IsNullOrWhiteSpace(_insertEdit?.Text)) return true;
+            if (Insertion.HasBox && !string.IsNullOrWhiteSpace(Insertion.Text)) return true;
+            if (_camadasOcrPendentes.Count > 0) return true;
             if (_objectProvider is null)
             {
                 return false;
@@ -2406,6 +2451,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(HasPendingScannedLayers));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
     private List<PageModel> EnumeratePageModels()
@@ -2434,6 +2480,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         _activeEdit = edit;
+        edit.PropertyChanged += OnDraftTextChanged;
         _activeEditPage = pageIndex;
         Pages[pageIndex].InlineEdit = edit;
         OnPropertyChanged(nameof(IsEditingObject));

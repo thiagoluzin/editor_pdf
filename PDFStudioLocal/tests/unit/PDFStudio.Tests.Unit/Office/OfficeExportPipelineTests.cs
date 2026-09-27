@@ -28,6 +28,85 @@ namespace PDFStudio.Tests.Unit.Office;
 /// </remarks>
 public class OfficeExportPipelineTests
 {
+    [Fact]
+    public void WordEditableIncludesOcrLayerWithoutDuplicatingScannedPage()
+    {
+        var source = Corpus("hard-11-scan-com-camada-ocr.pdf");
+        var expected = new PdfAnalyzer().Analyze(source).Pages[0].TextObjects
+            .Where(t => t.IsInvisible).Select(t => t.CurrentText.Trim()).Where(t => t.Length > 0).ToList();
+        Assert.NotEmpty(expected);
+        var target = Temporario(".docx");
+        try
+        {
+            var result = new OfficeExportPipeline().Export(source, OfficeExportFormat.Word, target, ExportMode.Editable);
+            Assert.True(result.Success);
+            using var doc = WordprocessingDocument.Open(target, false);
+            var text = doc.MainDocumentPart!.Document.InnerText;
+            foreach (var line in expected) Assert.Contains(line, text);
+            Assert.Empty(doc.MainDocumentPart.ImageParts);
+        }
+        finally { File.Delete(target); }
+    }
+    [Fact]
+    public void PowerPoint_EditablePackageIsValidAndKeepsText()
+    {
+        var destino = Temporario(".pptx");
+        try
+        {
+            new OfficeExportPipeline().Export(Corpus("sample-01-texto-1pagina.pdf"),
+                OfficeExportFormat.PowerPoint, destino, ExportMode.Editable);
+            using var doc = PresentationDocument.Open(destino, false);
+            Assert.Contains("Amostra 01", doc.PresentationPart!.SlideParts.Single().Slide.InnerText);
+            var errors = new DocumentFormat.OpenXml.Validation.OpenXmlValidator().Validate(doc).ToList();
+            Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => e.Description)));
+        }
+        finally { File.Delete(destino); }
+    }
+
+    [Fact]
+    public void PowerPoint_DefaultFidelity_EmbedsRenderedDigitalPage()
+    {
+        var destino = Temporario(".pptx");
+        try
+        {
+            var result = new OfficeExportPipeline().Export(
+                Corpus("sample-01-texto-1pagina.pdf"), OfficeExportFormat.PowerPoint, destino);
+            Assert.True(result.Success);
+            Assert.Empty(result.Warnings);
+            using var doc = PresentationDocument.Open(destino, false);
+            var slide = Assert.Single(doc.PresentationPart!.SlideParts);
+            Assert.NotEmpty(slide.ImageParts);
+            Assert.Empty(slide.Slide.Descendants<DocumentFormat.OpenXml.Presentation.Shape>());
+            Assert.Equal(1, result.FidelityPageCount);
+            var fill = Assert.Single(slide.Slide.Descendants<DocumentFormat.OpenXml.Drawing.FillRectangle>());
+            Assert.True(fill.Left!.Value > 0);
+            var errors = new DocumentFormat.OpenXml.Validation.OpenXmlValidator().Validate(doc).ToList();
+            Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => $"{e.Path?.XPath}: {e.Description}")));
+        }
+        finally { File.Delete(destino); }
+    }
+
+    [Fact]
+    public void Excel_PreservesCodesAndNumericPricesInActualPackage()
+    {
+        var destino = Temporario(".xlsx");
+        try
+        {
+            var result = new OfficeExportPipeline().Export(
+                Corpus("hard-14-tabela-grade.pdf"), OfficeExportFormat.Excel, destino);
+            Assert.True(result.Success);
+            using var doc = SpreadsheetDocument.Open(destino, false);
+            var cells = doc.WorkbookPart!.WorksheetParts.Single().Worksheet
+                .Descendants<DocumentFormat.OpenXml.Spreadsheet.Cell>().ToDictionary(c => c.CellReference!.Value!);
+            Assert.Equal("001", cells["A2"].InnerText);
+            Assert.Equal("002", cells["A3"].InnerText);
+            Assert.Equal(DocumentFormat.OpenXml.Spreadsheet.CellValues.InlineString, cells["A2"].DataType!.Value);
+            Assert.Equal(DocumentFormat.OpenXml.Spreadsheet.CellValues.Number, cells["C2"].DataType!.Value);
+            Assert.Equal("4.5", cells["C2"].InnerText);
+        }
+        finally { File.Delete(destino); }
+    }
+
     private static string Temporario(string extensao) =>
         Path.Combine(Path.GetTempPath(), $"fase6-{Guid.NewGuid():N}{extensao}");
 

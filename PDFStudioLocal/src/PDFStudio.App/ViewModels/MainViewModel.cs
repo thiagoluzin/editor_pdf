@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -27,6 +27,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private readonly IPdfDocumentService _documentService;
     private readonly IFileDialogService _fileDialog;
+    private readonly IUserDialogs _dialogs;
 
     /// <summary>
     /// Diálogos de imagem (S14d). O viewer opera a imagem; o App é quem sabe
@@ -187,7 +188,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IPasswordPrompt passwordPrompt,
         IOfficeExportPipeline officeExport,
         IEditableCopyPreparer copiaEditavel,
-        IPageTriageService? triagem = null)
+        IPageTriageService? triagem = null, IUserDialogs? dialogs = null)
     {
         ArgumentNullException.ThrowIfNull(documentService);
         ArgumentNullException.ThrowIfNull(fileDialog);
@@ -198,6 +199,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         _documentService = documentService;
         _fileDialog = fileDialog;
+        _dialogs = dialogs ?? new UserDialogs();
         _imageDialogs = imageDialogs;
         _passwordPrompt = passwordPrompt;
         _officeExport = officeExport;
@@ -206,7 +208,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // S27: sem servico injetado, triagem offline pura (Jev desativado).
         _triagem = triagem ?? new PageTriageService(JevOptions.Desativado);
 
-        OpenCommand = new AsyncRelayCommand(OpenAsync);
+        OpenCommand = new AsyncRelayCommand(OpenAsync, () => !IsBusy);
         ZoomInCommand = new RelayCommand(() => _viewer?.ZoomIn());
         ZoomOutCommand = new RelayCommand(() => _viewer?.ZoomOut());
         FitWidthCommand = new RelayCommand(() => _viewer?.FitWidth());
@@ -239,7 +241,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // ANALISE ter chegado: a estimativa e feita sobre o modelo, e um dialogo
         // sem ele nao teria o que mostrar. O portao e `AlvoDeCompressao`, que so
         // fica pronto quando a analise termina (ver ClassifyInBackgroundAsync).
-        CompressCommand = new RelayCommand(OpenCompression, () => AlvoDeCompressao is not null);
+        CompressCommand = new AsyncRelayCommand(OpenCompressionAsync, () => !IsBusy && AlvoDeCompressao is not null);
 
         // Classificacao e diagnostico (S08).
         Diagnostics = new PageDiagnosticsViewModel();
@@ -283,8 +285,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // Salvamento (S12b): grava as edicoes no PDF via IncrementalPatchWriter.
         // Habilita so quando ha edicao ainda nao gravada.
-        SaveCommand = new AsyncRelayCommand(SaveAsync, () => HasUnsavedEdits);
-        SaveAsCommand = new AsyncRelayCommand(SaveAsAsync, () => HasUnsavedEdits);
+        SaveCommand = new AsyncRelayCommand(async () => { await SaveAsync(); }, () => !IsBusy && HasUnsavedEdits);
+        SaveAsCommand = new AsyncRelayCommand(SaveAsAsync, () => !IsBusy && HasDocument);
 
         // Fase 6: exportacao Office. Depende do documento aberto (o PDF que
         // esta na tela e o que vai ser lido do disco), e nao da analise ter
@@ -303,7 +305,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OcrPageCommand = new AsyncRelayCommand(
             () => OcrPaginaAtualAsync(),
             () => _ocrDisponibilidade is { Disponivel: true }
-                && !IsOcrEmAndamento
+                && !IsOcrEmAndamento && !IsBusy
                 && _viewer is not null);
         OcrCancelCommand = new RelayCommand(
             () => _ocrCancellation?.Cancel(),
@@ -352,29 +354,34 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// Save usaria os <see cref="TextObject.OperatorRange"/> certos — sem isso,
     /// um segundo Save corromperia o arquivo (armadilha do save encadeado).
     /// </summary>
-    private async Task SaveAsync()
+    private async Task<bool> SaveAsync()
     {
-        if (_viewer is null)
+        if (_viewer is null || IsBusy)
         {
-            return;
+            return false;
         }
 
+        if (!_viewer.CommitPendingText())
+        {
+            StatusText = _viewer.EditMessage ?? "Revise o texto antes de salvar.";
+            return false;
+        }
         var plans = _viewer.GetDirtyEditPlans();
         var hasPageWork = _pages is not null && _pages.HasChanges;
         var temCamadasOcr = _viewer.HasPendingScannedLayers;
-        if (plans.Count == 0 && !hasPageWork && !temCamadasOcr)
+        if (plans.Count == 0 && !hasPageWork && !temCamadasOcr && !_armazemS20c.TemDecisoes)
         {
             StatusText = "Nenhuma edicao aplicavel para salvar";
-            return;
+            return false;
         }
 
         // S25: assinatura primeiro — o aviso precisa aparecer ANTES de gravar.
         if (!ConfirmarPerdaDeAssinatura())
         {
-            return;
+            return false;
         }
 
-        await WriteAndReloadAsync(_viewer.FilePath, _viewer.FilePath, plans);
+        return await WriteAndReloadAsync(_viewer.FilePath, _viewer.FilePath, plans);
     }
 
     /// <summary>
@@ -402,18 +409,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         var nome = NomeDoFormato(format);
-        var origem = _viewer.FilePath;
-
-        if (HasUnsavedEdits &&
-            MessageBox.Show(
-                $"Ha edicoes ainda nao salvas. A exportacao para {nome} le o arquivo em disco " +
-                "e elas NAO entram.\n\nSalvar antes de exportar?",
-                "PDF Studio Local",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question) == MessageBoxResult.Yes)
-        {
-            await SaveAsync();
-        }
+        if (!await ConfirmPendingEditsAsync()) return;
+        var origem = _viewer!.FilePath;
 
         var destino = _fileDialog.SaveOfficeAs(format, origem);
         if (string.IsNullOrEmpty(destino))
@@ -428,13 +425,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             // Fora da thread da interface: a analise e a gravacao levam segundos
             // num documento grande, e o pipeline nao toca em nada da tela.
-            var resultado = await Task.Run(() => _officeExport.Export(origem, format, destino))
+            var resultado = await Task.Run(() => _officeExport.Export(origem, format, destino,
+                format == OfficeExportFormat.Word ? PDFStudio.Layout.ExportMode.Editable : null))
                 .ConfigureAwait(true);
 
             if (!resultado.Success)
             {
                 StatusText = $"Exportacao para {nome} recusada";
-                MessageBox.Show(
+                _dialogs.Show(
                     $"Nada foi gravado.\n\n{resultado.Refusal ?? "o motor nao produziu arquivo"}",
                     "PDF Studio Local",
                     MessageBoxButton.OK,
@@ -451,7 +449,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // exportacao viraria ruido e seria fechada sem leitura.
             if (resultado.Warnings.Count > 0)
             {
-                MessageBox.Show(
+                _dialogs.Show(
                     $"Arquivo gravado: {resultado.OutputPath}\n\nAvisos do motor:\n\n" +
                     string.Join("\n", resultado.Warnings),
                     "PDF Studio Local",
@@ -463,7 +461,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             Log.Error(ex, "Falha ao exportar {Arquivo} para {Formato}.", origem, nome);
             StatusText = $"Falha ao exportar para {nome}";
-            MessageBox.Show(
+            _dialogs.Show(
                 $"Nao foi possivel exportar para {nome}:\n\n{ex.Message}",
                 "PDF Studio Local",
                 MessageBoxButton.OK,
@@ -487,20 +485,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Grava as edicoes em um novo arquivo e reabre-o.</summary>
     private async Task SaveAsAsync()
     {
-        if (_viewer is null)
+        if (_viewer is null || IsBusy)
         {
             return;
         }
 
+        if (!_viewer.CommitPendingText())
+        {
+            StatusText = _viewer.EditMessage ?? "Revise o texto antes de salvar.";
+            return;
+        }
         var plans = _viewer.GetDirtyEditPlans();
-        var hasPageWork = _pages is not null && _pages.HasChanges;
-        var temCamadasOcr = _viewer.HasPendingScannedLayers;
-        if (plans.Count == 0 && !hasPageWork && !temCamadasOcr)
-        {
-            StatusText = "Nenhuma edicao aplicavel para salvar";
-            return;
-        }
-
         var target = _fileDialog.SavePdfAs(_viewer.FilePath);
         if (string.IsNullOrEmpty(target))
         {
@@ -532,7 +527,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             throw new InvalidOperationException(disponibilidade.Motivo);
         }
 
-        return new RapidOcrEngine(disponibilidade.Modelos);
+        return new RapidOcrEngine(disponibilidade.Modelos, new OcrEngineOptions
+        {
+            IntraOpThreads = Math.Min(4, Environment.ProcessorCount),
+            InterOpThreads = 1,
+        });
     }
 
     /// <summary>
@@ -669,15 +668,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // S20c: o painel de regiões lê o armazém — se estiver aberto sobre
             // esta página, reabre com o plano novo (o re-OCR substitui: as
             // decisões antigas foram descartadas com o registro novo).
-            if (_painelRegioes.Visivel)
-            {
-                _painelRegioes.Abrir(pagina);
-            }
+            _painelRegioes.Abrir(pagina);
 
             OnPropertyChanged(nameof(HasUnsavedEdits));
             SaveCommand.NotifyCanExecuteChanged();
             SaveAsCommand.NotifyCanExecuteChanged();
-            StatusText = $"OCR: {resultado.Motivo} — salve para gravar a camada pesquisavel.";
+            StatusText = $"OCR: {resultado.Motivo} Selecione uma linha no painel para editar; Ctrl+S grava o resultado.";
         }
         catch (OperationCanceledException)
         {
@@ -740,7 +736,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private static (double largura, double altura) S20cDimensoes(PageModel? pagina) =>
         pagina is null ? (0, 0) : (pagina.WidthPt, pagina.HeightPt);
 
-    private async Task WriteAndReloadAsync(
+    private async Task<bool> WriteAndReloadAsync(
         string sourcePath, string outputPath, IReadOnlyList<TextEditPlan> plans)
     {
         try
@@ -764,7 +760,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // O Apply exige AO MENOS um plano de texto ou operacao de pagina
             // (lanca caso contrario) — um save so de camada OCR pula direto
             // para o ApplyScannedEdit so-de-camada.
-            var temTrabalhoDeTexto = plans.Count > 0 || (_pages is { HasChanges: true });
 
             // S20c (tarefa 4): patches de imagem+camada, montados ANTES de fechar o viewer — o render
             // precisa do documento aberto (armadilha 8: mesmo fluxo de gravacao da S20b, sem segundo caminho).
@@ -782,7 +777,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 if (!ConfirmarTrocaDeImagemCompartilhada(patchesS20c))
                 {
-                    return;
+                    return false;
                 }
                 // Confirmou: remonta com allowShared — a pergunta aconteceu ANTES
                 // de fechar o viewer e de qualquer gravação.
@@ -791,45 +786,25 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     allowShared: true);
             }
 
-            // Fechar os leitores ANTES de gravar: o Pdfium mantem o arquivo
-            // aberto por caminho enquanto o documento esta na tela, e o
-            // vive (medido na S20b com probe externo sobre o caminho real, app
-            // aberto). E o que o nome WriteAndReload promete: fechar, gravar,
-            // reabrir — o OpenFileAsync abaixo recria viewer, indice e analise
-            // a partir do arquivo JA salvo. Roda na UI: CloseViewer toca
-            // estado observavel.
-            CloseViewer();
-
-            await Task.Run(() =>
-            {
-                if (temTrabalhoDeTexto)
-                {
-                    new IncrementalPatchWriter().Apply(sourcePath, outputPath, plans, pages);
-                }
-                if (camadas.Count > 0 || patchesS20c.Count > 0)
-                {
-                    // S20c: camadas so-de-camada para paginas SEM decisao, patches de
-                    // imagem+camada para paginas COM decisao - no MESMO ApplyScannedEdit.
-                    var porPaginaS20c = patchesS20c.ToDictionary(p => p.PageIndex);
-                    var listaS20c = camadas
-                        .Where(c => !porPaginaS20c.ContainsKey(c.PageIndex))
-                        .Select(c => new ScannedEditPatch(
-                            c.PageIndex, Images: [], Layer: c.Lines))
-                        .Concat(patchesS20c)
-                        .ToArray();
-                    new IncrementalPatchWriter().ApplyScannedEdit(
-                        outputPath,
-                        outputPath,
-                        listaS20c);
-                }
-            }).ConfigureAwait(true);
+            var porPaginaS20c = patchesS20c.ToDictionary(p => p.PageIndex);
+            var listaS20c = camadas
+                .Where(c => !porPaginaS20c.ContainsKey(c.PageIndex))
+                .Select(c => new ScannedEditPatch(c.PageIndex, [], c.Lines))
+                .Concat(patchesS20c).ToArray();
+            await Task.Run(() => new DocumentSaveTransaction().Save(
+                sourcePath, outputPath, plans, pages, listaS20c,
+                staged => { using var check = _documentService.Open(staged); }))
+                .ConfigureAwait(true);
 
             // Reabre o arquivo gravado: reanalisa (OperatorRange fresco) e o
             // bitmap passa a mostrar o texto editado. A pilha de undo e
             // reiniciada — coerente com "salvar cristaliza as edicoes".
             // S20c: salvar cristaliza - decisoes viraram bytes no arquivo.
-            _armazemS20c.LimparTudo();
-            await OpenFileAsync(outputPath);
+            if (!await OpenDocumentAsync(outputPath))
+            {
+                StatusText = "Arquivo gravado, mas a reabertura falhou. As edicoes continuam na sessao.";
+                return false;
+            }
 
             // Selo de verificacao (S13, tarefa 5). A afirmacao e sobre a
             // ESCRITA, nao e um pixel diff por salvamento: a gravacao
@@ -849,15 +824,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
 
             var seal = reflowBlocks > 0
-                ? $"Verificado: resto da pagina inalterado ({reflowBlocks} bloco(s) recomposto(s))"
-                : "Verificado: resto da pagina inalterado";
+                ? $"{reflowBlocks} bloco(s) recomposto(s)"
+                : "gravacao concluida";
 
             StatusText = $"Salvo: {Path.GetFileName(outputPath)} — {seal}";
+            return true;
         }
         catch (NotSupportedException ex)
         {
             Log.Warning(ex, "PDF fora do MVP de gravacao: {Arquivo}", sourcePath);
-            MessageBox.Show(
+            _dialogs.Show(
                 $"Nao e possivel salvar este PDF:\n\n{ex.Message}",
                 "PDF Studio Local",
                 MessageBoxButton.OK,
@@ -867,7 +843,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Log.Error(ex, "Falha ao salvar {Arquivo}", outputPath);
-            MessageBox.Show(
+            _dialogs.Show(
                 $"Falha ao salvar:\n\n{ex.Message}",
                 "PDF Studio Local",
                 MessageBoxButton.OK,
@@ -877,23 +853,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
-
-            // Falhou depois de fechar o documento para gravar: reabre o
-            // original (os gravadores sao atomicos — se o replace nao
-            // aconteceu, o arquivo em disco segue integro). No caminho de
-            // sucesso o OpenFileAsync ja reabriu, e _viewer nao e null.
-            if (_viewer is null)
-            {
-                try
-                {
-                    await OpenFileAsync(sourcePath);
-                }
-                catch (Exception reabertura)
-                {
-                    Log.Warning(reabertura, "Reabertura apos falha de salvamento tambem falhou.");
-                }
-            }
         }
+        return false;
     }
 
     // ------------------------------------------------------------ comandos ----
@@ -941,7 +902,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand SaveAsCommand { get; }
 
     /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
-    public bool HasUnsavedEdits => _viewer?.HasUnsavedEdits == true;
+    public bool HasUnsavedEdits => _viewer?.HasUnsavedEdits == true
+        || _pages?.HasChanges == true || _armazemS20c.TemDecisoes;
 
     // ------------------------------------------------- Fase 6: exportacao ----
 
@@ -963,7 +925,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// entao esperar a classificacao da tela so atrasaria o item — que era o
     /// defeito do portao do "Comprimir...", onde a estimativa depende do modelo.
     /// </remarks>
-    private bool CanExportOffice() => _viewer is not null;
+    private bool CanExportOffice() => _viewer is not null && !IsBusy;
 
     /// <summary>Ctrl+R? Nao: a S20b nao pede atalho — item de menu com tooltip.</summary>
     public IAsyncRelayCommand OcrPageCommand { get; }
@@ -1015,9 +977,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Descricao do proximo redo.</summary>
     public string? NextRedoDescription => _stack?.NextRedoDescription;
 
-    private bool CanUndo() => _stack is { UndoCount: > 0 };
+    private bool CanUndo() => !IsBusy && _stack is { UndoCount: > 0 };
 
-    private bool CanRedo() => _stack is { RedoCount: > 0 };
+    private bool CanRedo() => !IsBusy && _stack is { RedoCount: > 0 };
 
     private void Undo()
     {
@@ -1092,7 +1054,44 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// S24: pede a janela para abrir o diálogo de compressão do documento aberto.
     /// </summary>
-    private void OpenCompression() => OpenCompressionRequested?.Invoke(this, EventArgs.Empty);
+    private async Task OpenCompressionAsync()
+    {
+        if (IsBusy || !await ConfirmPendingEditsAsync()) return;
+        OpenCompressionRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task<bool> ConfirmPendingEditsAsync()
+    {
+        if (IsBusy) return false;
+        if (!HasUnsavedEdits) return true;
+        var answer = _dialogs.Show("Ha alteracoes nao salvas. Salvar antes de continuar?\n\nNao: continuar sem incluir essas alteracoes. Cancelar: permanecer neste documento.",
+            "PDF Studio Local", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && await SaveAsync());
+    }
+
+    private void OnSessionChanged(object? sender, EventArgs e)
+    {
+        _thumbnails?.RefreshPageSequence();
+        NotifySessionCommands();
+    }
+
+    private void NotifySessionCommands()
+    {
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        OnPropertyChanged(nameof(NextUndoDescription));
+        OnPropertyChanged(nameof(NextRedoDescription));
+        OpenCommand.NotifyCanExecuteChanged();
+        SaveCommand.NotifyCanExecuteChanged();
+        SaveAsCommand.NotifyCanExecuteChanged();
+        UndoCommand.NotifyCanExecuteChanged();
+        RedoCommand.NotifyCanExecuteChanged();
+        ExportWordCommand.NotifyCanExecuteChanged();
+        ExportExcelCommand.NotifyCanExecuteChanged();
+        ExportPowerPointCommand.NotifyCanExecuteChanged();
+        CompressCommand.NotifyCanExecuteChanged();
+        OcrPageCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanInteract));
+    }
 
     /// <summary>
     /// <c>Esc</c>: desfaz o que estiver em curso, do mais recente para o mais
@@ -1283,10 +1282,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool CanInteract => !IsBusy;
+
     public bool IsBusy
     {
         get => _isBusy;
-        private set => SetProperty(ref _isBusy, value);
+        private set { if (SetProperty(ref _isBusy, value)) NotifySessionCommands(); }
     }
 
     public string StatusText
@@ -1359,114 +1360,76 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Abre um caminho conhecido (usado tambem pelo argumento de linha de comando).</summary>
     public async Task OpenFileAsync(string path)
     {
+        if (IsBusy || !await ConfirmPendingEditsAsync()) return;
+        await OpenDocumentAsync(path);
+    }
+
+    private async Task<bool> OpenDocumentAsync(string path)
+    {
         IsBusy = true;
         StatusText = $"Abrindo {Path.GetFileName(path)}...";
-
-        // S26b: medir ANTES de abrir. O gravador incremental recusa /ObjStm, xref
-        // stream e linearizacao — e a recusa so apareceria no Ctrl+S, com o
-        // trabalho ja feito (medido no laudo do usuario, 2026-09-21). O marcador
-        // esta no arquivo desde o primeiro byte: a informacao existe aqui.
-        _avisoCopiaEditavel = null;
-        var (caminho, avisoDeCopia) = await OferecerCopiaEditavelAsync(path).ConfigureAwait(true);
-        _avisoCopiaEditavel = avisoDeCopia;
-        path = caminho;
-
-        // S10: cada documento aberto ganha sua propria pilha de undo/redo.
-        // A S11 empilha comandos conforme o usuario edita.
-        _stack = new CommandStack();
-
-        // S25: o estado de assinatura e POR DOCUMENTO. Zerar aqui e o que faz
-        // "confirmei neste arquivo" nao virar "confirmei para sempre".
-        _assinatura = null;
-        _assinaturaConfirmada = false;
-        OnPropertyChanged(nameof(FaixaAssinatura));
-        OnPropertyChanged(nameof(TemAssinatura));
-
+        PdfViewerViewModel? candidate = null;
+        ThumbnailsViewModel? thumbnails = null;
+        IPdfDocument? document = null;
         try
         {
-            var document = await Task.Run(() => _documentService.Open(path));
-            var renderService = new PageRenderService(document);
-            var viewer = new PdfViewerViewModel(document, renderService);
-
-            // S11: a edicao no lugar empilha EditTextCommand na pilha da
-            // sessao, entao o viewer precisa conhece-la.
-            viewer.Stack = _stack;
-
-            // S14d: inserir/trocar/extrair imagem passam por dialogo de arquivo,
-            // e o viewer e quem opera a imagem. Mesmo caminho de `Stack`.
-            viewer.ImageDialogs = _imageDialogs;
-
-            // S15: o gerenciador de paginas comeca com a ordem do arquivo. E
-            // recriado a cada abertura — inclusive depois de salvar, quando o
-            // WriteAndReload reabre o arquivo ja com as paginas na ordem nova.
-            _pages = new PageSequence(document.PageCount);
-
-            // S20b: a disponibilidade dos modelos e medida a cada abertura. O
-            // documento so fica acessivel ao render do OCR DEPOIS de fechar o
-            // anterior (o CloseViewer anula _ocrDocumento) — e o notify sai so
-            // quando _viewer ja aponta para o viewer novo, senao o botao da
-            // toolbar congelava desabilitado (CanExecute via _viewer null).
-            _ocrDisponibilidade = await Task.Run(() =>
-                OcrModelLocator.Localizar()).ConfigureAwait(true);
-            OnPropertyChanged(nameof(OcrTooltip));
-
-            // Fecha o documento anterior antes de abrir o novo: nenhuma
-            // miniatura do arquivo antigo pode vazar para o novo.
-            CloseViewer();
-            Viewer = viewer;
-            _ocrDocumento = document;
-            OcrPageCommand.NotifyCanExecuteChanged();
-            viewer.PropertyChanged += OnViewerPropertyChanged;
-
-            await viewer.OpenAsync();
-
-            var thumbnails = new ThumbnailsViewModel(
-                viewer, document, DocumentFingerprint.Compute(path), _pages);
-            Thumbnails = thumbnails;
+            var (caminho, aviso) = await OferecerCopiaEditavelAsync(path);
+            path = caminho;
+            document = await Task.Run(() => _documentService.OpenSnapshot(path));
+            var stack = new CommandStack();
+            var pages = new PageSequence(document.PageCount);
+            candidate = new PdfViewerViewModel(document, new PageRenderService(document))
+                { Stack = stack, ImageDialogs = _imageDialogs };
+            await candidate.OpenAsync();
+            thumbnails = new ThumbnailsViewModel(candidate, document, DocumentFingerprint.Compute(path), pages);
             await thumbnails.LoadAsync();
+            var availability = await Task.Run(() => OcrModelLocator.Localizar());
 
-            StartSearchIndex(path, document.PageCount, viewer);
+            // Commit the new session only after all candidate resources are ready.
+            CloseViewer();
+            _armazemS20c.LimparTudo();
+            if (_stack is not null) _stack.Changed -= OnSessionChanged;
+            _stack = stack;
+            _stack.Changed += OnSessionChanged;
+            _pages = pages;
+            _assinatura = null;
+            _assinaturaConfirmada = false;
+            _avisoCopiaEditavel = aviso;
+            _ocrDisponibilidade = availability;
+            Viewer = candidate;
+            Thumbnails = thumbnails;
+            _ocrDocumento = document;
+            candidate.PropertyChanged += OnViewerPropertyChanged;
+            candidate = null;
+            thumbnails = null;
+            document = null;
+            OnPropertyChanged(nameof(OcrTooltip));
+            StartSearchIndex(path, _viewer!.PageCount, _viewer);
             StartClassification(path);
-
-            // S25: assinatura. Roda DEPOIS de abrir porque so faz sentido
-            // avisar sobre um documento que de fato abriu — e o aviso precisa
-            // estar na tela antes do primeiro Save, nao depois.
             DetectarAssinatura(path);
-
             StatusText = BuildStatus();
             SyncZoomPreset();
+            NotifySessionCommands();
+            return true;
         }
         catch (PdfPasswordException ex)
         {
-            // Nunca tentamos burlar protecao: sem a senha, o arquivo nao abre.
-            // O log registra o FATO, nunca a senha (a S25 garante isso no motor
-            // pelo SecurityEvent; aqui a senha nem chega a existir em variavel
-            // de instancia).
             Log.Warning(ex, "PDF protegido por senha: {Arquivo}", path);
-            await AbrirProtegidoAsync(path);
-        }
-        catch (PdfException ex)
-        {
-            Log.Error(ex, "Falha ao abrir {Arquivo}", path);
-            MessageBox.Show(
-                $"Nao foi possivel abrir o PDF:\n\n{ex.Message}",
-                "PDF Studio Local",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
-            StatusText = "Pronto";
+            return await AbrirProtegidoAsync(path);
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Erro inesperado ao abrir {Arquivo}", path);
-            MessageBox.Show(
-                $"Erro inesperado ao abrir o PDF:\n\n{ex.Message}",
-                "PDF Studio Local",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
-            StatusText = "Pronto";
+            Log.Error(ex, "Falha ao abrir {Arquivo}", path);
+            _dialogs.Show($"Nao foi possivel abrir o PDF:\n\n{ex.Message}",
+                "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusText = "Abertura falhou; documento anterior preservado";
+            return false;
         }
         finally
         {
+            thumbnails?.Dispose();
+            if (candidate is not null) candidate.Dispose();
+            else document?.Dispose();
             IsBusy = false;
         }
     }
@@ -1513,7 +1476,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
 
             var pergunta = suporte.PerguntaDeCopiaEditavel(Path.GetFileName(path)) ?? string.Empty;
-            if (MessageBox.Show(
+            if (_dialogs.Show(
                     pergunta,
                     "PDF Studio Local",
                     MessageBoxButton.YesNo,
@@ -1530,7 +1493,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 Log.Warning(
                     "Copia editavel nao preparada para {Arquivo}: {Motivo}", path, resultado.Motivo);
-                MessageBox.Show(
+                _dialogs.Show(
                     $"Nao foi possivel preparar a copia editavel:\n\n{resultado.Motivo}\n\n" +
                     "O arquivo original sera aberto; editar nele funciona, mas o Salvar vai recusa-lo.",
                     "PDF Studio Local",
@@ -1573,7 +1536,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// parecer que o programa "não aceitou sem motivo".
     /// </para>
     /// </remarks>
-    private async Task AbrirProtegidoAsync(string path)
+    private async Task<bool> AbrirProtegidoAsync(string path)
     {
         const int tentativas = 3;
         string? motivo = null;
@@ -1584,7 +1547,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (senha is null)
             {
                 StatusText = "Abertura cancelada";
-                return;
+                return false;
             }
 
             var temporario = CaminhoTemporarioDesprotegido(path);
@@ -1595,15 +1558,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             // em lugar nenhum alem desta chamada.
             if (resultado.Sucesso)
             {
-                await OpenFileAsync(temporario);
-                StatusText = "Aberto com senha (cópia temporária sem proteção)";
-                return;
+                var opened = await OpenDocumentAsync(temporario);
+                if (opened) StatusText = "Aberto com senha (cópia temporária sem proteção)";
+                return opened;
             }
 
             motivo = resultado.Mensagem;
         }
 
-        MessageBox.Show(
+        _dialogs.Show(
             $"Não foi possível abrir '{Path.GetFileName(path)}'.\n\n" +
             "A senha não foi aceita. Nenhuma senha foi registrada e o arquivo " +
             "original não foi alterado.",
@@ -1611,6 +1574,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             MessageBoxButton.OK,
             MessageBoxImage.Information);
         StatusText = "Pronto";
+        return false;
     }
 
     /// <summary>
@@ -1655,7 +1619,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return true;
         }
 
-        var resposta = MessageBox.Show(
+        var resposta = _dialogs.Show(
             (decisao.Aviso ?? "Este documento é assinado.") +
             "\n\nDeseja continuar e invalidar a assinatura?",
             "Documento assinado",
@@ -1690,7 +1654,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool ConfirmarTrocaDeImagemCompartilhada(IReadOnlyList<ScannedEditPatch> patchesS20c)
     {
         var quantas = patchesS20c.Where(p => p.SharedReferenceCount > 1).Max(p => p.SharedReferenceCount);
-        var resposta = MessageBox.Show(
+        var resposta = _dialogs.Show(
             $"Uma região editada cai numa imagem desenhada {quantas} vezes no documento (página duplicada): " +
             "gravar a região aqui mudaria também a outra página.\n\nAplicar em todas as páginas?",
             "Imagem compartilhada entre páginas",
@@ -1948,9 +1912,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // mensagem nenhuma — e a pagina tambem nao muda (a gravacao e a S12),
         // entao o usuario aplicava uma cor e nao via nada acontecer em lugar
         // algum. Recalcular e o que faz o aviso aparecer.
-        if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage))
+        if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage)
+            or nameof(PdfViewerViewModel.HasUnsavedEdits)
+            or nameof(PdfViewerViewModel.HasPendingScannedLayers))
         {
             StatusText = BuildStatus();
+            NotifySessionCommands();
         }
 
         if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage)
@@ -2168,6 +2135,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         status = string.IsNullOrEmpty(_viewer.EditMessage)
             ? status
             : $"{status}  ·  {_viewer.EditMessage}";
+
+        // S28 (orientacao de pagina escaneada, laudo do usuario 2026-09-22): o
+        // modo "Editar PDF" nao tem objeto nenhum para oferecer numa pagina que
+        // e uma fotografia — e o usuario conclui "o programa nao consegue ler".
+        // A orientacao fica na barra, sempre que a pagina pede OCR, e diz os DOIS
+        // caminhos: o OCR para editar o texto que existe (S20b/c) e o "Inserir
+        // texto" para escrever num espaco livre (S11d, que funciona em qualquer
+        // pagina). Some sozinha quando a pagina deixa de pedir OCR (depois do
+        // salvar, o reanalise ve a camada pesquisavel).
+        if (_currentPageClassification?.RequiresOcr == true)
+        {
+            status +=
+                "  ·  Página escaneada/foto: rode o OCR para editar o texto existente, " +
+                "ou arme \"Inserir texto\" e arraste a caixa num espaço livre";
+        }
 
         // S26b: o aviso da copia editavel e do documento aberto, nao de um
         // evento. Ele precisa sobreviver ao proximo BuildStatus — que roda no

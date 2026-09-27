@@ -12,6 +12,8 @@ namespace PDFStudio.App;
 public partial class MainWindow : Window
 {
     private readonly IServiceProvider _services;
+    private bool _closeApproved;
+    private bool _closePending;
 
     public MainWindow(MainViewModel viewModel, IServiceProvider services)
     {
@@ -112,6 +114,25 @@ public partial class MainWindow : Window
         window.Inicializar(alvo.Caminho, alvo.Modelo.Pages);
         window.Owner = this;
         window.ShowDialog();
+    }
+
+    protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_closeApproved || ViewModel is null) return;
+        e.Cancel = true;
+        if (_closePending || ViewModel.IsBusy) return;
+        _closePending = true;
+        try
+        {
+            if (await ViewModel.ConfirmPendingEditsAsync())
+            {
+                _closeApproved = true;
+                // Even a completed confirmation task must let OnClosing return first.
+                _ = Dispatcher.BeginInvoke(new Action(Close));
+            }
+        }
+        finally { _closePending = false; }
     }
 
     protected override void OnClosed(EventArgs e)

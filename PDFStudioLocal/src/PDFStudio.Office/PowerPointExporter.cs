@@ -28,7 +28,8 @@ public sealed record PowerPointExportResult(
     string? ReportPath,
     int SlideCount,
     int PageCount,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    int FidelityPageCount = 0)
 {
     /// <summary>A exportacao gerou arquivo.</summary>
     public bool Success => Path is { Length: > 0 } && SlideCount > 0;
@@ -46,8 +47,8 @@ public sealed record PowerPointExportResult(
 /// </para>
 /// <para>
 /// <b>Modo fidelidade.</b> A pagina renderizada entra como <i>fundo</i> do slide
-/// (visualmente identica ao PDF) e so os elementos reconhecidos com alta
-/// confianca ficam editaveis por cima. Sem fonte de render (sem
+/// (visualmente identica ao PDF), sem sobrepor uma segunda copia do texto.
+/// Para editar os elementos individualmente, use o modo Editavel. Sem fonte de render (sem
 /// <see cref="IPageImageSource"/>), o modo cai para o caminho de texto e o
 /// relatorio registra o aviso — nao gera slide em branco.
 /// </para>
@@ -74,9 +75,6 @@ public sealed class PowerPointExporter
     /// <summary>Altura de ambos os slides, em EMU.</summary>
     private const long SlideH = 6858000L;
 
-    /// <summary>Confianca minima para um elemento ficar editavel sobre o fundo.</summary>
-    private const double HighConfidence = 0.5;
-
     private readonly IPageImageSource? _pages;
     private uint _nextId = 2;
 
@@ -100,6 +98,7 @@ public sealed class PowerPointExporter
 
         var settings = options ?? PowerPointExportOptions.Default;
         var warnings = document.Report.Warnings.ToList();
+        var fidelityPages = 0;
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
 
@@ -118,12 +117,12 @@ public sealed class PowerPointExporter
 
             var slideLayoutPart = slideMasterPart.AddNewPart<SlideLayoutPart>();
             slideLayoutPart.SlideLayout = BuildSlideLayout();
-            slideMasterPart.SlideMaster.Append(new P.SlideLayoutIdList(
+            slideMasterPart.SlideMaster.InsertBefore(new P.SlideLayoutIdList(
                 new P.SlideLayoutId
                 {
                     Id = 2147483649U,
                     RelationshipId = slideMasterPart.GetIdOfPart(slideLayoutPart),
-                }));
+                }), slideMasterPart.SlideMaster.TextStyles);
 
             var slideIdList = new P.SlideIdList();
             uint slideId = 256;
@@ -136,6 +135,7 @@ public sealed class PowerPointExporter
                 var slidePart = presentationPart.AddNewPart<SlidePart>();
                 slidePart.AddPart(slideLayoutPart);
                 slidePart.Slide = BuildSlide(slidePart, page, slideW, slideH, settings, warnings);
+                if (slidePart.Slide.CommonSlideData?.Background is not null) fidelityPages++;
 
                 slideIdList.Append(new P.SlideId
                 {
@@ -144,13 +144,13 @@ public sealed class PowerPointExporter
                 });
             }
 
-            presentationPart.Presentation.Append(slideIdList);
             presentationPart.Presentation.Append(new P.SlideMasterIdList(
                 new P.SlideMasterId
                 {
                     Id = 2147483648U,
                     RelationshipId = presentationPart.GetIdOfPart(slideMasterPart),
                 }));
+            presentationPart.Presentation.Append(slideIdList);
             presentationPart.Presentation.Append(new P.SlideSize { Cx = (int)slideW, Cy = (int)slideH });
             presentationPart.Presentation.Append(new P.NotesSize { Cx = (int)Slide4x3W, Cy = (int)SlideH });
 
@@ -165,14 +165,14 @@ public sealed class PowerPointExporter
         }
 
         return new PowerPointExportResult(
-            outputPath, reportPath, document.Pages.Count, document.Pages.Count, warnings);
+            outputPath, reportPath, document.Pages.Count, document.Pages.Count, warnings, fidelityPages);
     }
 
     // --- estrutura do pacote ------------------------------------------------
 
     private static P.SlideMaster BuildSlideMaster()
     {
-        var colorMap = new D.ColorMap
+        var colorMap = new P.ColorMap
         {
             Background1 = D.ColorSchemeIndexValues.Light1,
             Text1 = D.ColorSchemeIndexValues.Dark1,
@@ -234,7 +234,13 @@ public sealed class PowerPointExporter
             background = new P.Background(new P.BackgroundProperties(
                 new D.BlipFill(
                     new D.Blip { Embed = bgRel },
-                    new D.Stretch(new D.FillRectangle())),
+                    new D.Stretch(new D.FillRectangle
+                    {
+                        Left = (int)Math.Round((slideW - page.WidthPt * transform.Scale) / (2 * slideW) * 100000),
+                        Right = (int)Math.Round((slideW - page.WidthPt * transform.Scale) / (2 * slideW) * 100000),
+                        Top = (int)Math.Round((slideH - page.HeightPt * transform.Scale) / (2 * slideH) * 100000),
+                        Bottom = (int)Math.Round((slideH - page.HeightPt * transform.Scale) / (2 * slideH) * 100000),
+                    })),
                 new D.EffectList()));
         }
         else if (settings.Mode == ExportMode.Fidelity)
@@ -260,9 +266,9 @@ public sealed class PowerPointExporter
         SlidePart slidePart, P.ShapeTree spTree, LayoutBlock block, PageTransform t,
         PowerPointExportOptions settings, bool fidelityBackdrop)
     {
-        // No modo fidelidade, so os elementos de alta confianca ficam editaveis
-        // por cima do fundo; o resto ja esta la, desenhado.
-        if (fidelityBackdrop && block.Confidence < HighConfidence)
+        // O fundo ja contem texto, tabelas e imagens; duplicar objetos por cima
+        // causa letras sobrepostas e deslocadas em leitores Office.
+        if (fidelityBackdrop)
         {
             return;
         }
@@ -452,15 +458,15 @@ public sealed class PowerPointExporter
 
             rPr.FontSize = (int)Math.Round(style.FontSizePt * 100);
 
-            if (style.FontFamily is { Length: > 0 } family)
-            {
-                rPr.Append(new D.LatinFont { Typeface = family });
-            }
-
             rPr.Append(new D.SolidFill(new D.RgbColorModelHex
             {
                 Val = $"{style.Color.R:X2}{style.Color.G:X2}{style.Color.B:X2}",
             }));
+
+            if (style.FontFamily is { Length: > 0 } family)
+            {
+                rPr.Append(new D.LatinFont { Typeface = family });
+            }
 
             paragraph.Append(new D.Run(rPr, new D.Text(span.Text)));
         }

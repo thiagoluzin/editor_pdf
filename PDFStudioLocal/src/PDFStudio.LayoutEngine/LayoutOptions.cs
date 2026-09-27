@@ -18,6 +18,8 @@ namespace PDFStudio.Layout;
 /// </remarks>
 public sealed record LayoutOptions
 {
+    /// <summary>Use the searchable OCR layer as editable text instead of the scanned page image.</summary>
+    public bool UseOcrText { get; init; }
     /// <summary>
     /// Tolerancia de linha de base, em pontos, para considerar dois objetos como
     /// parte da <b>mesma linha</b>.

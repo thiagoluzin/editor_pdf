@@ -62,9 +62,9 @@
                 <Separator />
                 <MenuItem Header="Sair" InputGestureText="Alt+F4" Click="OnExitClick" />
             </MenuItem>
-            <MenuItem Header="Editar" IsEnabled="False">
-                <MenuItem Header="Desfazer" InputGestureText="Ctrl+Z" />
-                <MenuItem Header="Refazer" InputGestureText="Ctrl+Y" />
+            <MenuItem Header="Editar">
+                <MenuItem Header="Desfazer" InputGestureText="Ctrl+Z" Command="{Binding UndoCommand}" />
+                <MenuItem Header="Refazer" InputGestureText="Ctrl+Y" Command="{Binding RedoCommand}" />
             </MenuItem>
             <MenuItem Header="Exibir" IsEnabled="{Binding HasDocument}">
                 <MenuItem Header="Ajustar a largura" Command="{Binding FitWidthCommand}" />
@@ -197,7 +197,7 @@
                               Padding="8,2"
                               IsEnabled="{Binding HasDocument}"
                               IsChecked="{Binding Viewer.IsInsertMode, Mode=TwoWay}"
-                              ToolTip="Arraste uma caixa sobre a página para criar um bloco de texto novo. Esc cancela o gesto." />
+                              ToolTip="Clique no espaço vazio para digitar, ou arraste para definir o tamanho da caixa. Ctrl+S salva o texto; Esc cancela." />
                 <!--
                     Modo "Inserir imagem" (S14d). Mesmo desenho do "Inserir
                     texto": arrastar define a caixa e, ao soltar, o dialogo de
@@ -246,7 +246,7 @@
             </StatusBarItem>
         </StatusBar>
 
-        <Grid>
+        <Grid IsEnabled="{Binding CanInteract}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="146" />
                 <ColumnDefinition Width="Auto" />

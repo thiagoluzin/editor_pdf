@@ -10,6 +10,26 @@ namespace PDFStudio.Rendering;
 public sealed class PdfiumDocumentService : IPdfDocumentService
 {
     public IPdfDocument Open(string path, string? password = null)
+        => OpenCore(path, password, null);
+
+    public IPdfDocument OpenSnapshot(string path, string? password = null)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "viewer");
+        Directory.CreateDirectory(directory);
+        var snapshot = Path.Combine(directory, $"{Guid.NewGuid():N}.pdf");
+        try
+        {
+            File.Copy(path, snapshot);
+            return OpenCore(snapshot, password, Path.GetFullPath(path));
+        }
+        catch
+        {
+            File.Delete(snapshot);
+            throw;
+        }
+    }
+
+    private static IPdfDocument OpenCore(string path, string? password, string? originalPath)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -46,7 +66,8 @@ public sealed class PdfiumDocumentService : IPdfDocumentService
                     $"O PDF '{Path.GetFileName(path)}' foi aberto mas nao tem nenhuma pagina.");
             }
 
-            return new PdfiumDocument(path, handle, pageCount);
+            return new PdfiumDocument(originalPath ?? path, handle, pageCount,
+                originalPath is null ? null : path);
         }
         finally
         {

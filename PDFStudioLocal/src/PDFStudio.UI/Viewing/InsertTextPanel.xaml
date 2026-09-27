@@ -63,7 +63,7 @@
             <TextBlock FontSize="10"
                        Foreground="#606060"
                        TextWrapping="Wrap"
-                       Text="Arraste uma caixa sobre a página para definir onde o texto vai. Enter confirma o texto digitado; Esc cancela o gesto." />
+                       Text="Clique no espaço vazio ou arraste uma caixa e digite. Ctrl+S salva, inclusive enquanto você digita. Esc cancela." />
         </Border>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto"

@@ -21,6 +21,17 @@ workspace/
 
 # Workspace do agente
 .workbuddy-ai/
+.freebuff/
+__pycache__/
+*.py[cod]
+TestResults/
+*.trx
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+/nettest.txt
 
 # Lixos comuns
 Thumbs.db
@@ -36,15 +47,11 @@ desktop.ini
 # Repositorio danificado em 2026-09-18 (guardado para possivel recuperacao)
 .git-quebrado-20260918/
 
-# O harness de mutacao (a leg "quebrar" do gauntlet) e CODIGO-FONTE, nao saida
-# de build: 145 KB de script que provam que os testes medem o que dizem medir.
-# Ele mora em `PDFStudioLocal/artifacts/mut/`, que esta sob o `artifacts/`
-# ignorado acima — e so sobreviveu ao incidente de 2026-09-18 porque entrou no
-# tar de backup.
-#
-# Os tres scripts entram no versionamento por `git add -f` (arquivo rastreado
-# nao obedece mais ao gitignore). Reescrever a regra como `artifacts/*` NAO
-# serve: padrao com barra no meio e ancorado na raiz do repo, e nao alcanca
-# `PDFStudioLocal/artifacts/`; e manter `artifacts/` e negar de dentro tambem
-# nao, porque o git nao desce num diretorio excluido. Script novo na pasta:
-# `git add -f`.
+# Preserva o codigo-fonte do harness, sem incluir os resultados de mutacao.
+!/PDFStudioLocal/artifacts/
+/PDFStudioLocal/artifacts/*
+!/PDFStudioLocal/artifacts/mut/
+/PDFStudioLocal/artifacts/mut/*
+!/PDFStudioLocal/artifacts/mut/apply.py
+!/PDFStudioLocal/artifacts/mut/state.py
+!/PDFStudioLocal/artifacts/mut/run.sh

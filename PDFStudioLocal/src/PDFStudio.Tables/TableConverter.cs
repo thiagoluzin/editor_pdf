@@ -214,6 +214,12 @@ public sealed class TableConverter
             return CellKind.Date;
         }
 
+        // Identificadores como 001 nao podem perder os zeros ao virar numero.
+        if (data.Any(c => HasLeadingZeroIdentifier(c.Text)))
+        {
+            return CellKind.Text;
+        }
+
         if (data.All(c => IsNumber(c.Text, culture)))
         {
             return CellKind.Number;
@@ -337,6 +343,12 @@ public sealed class TableConverter
             out value);
 
     private static bool IsNumber(string text, CultureInfo culture) => ParseNumber(text, culture, out _);
+
+    private static bool HasLeadingZeroIdentifier(string text)
+    {
+        var value = text.Trim();
+        return value.Length > 1 && value[0] == '0' && value.All(char.IsAsciiDigit);
+    }
 
     private static bool ParseNumber(string text, CultureInfo culture, out double value) =>
         double.TryParse(text.Trim(), NumberStyles.Number, culture, out value);

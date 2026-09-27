@@ -61,11 +61,9 @@ public interface IOfficeExportPipeline
     /// <param name="format">Formato de destino.</param>
     /// <param name="outputPath">Caminho do arquivo a gravar.</param>
     /// <param name="mode">
-    /// Modo de escrita. O padrao e <see cref="ExportMode.Fidelity"/> porque ele
-    /// so manda para imagem as paginas que o proprio motor marcou como
-    /// arriscadas (<see cref="LayoutReport.FidelityPages"/>) — num PDF digital a
-    /// lista e vazia e o resultado e identico ao modo Editavel, e num scan a
-    /// pagina sai como imagem em vez de sair em branco.
+    /// Modo de escrita. O padrao e <see cref="ExportMode.Fidelity"/>: no Word,
+    /// rasteriza somente paginas arriscadas; no PowerPoint, cada pagina vira
+    /// imagem com a proporcao preservada. Editavel gera objetos Office.
     /// </param>
     /// <param name="cancellationToken">Cancelamento cooperativo.</param>
     OfficeExportResult Export(
@@ -136,11 +134,15 @@ public sealed class OfficeExportPipeline : IOfficeExportPipeline
         // O arquivo em disco e a fonte da verdade: edicoes nao salvas nao estao
         // nele, e exportar o que esta na tela seria gravar um estado que so
         // existe na memoria desta sessao.
-        var layout = new LayoutEngine().Build(_analyzer.Analyze(pdfPath, cancellationToken));
         var settings = mode ?? ExportMode.Fidelity;
+        var layout = new LayoutEngine(new LayoutOptions { UseOcrText = settings == ExportMode.Editable })
+            .Build(_analyzer.Analyze(pdfPath, cancellationToken));
 
         var avisosDeAbertura = new List<string>();
-        using var paginas = OpenPageSource(layout, pdfPath, avisosDeAbertura);
+        var renderAllPages = format == OfficeExportFormat.PowerPoint && settings == ExportMode.Fidelity;
+        using var paginas = format != OfficeExportFormat.Excel && settings == ExportMode.Fidelity
+            ? OpenPageSource(layout, pdfPath, avisosDeAbertura, renderAllPages)
+            : null;
 
         return format switch
         {
@@ -237,20 +239,20 @@ public sealed class OfficeExportPipeline : IOfficeExportPipeline
             resultado.ReportPath,
             resultado.Success ? null : "nenhum slide foi gerado.",
             [.. avisosDeAbertura, .. resultado.Warnings],
-            FidelityPageCount: 0,
+            FidelityPageCount: resultado.FidelityPageCount,
             TableCount: 0,
             SheetCount: 0,
             resultado.SlideCount);
     }
 
     /// <summary>
-    /// Abre a fonte de imagem de pagina — <b>somente</b> quando o motor marcou
-    /// alguma pagina para o modo Fidelidade.
+    /// Abre a fonte de imagem para paginas arriscadas do Word ou para todas
+    /// as paginas do PowerPoint em modo Fidelidade.
     /// </summary>
     /// <returns>O dono do documento aberto, ou nulo quando nao ha o que rasterizar.</returns>
-    private PageSource? OpenPageSource(LayoutDocument layout, string pdfPath, List<string> avisos)
+    private PageSource? OpenPageSource(LayoutDocument layout, string pdfPath, List<string> avisos, bool renderAllPages)
     {
-        if (layout.Report.FidelityPages.Count == 0)
+        if (!renderAllPages && layout.Report.FidelityPages.Count == 0)
         {
             return null;
         }
@@ -264,7 +266,7 @@ public sealed class OfficeExportPipeline : IOfficeExportPipeline
             // Nao engolir: o motivo vai junto do relatorio. A exportacao segue em
             // texto (o exportador avisa sozinho que nao havia fonte de render).
             avisos.Add(
-                $"{layout.Report.FidelityPages.Count} pagina(s) precisariam de imagem, mas o PDF nao " +
+                $"{(renderAllPages ? layout.Pages.Count : layout.Report.FidelityPages.Count)} pagina(s) precisariam de imagem, mas o PDF nao " +
                 $"pode ser aberto para rasterizar ({ex.Message}); elas vao como texto.");
             return null;
         }

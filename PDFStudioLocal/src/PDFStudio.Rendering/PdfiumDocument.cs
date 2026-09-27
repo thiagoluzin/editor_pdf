@@ -25,12 +25,14 @@ internal sealed class PdfiumDocument : IPdfDocument
 {
     private IntPtr _document;
     private volatile bool _disposed;
+    private readonly string? _snapshotPath;
 
-    internal PdfiumDocument(string filePath, IntPtr document, int pageCount)
+    internal PdfiumDocument(string filePath, IntPtr document, int pageCount, string? snapshotPath = null)
     {
         FilePath = filePath;
         _document = document;
         PageCount = pageCount;
+        _snapshotPath = snapshotPath;
     }
 
     public string FilePath { get; }
@@ -179,6 +181,12 @@ internal sealed class PdfiumDocument : IPdfDocument
             {
                 PdfiumNative.FPDF_CloseDocument(_document);
                 _document = IntPtr.Zero;
+            }
+            if (_snapshotPath is not null)
+            {
+                try { File.Delete(_snapshotPath); }
+                catch (IOException) { /* OS cleanup can be retried independently of closing the PDF. */ }
+                catch (UnauthorizedAccessException) { }
             }
         }
         finally

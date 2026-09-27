@@ -41,8 +41,13 @@ internal static class LineBuilder
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(options);
 
+        var visible = page.TextObjects.Where(t => !t.IsInvisible).ToList();
         var ordered = page.TextObjects
-            .Where(t => !t.IsInvisible && t.CurrentText.Length > 0)
+            .Where(t => t.CurrentText.Length > 0 && (!t.IsInvisible ||
+                (options.UseOcrText && page.ImageObjects.Count > 0 && !visible.Any(v =>
+                    v.CurrentText.Trim() == t.CurrentText.Trim() &&
+                    v.BoundingBox.Left < t.BoundingBox.Right && v.BoundingBox.Right > t.BoundingBox.Left &&
+                    v.BoundingBox.Bottom < t.BoundingBox.Top && v.BoundingBox.Top > t.BoundingBox.Bottom))))
             .Select(t => (Object: t, Baseline: Baseline(t)))
             .OrderByDescending(x => x.Baseline)
             .ThenBy(x => x.Object.BoundingBox.Left)

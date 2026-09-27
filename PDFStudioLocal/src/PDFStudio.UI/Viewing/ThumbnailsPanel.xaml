@@ -56,26 +56,27 @@
         -->
         <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
+                <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" />
                 <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
                 <Setter Property="ContextMenu">
                     <Setter.Value>
                         <ContextMenu>
                             <MenuItem Header="Girar 90° horário"
-                                      Command="{Binding PlacementTarget.DataContext.RotateClockwiseCommand,
+                                      Command="{Binding PlacementTarget.Tag.RotateClockwiseCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <MenuItem Header="Girar 90° anti-horário"
-                                      Command="{Binding PlacementTarget.DataContext.RotateCounterClockwiseCommand,
+                                      Command="{Binding PlacementTarget.Tag.RotateCounterClockwiseCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <Separator />
                             <MenuItem Header="Duplicar página"
-                                      Command="{Binding PlacementTarget.DataContext.DuplicateCommand,
+                                      Command="{Binding PlacementTarget.Tag.DuplicateCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <MenuItem Header="Inserir página em branco"
-                                      Command="{Binding PlacementTarget.DataContext.InsertBlankCommand,
+                                      Command="{Binding PlacementTarget.Tag.InsertBlankCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <Separator />
                             <MenuItem Header="Excluir página"
-                                      Command="{Binding PlacementTarget.DataContext.DeleteCommand,
+                                      Command="{Binding PlacementTarget.Tag.DeleteCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                         </ContextMenu>
                     </Setter.Value>

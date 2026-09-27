@@ -277,6 +277,10 @@ public sealed class LayoutEngine
         foreach (var image in page.ImageObjects)
         {
             var box = image.CurrentBounds;
+            // The full-page scan would duplicate the recognized text in editable exports.
+            if (_options.UseOcrText && page.TextObjects.Any(t => t.IsInvisible && t.CurrentText.Length > 0)
+                && box.Width * box.Height >= page.WidthPt * page.HeightPt * 0.8)
+                continue;
             var column = ColumnDetector.IndexOf(columns, box.Left);
 
             if (!_images.TryGetImage(pdfPath, image, out var data))

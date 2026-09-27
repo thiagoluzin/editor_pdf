@@ -50,7 +50,7 @@ sessão que a introduziu: **nome · versão · licença · por que · sessão**.
 | Microsoft.NET.Test.Sdk | 18.10.0 | MIT | Host de testes do .NET | S03 |
 | coverlet.collector | 10.0.1 | MIT | Coleta de cobertura | S03 |
 | PdfPig | 0.1.16 | Apache-2.0 | Extracao de texto por pagina (WordBox com bounds no MediaBox). Unica fonte de texto por contrato §2 | S06 |
-| Microsoft.Data.Sqlite | 10.0.0 | MIT | Indice FTS5 por documento. Traz SQLitePCLRaw.lib.e_sqlite3 com aviso de vulnerabilidade conhecido (NU1903) suprimido no csproj | S06 |
+| Microsoft.Data.Sqlite | 10.0.12 | MIT | Indice FTS5 por documento. Atualizado na S29: SQLitePCLRaw 2.1.12, removida a supressao NU1903 | S06 / S29 |
 | OpenCvSharp4 | 4.10.0.20241108 | **Apache-2.0** (verificado no nuspec: `<license type="expression">Apache-2.0</license>`) | Pre-processamento de imagem para OCR (S18): cinza, deskew, denoise, CLAHE, binarizacao, orientacao, perspectiva. Wrapper gerenciado sobre OpenCV | S18 |
 | OpenCvSharp4.runtime.win | 4.10.0.20241108 | **Apache-2.0** (verificado no nuspec) | Binarios nativos do OpenCV (`opencv_world4.dll`, win-x64). Sem ele o wrapper compila mas estoura em runtime | S18 |
 | Microsoft.ML.OnnxRuntime | 1.30.0 | **MIT** | Inferencia dos modelos do RapidOCR (detector, classificador, reconhecedor). Roda **em processo, na CPU, offline** — nenhuma chamada de rede e nenhum servico em nuvem. O pacote `Microsoft.ML.OnnxRuntime.DirectML` (aceleracao por GPU) **nao foi adicionado**: sua ultima versao e 1.24.4 e nao casa com o runtime 1.30.0, e emparelhar versoes diferentes de ORT quebra o carregamento do modelo. Reavaliar quando sair um DirectML pareado | S19 |

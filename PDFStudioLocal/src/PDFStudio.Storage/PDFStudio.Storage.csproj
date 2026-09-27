@@ -10,15 +10,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
   </ItemGroup>
-
-  <!-- SQLitePCLRaw.lib.e_sqlite3 vem por dependencia transitiva com aviso de
-       vulnerabilidade conhecido (GHSA-2m69-gcr7-jv3q). Suprimimos no escopo
-       do projeto ate a versao corrigida subir com o Microsoft.Data.Sqlite. -->
-  <PropertyGroup>
-    <NoWarn>$(NoWarn);NU1903</NoWarn>
-  </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />

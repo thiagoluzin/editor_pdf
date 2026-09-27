@@ -36,6 +36,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
+                    <TextBlock Text="Selecione uma linha, edite, clique em Prever e Aplicar. Ctrl+S salva. Revise o OCR, especialmente a escrita à mão."
+                               TextWrapping="Wrap" FontSize="11" Margin="0,0,0,6" />
                     <TextBlock Text="{Binding Titulo}"
                                FontWeight="SemiBold"
                                FontSize="12"

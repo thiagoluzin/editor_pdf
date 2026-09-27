@@ -50,9 +50,7 @@ if (-not $SkipRestore) {
     & dotnet restore $Solution --nologo
     if ($LASTEXITCODE -ne 0) { throw "Restore falhou (codigo $LASTEXITCODE)." }
 }
-else {
-    $dotnetArgs.Add('--no-restore')
-}
+$dotnetArgs.Add('--no-restore')
 
 if (-not $NoWarnAsError) {
     $dotnetArgs.Add('-warnaserror')
