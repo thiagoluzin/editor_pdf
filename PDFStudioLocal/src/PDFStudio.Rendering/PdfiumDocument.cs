@@ -26,6 +26,7 @@ internal sealed class PdfiumDocument : IPdfDocument
     private IntPtr _document;
     private volatile bool _disposed;
     private readonly string? _snapshotPath;
+    private readonly FileStream? _snapshotProtection;
 
     internal PdfiumDocument(string filePath, IntPtr document, int pageCount, string? snapshotPath = null)
     {
@@ -33,9 +34,19 @@ internal sealed class PdfiumDocument : IPdfDocument
         _document = document;
         PageCount = pageCount;
         _snapshotPath = snapshotPath;
+        if (snapshotPath is not null)
+            _snapshotProtection = new FileStream(snapshotPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            using var source = new FileStream(SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            SourceSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source));
+        }
+        catch { _snapshotProtection?.Dispose(); throw; }
     }
 
     public string FilePath { get; }
+    public string SourcePath => _snapshotPath ?? FilePath;
+    public string SourceSha256 { get; }
 
     public int PageCount { get; }
 
@@ -184,6 +195,7 @@ internal sealed class PdfiumDocument : IPdfDocument
             }
             if (_snapshotPath is not null)
             {
+                _snapshotProtection?.Dispose();
                 try { File.Delete(_snapshotPath); }
                 catch (IOException) { /* OS cleanup can be retried independently of closing the PDF. */ }
                 catch (UnauthorizedAccessException) { }

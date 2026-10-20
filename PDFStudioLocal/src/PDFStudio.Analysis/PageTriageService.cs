@@ -144,6 +144,7 @@ public sealed class PageTriageService : IPageTriageService
     private readonly JevOptions _opcoes;
 
     private readonly Func<string, CancellationToken, Task<string>> _consultar;
+    internal Action<Process>? AfterProcessStartForTest;
 
     /// <summary>
     /// <paramref name="consultar"/> é o ponto de injeção do transporte:
@@ -364,9 +365,8 @@ public sealed class PageTriageService : IPageTriageService
         }
 
         using var processo = new Process { StartInfo = psi };
-        processo.Start();
-
         cancellationToken.ThrowIfCancellationRequested();
+        processo.Start();
 
         // Teto ou chamador: quem cancela mata. O Kill não relança — quem sai
         // do WaitForExitAsync abaixo é o OCE do token; o filtro em DecidirAsync
@@ -382,6 +382,11 @@ public sealed class PageTriageService : IPageTriageService
                 // O processo terminou entre o cancelamento e o Kill.
             }
         });
+
+        // Register cleanup before observing cancellation after Start. A timeout
+        // can expire during process creation; throwing first abandons that child.
+        AfterProcessStartForTest?.Invoke(processo);
+        cancellationToken.ThrowIfCancellationRequested();
 
         // Leitores ANTES da escrita: um adaptador que responde antes de
         // consumir o stdin não pode travar num pipe cheio (o mesmo porquê do

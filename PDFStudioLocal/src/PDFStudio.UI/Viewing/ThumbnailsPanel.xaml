@@ -69,6 +69,7 @@
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <Separator />
                             <MenuItem Header="Duplicar página"
+                                      ToolTip="Páginas com anotações ou campos de formulário não podem ser duplicadas nesta versão; o salvamento recusa esses casos."
                                       Command="{Binding PlacementTarget.Tag.DuplicateCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <MenuItem Header="Inserir página em branco"

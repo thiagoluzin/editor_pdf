@@ -26,6 +26,37 @@ namespace PDFStudio.Tests.Unit.ScannedEdit;
 /// </remarks>
 public sealed class S20cSessaoTests
 {
+    [Theory]
+    [InlineData("dispose")]
+    [InlineData("discard")]
+    [InlineData("undo")]
+    public async Task CompletionCannotAdoptAfterMutationAtBarrier(string mutation)
+    {
+        var (sessao, region, _) = Sessao(S20Support.Desenhar([LinhaValor(), LinhaTotal()]));
+        using (sessao)
+        using (var calculated = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        {
+            if (mutation == "undo") { sessao.Prever(region, "PRIMEIRO"); sessao.Aplicar(); }
+            sessao.AntesAdocaoParaTeste = () =>
+            {
+                calculated.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
+            };
+            var pending = sessao.PreverAsync(region, "SEGUNDO", null, CancellationToken.None);
+            Assert.True(calculated.Wait(TimeSpan.FromSeconds(15)));
+            if (mutation == "dispose") sessao.Dispose();
+            if (mutation == "discard") sessao.DescartarCandidato();
+            if (mutation == "undo") Assert.True(sessao.Desfazer());
+            release.Set();
+            var failure = await Record.ExceptionAsync(() => pending);
+            if (mutation == "dispose") Assert.IsType<ObjectDisposedException>(failure);
+            else Assert.IsType<InvalidOperationException>(failure);
+            Assert.False(sessao.TemCandidato);
+            Assert.Empty(sessao.Decisoes);
+        }
+    }
+
     private static TestPageFactory.Linha LinhaValor() => new("R$ 500,00", 60f, 330f, S20Support.Corpo);
 
     private static TestPageFactory.Linha LinhaTotal() => new("TOTAL 900,00", 60f, 560f, S20Support.Corpo);

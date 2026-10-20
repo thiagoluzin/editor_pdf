@@ -5,7 +5,7 @@
         Title="PDF Studio Local"
         Height="760" Width="1180"
         WindowStartupLocation="CenterScreen"
-        Icon="/appicon.ico"
+        Icon="/PDFStudio.App;component/appicon.ico"
         Background="{StaticResource ShellBackgroundBrush}">
 
     <Window.InputBindings>
@@ -39,8 +39,8 @@
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="Arquivo">
                 <MenuItem Header="Abrir..." InputGestureText="Ctrl+O" Command="{Binding OpenCommand}" />
-                <MenuItem Header="Salvar" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
-                <MenuItem Header="Salvar como..." Command="{Binding SaveAsCommand}" />
+                <MenuItem Header="Salvar" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" ToolTip="Grava e reabre o PDF. Reinicia o histórico de desfazer." />
+                <MenuItem Header="Salvar como..." Command="{Binding SaveAsCommand}" ToolTip="Grava em outro arquivo e reinicia o histórico de desfazer." />
                 <Separator />
                 <!-- Fase 6: a exportacao Office. O motor (LayoutEngine +
                      WordExporter/ExcelExporter/PowerPointExporter) existe desde a
@@ -51,10 +51,10 @@
                 <MenuItem Header="Exportar para">
                     <MenuItem Header="Word (.docx)..."
                               Command="{Binding ExportWordCommand}"
-                              ToolTip="Le o PDF aberto e grava um DOCX com texto, tabelas e imagens editaveis no Word" />
+                              ToolTip="Exporta texto, tabelas e imagens. O layout pode mudar; confira o resultado no Word." />
                     <MenuItem Header="Excel (.xlsx) - tabelas..."
                               Command="{Binding ExportExcelCommand}"
-                              ToolTip="Grava um XLSX com as tabelas detectadas no PDF, com celula tipada (numero e numero). Sem tabela, nenhum arquivo e gravado." />
+                              ToolTip="Exporta apenas tabelas detectadas, com células tipadas. Sem tabela, nenhum arquivo é gravado." />
                     <MenuItem Header="PowerPoint (.pptx)..."
                               Command="{Binding ExportPowerPointCommand}"
                               ToolTip="Grava um PPTX com uma pagina do PDF por slide" />
@@ -94,13 +94,16 @@
                 <!-- S20c: regioes da pagina escaneada (F9). -->
                 <MenuItem Header="Regioes da pagina escaneada... (F9)"
                           Command="{Binding AbrirPainelRegioesCommand}"
-                          ToolTip="Abre o painel da S20c: escolha uma regiao, veja o preview a 400% e acumule edicoes para o proximo salvar" />
+                          ToolTip="Edite regiões e confira a prévia. O desfazer do OCR é local, separado do desfazer global." />
             </MenuItem>
             <MenuItem Header="Criar PDF..." Command="{Binding CreatePdfCommand}" />
             <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
             <!-- S24: só vale com o documento analisado (AlvoDeCompressao). -->
             <MenuItem Header="Comprimir..." Command="{Binding CompressCommand}" />
             <MenuItem Header="Ferramentas" IsEnabled="False" />
+            <MenuItem Header="Ajuda">
+                <MenuItem Header="Capacidades e limitações..." Click="OnCapabilitiesClick" />
+            </MenuItem>
         </Menu>
 
         <!-- S25: faixa de documento assinado. Fica ENTRE o menu e o conteudo, e

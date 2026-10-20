@@ -1,7 +1,7 @@
 ; S26 — instalador do PDFStudioLocal (Inno Setup 6).
 ;
-; Compilar:  ISCC.exe installer\setup.iss
-; Antes:     pwsh tools\publish.ps1   (gera artifacts\publish)
+; Compilar:  ISCC.exe /DPublishDir=<candidato> /O<saida-nova> installer\setup.iss
+; Antes:     pwsh tools\publish.ps1 -OutputDirectory <candidato-novo>
 ;
 ; PRIVACIDADE (verificacao final da tarefa 5, e nao e decorativo):
 ;   - instala em %LOCALAPPDATA%\Programs, SEM privilégio de administrador
@@ -14,7 +14,7 @@
 ; exige que o app funcione com a internet desligada.
 
 #define MyAppName "PDFStudioLocal"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.0.4"
 #define MyAppPublisher "PDFStudioLocal"
 #define MyAppExeName "PDFStudio.App.exe"
 #ifndef PublishDir
@@ -90,10 +90,9 @@ Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Registry]
 ; Nenhuma chave de Run, nenhuma chave de associacao forcing, nenhuma
-; chave de telemetria. Instalacao limpa: desinstalar remove a pasta e so.
+; chave de telemetria. Desinstalar remove somente os arquivos instalados.
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}"
+; Inno removes only installed files. User-created documents in {app} are preserved.
 
 [Code]
 { Nenhuma funcao de rede, nenhum download, nenhuma chamada WinHTTP.

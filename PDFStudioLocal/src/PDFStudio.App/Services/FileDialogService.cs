@@ -21,6 +21,16 @@ public sealed class FileDialogService
     : IFileDialogService, IImageFileDialogs, IMergeFileDialog, IBatchFileDialog,
       ICompressionTargetPicker
 {
+    private readonly Func<SaveFileDialog, bool?> _showSaveDialog;
+
+    public FileDialogService() : this(static dialog => dialog.ShowDialog()) { }
+
+    internal FileDialogService(Func<SaveFileDialog, bool?> showSaveDialog)
+    {
+        ArgumentNullException.ThrowIfNull(showSaveDialog);
+        _showSaveDialog = showSaveDialog;
+    }
+
     public string? OpenPdf()
     {
         var dialog = new OpenFileDialog
@@ -59,7 +69,7 @@ public sealed class FileDialogService
             dialog.FileName = "documento.pdf";
         }
 
-        return dialog.ShowDialog() == true ? dialog.FileName : null;
+        return _showSaveDialog(dialog) == true ? dialog.FileName : null;
     }
 
     /// <inheritdoc cref="IImageFileDialogs.OpenImage"/>
@@ -182,7 +192,7 @@ public sealed class FileDialogService
     /// do formato pedido — o chamador nao escolhe o que o dialogo oferece, e por
     /// isso o arquivo gravado nao pode sair com a extensao de outro formato.
     /// </remarks>
-    public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath)
+    public string? SaveOfficeAs(OfficeExportFormat format, string? filePath)
     {
         var (titulo, extensao, filtro) = format switch
         {
@@ -202,9 +212,9 @@ public sealed class FileDialogService
         // Mesmo nome do PDF com a extensao nova: "nota-fiscal.pdf" vira
         // "nota-fiscal.docx". Nome generico obrigaria o usuario a redigitar o que
         // ele ja tinha escrito no arquivo de origem.
-        var nome = string.IsNullOrWhiteSpace(sourcePath)
+        var nome = string.IsNullOrWhiteSpace(filePath)
             ? "documento"
-            : Path.GetFileNameWithoutExtension(sourcePath);
+            : Path.GetFileNameWithoutExtension(filePath);
 
         var dialog = new SaveFileDialog
         {
@@ -215,13 +225,13 @@ public sealed class FileDialogService
             FileName = nome + extensao,
         };
 
-        if (!string.IsNullOrWhiteSpace(sourcePath) &&
-            Path.GetDirectoryName(sourcePath) is { Length: > 0 } pasta)
+        if (!string.IsNullOrWhiteSpace(filePath) &&
+            Path.GetDirectoryName(filePath) is { Length: > 0 } pasta)
         {
             dialog.InitialDirectory = pasta;
         }
 
-        return dialog.ShowDialog() == true ? dialog.FileName : null;
+        return _showSaveDialog(dialog) == true ? dialog.FileName : null;
     }
 
     /// <inheritdoc cref="ICompressionTargetPicker.EscolherDestino"/>
@@ -231,6 +241,6 @@ public sealed class FileDialogService
     /// próprio documento, aceitar o diálogo sem editar nada gravaria por cima da
     /// origem — que é justamente o arquivo que a compressão promete não tocar.
     /// </remarks>
-    public string? EscolherDestino(string origem) =>
-        SavePdfAs(CompressionOutput.SugerirCaminho(origem));
+    public string? EscolherDestino(string filePath) =>
+        SavePdfAs(CompressionOutput.SugerirCaminho(filePath));
 }

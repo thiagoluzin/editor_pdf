@@ -1,77 +1,33 @@
-# S26 - publica o aplicativo para empacotamento.
-#
-# Uso:  powershell -ExecutionPolicy Bypass -File tools\publish.ps1
-#       (ou `pwsh tools/publish.ps1`, se houver PowerShell 7 instalado)
-#
-# ESTE ARQUIVO E 100% ASCII, e nao e preciosismo: o Windows PowerShell 5.1 le
-# arquivo UTF-8 SEM BOM como ANSI, e um travessao dentro de uma string quebra o
-# terminador - o script morria no PARSER, antes de executar uma linha, quando o
-# `pwsh` documentado nao estava instalado (medido em 2026-09-18, S26a). Os
-# vizinhos ja seguiam a regra: build.ps1 e fetch-native.ps1 tem 0 bytes > 127.
-#
-# Produz `artifacts/publish/` com tudo que o Inno Setup precisa:
-#   PDFStudio.App.exe + dependencias (self-contained)
-#   native\   (pdfium e qpdf - binarios nativos, NAO versionados)
-#   models\   (OCR/ONNX - 14 MB; vao juntos para o app funcionar SEM INTERNET)
-#
-# POR QUE SELF-CONTAINED: o DoD da S26 exige "o app abre em maquina limpa".
-# Um build framework-dependent exige o runtime instalado, e isso e uma
-# dependencia que o instalador nao controla.
-#
-# POR QUE OS MODELOS VAO JUNTOS (e nao baixados no primeiro uso): o DoD exige
-# "app funciona com a internet desligada" e "nenhuma requisicao de rede". Baixar
-# no primeiro uso violaria os dois no exato momento em que o usuario mais
-# confiaria que o app e local.
-
+# Local Windows x64 candidate. Refuses to reuse an existing destination.
+[CmdletBinding()]
+param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
-
-$Root = Split-Path -Parent $PSScriptRoot          # PDFStudioLocal
-$Out  = Join-Path $Root 'artifacts/publish'
-
-Write-Host "publicando em $Out ..."
-
-# O RuntimeIdentifier vem pela linha de comando de proposito: o csproj do App e
-# de composicao (WPF) e fixar RID nele mudaria o build de todo mundo.
-dotnet publish (Join-Path $Root 'src/PDFStudio.App/PDFStudio.App.csproj') `
-    -c Release `
-    -r win-x64 `
-    --self-contained true `
-    -p:PublishSingleFile=false `
-    -o $Out
-
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish falhou ($LASTEXITCODE)" }
-
-# Binarios nativos: o resolvedor do qpdf sobe a partir do diretorio base
-# procurando `native/qpdf`, entao a pasta TEM de ficar ao lado do executavel.
-foreach ($dir in @('native', 'models')) {
+$Dotnet = & (Join-Path $PSScriptRoot 'find-dotnet.ps1')
+$Root = Split-Path -Parent $PSScriptRoot
+if (-not $OutputDirectory) {
+    $OutputDirectory = Join-Path $Root ('artifacts/candidates/' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+}
+$Out = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $Out) { throw "Destination already exists: $Out. Choose a new candidate directory." }
+foreach ($required in @('native/pdfium/pdfium.dll','native/qpdf/qpdf.exe','models/ocr/latin_dict.txt',
+    'models/ocr/ch_PP-OCRv4_det_mobile.onnx','models/ocr/ch_ppocr_mobile_v2.0_cls_mobile.onnx','models/ocr/latin_PP-OCRv3_rec_mobile.onnx')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $required))) { throw "Missing dependency: $required" }
+}
+New-Item -ItemType Directory -Path $Out | Out-Null
+& $Dotnet publish (Join-Path $Root 'src/PDFStudio.App/PDFStudio.App.csproj') `
+    -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $Out
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE); partial candidate retained at $Out" }
+foreach ($dir in @('native','models')) {
     $from = Join-Path $Root $dir
-    if (-not (Test-Path $from)) {
-        throw "esperado '$from' - rode tools/fetch-native.ps1 antes de publicar."
-    }
-
     $to = Join-Path $Out $dir
-    Write-Host "copiando $dir ..."
-
-    # Apagar antes de copiar NAO e zelo. `Copy-Item <dir> -Destination <destino
-    # que JA EXISTE> -Recurse` copia o diretorio PARA DENTRO do destino: a
-    # SEGUNDA publicacao criava `native/native`, a terceira `native/native/native`.
-    # Medido em 2026-09-18 (S26a), com o destino ja existente como o publish o
-    # deixa: 2 arquivos na 1a copia, 4 na 2a. O pacote engordava ~30 MB por
-    # publicacao, em silencio, e o setup.iss embarca tudo (`recursesubdirs`) --
-    # o resolvedor continuava achando `native/qpdf`, entao nada quebrava: so
-    # crescia.
-    if (Test-Path $to) {
-        Remove-Item -Path $to -Recurse -Force
-    }
-
-    Copy-Item -Path $from -Destination $to -Recurse -Force
+    if (Test-Path -LiteralPath $to) { throw "Unexpected publish content: $to" }
+    Copy-Item -LiteralPath $from -Destination $to -Recurse
 }
-
-# O que NAO pode estar no pacote, porque e dado de usuario ou lixo de build.
-foreach ($lixo in @('logs', 'workspace', 'cache')) {
-    $p = Join-Path $Out $lixo
-    if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+foreach ($forbidden in @('logs','workspace','cache','publication-recovery','preferences.json')) {
+    if (Test-Path -LiteralPath (Join-Path $Out $forbidden)) { throw "Unexpected user data in candidate: $forbidden" }
 }
-
-Write-Host "pronto: $Out"
-Write-Host "arquivos: $((Get-ChildItem $Out -Recurse -File).Count)"
+Get-ChildItem -LiteralPath $Out -File -Recurse | ForEach-Object {
+    [pscustomobject]@{ Path = [IO.Path]::GetRelativePath($Out, $_.FullName); Bytes = $_.Length;
+        SHA256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+} | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Out 'manifest-sha256.json') -Encoding utf8
+Write-Host "Candidate ready: $Out"

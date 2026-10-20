@@ -11,9 +11,6 @@
          O .ico multi-resolução vai no exe; o .png alimenta a janela no XAML. -->
     <ApplicationIcon>appicon.ico</ApplicationIcon>
 
-    <!-- Projeto de composicao (XAML + code-behind de bootstrap):
-         warnings do gerador de XAML nao devem quebrar o build. -->
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

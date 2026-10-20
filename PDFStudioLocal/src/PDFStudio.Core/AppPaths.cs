@@ -7,9 +7,10 @@ namespace PDFStudio.Core;
 public static class AppPaths
 {
     /// <summary>Raiz de todos os dados do aplicativo nesta maquina.</summary>
-    public static string LocalAppDataRoot { get; } = Path.Combine(
+    public static string LocalAppDataRoot { get; } = Path.GetFullPath(
+        Environment.GetEnvironmentVariable("PDFSTUDIO_DATA_ROOT") ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "PDFStudioLocal");
+        "PDFStudioLocal"));
 
     /// <summary>Logs (Serilog), somente em arquivo.</summary>
     public static string LogsDirectory => Path.Combine(LocalAppDataRoot, "logs");

@@ -44,6 +44,10 @@ public class OfficeExportPipelineTests
             var text = doc.MainDocumentPart!.Document.InnerText;
             foreach (var line in expected) Assert.Contains(line, text);
             Assert.Empty(doc.MainDocumentPart.ImageParts);
+            Assert.Equal(0, result.FidelityPageCount);
+            Assert.Contains(result.Warnings, warning => warning.Contains("texto OCR pode conter erros"));
+            Assert.DoesNotContain(result.Warnings, warning => warning.Contains("sai como imagem"));
+            Assert.DoesNotContain("sai como imagem", File.ReadAllText(result.ReportPath!));
         }
         finally { File.Delete(target); }
     }
@@ -56,6 +60,7 @@ public class OfficeExportPipelineTests
             new OfficeExportPipeline().Export(Corpus("sample-01-texto-1pagina.pdf"),
                 OfficeExportFormat.PowerPoint, destino, ExportMode.Editable);
             using var doc = PresentationDocument.Open(destino, false);
+            AssertPresentationRelationships(doc);
             Assert.Contains("Amostra 01", doc.PresentationPart!.SlideParts.Single().Slide.InnerText);
             var errors = new DocumentFormat.OpenXml.Validation.OpenXmlValidator().Validate(doc).ToList();
             Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => e.Description)));
@@ -74,6 +79,7 @@ public class OfficeExportPipelineTests
             Assert.True(result.Success);
             Assert.Empty(result.Warnings);
             using var doc = PresentationDocument.Open(destino, false);
+            AssertPresentationRelationships(doc);
             var slide = Assert.Single(doc.PresentationPart!.SlideParts);
             Assert.NotEmpty(slide.ImageParts);
             Assert.Empty(slide.Slide.Descendants<DocumentFormat.OpenXml.Presentation.Shape>());
@@ -105,6 +111,22 @@ public class OfficeExportPipelineTests
             Assert.Equal("4.5", cells["C2"].InnerText);
         }
         finally { File.Delete(destino); }
+    }
+
+    private static void AssertPresentationRelationships(PresentationDocument document)
+    {
+        var presentation = document.PresentationPart!;
+        var master = Assert.Single(presentation.SlideMasterParts);
+        Assert.NotNull(master.ThemePart);
+        Assert.Equal(master.ThemePart.Uri, presentation.ThemePart!.Uri);
+        foreach (var slide in presentation.SlideParts)
+        {
+            var layout = slide.SlideLayoutPart;
+            Assert.NotNull(layout);
+            Assert.NotNull(layout.SlideMasterPart);
+            Assert.Equal(master.Uri, layout.SlideMasterPart.Uri);
+            Assert.Contains(master.SlideLayoutParts, owned => owned.Uri == layout.Uri);
+        }
     }
 
     private static string Temporario(string extensao) =>

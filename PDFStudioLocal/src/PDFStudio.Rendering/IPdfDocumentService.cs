@@ -19,4 +19,7 @@ public interface IPdfDocumentService
 
     /// <summary>Opens a private snapshot so a live viewer never locks the original.</summary>
     IPdfDocument OpenSnapshot(string path, string? password = null) => Open(path, password);
+
+    IPdfDocument OpenSnapshotFromRevision(string destination, string revisionPath)
+        => new RevisionPdfDocument(OpenSnapshot(revisionPath), destination);
 }

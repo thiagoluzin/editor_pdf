@@ -32,7 +32,8 @@ public sealed class ScannedRegionRow : ObservableObject
     public string ConfidenceLabel { get; }
 
     /// <summary>Texto novo já confirmado, ou <c>null</c> enquanto pendente.</summary>
-    public string? AppliedText { get; private set; }
+    private string? _appliedText;
+    public string? AppliedText { get => _appliedText; private set => SetProperty(ref _appliedText, value); }
 
     public bool IsSelected
     {
@@ -76,9 +77,9 @@ public sealed class ScannedRegionRow : ObservableObject
 /// preview é descartado no Aplicar, e um novo ciclo começa do estado novo.
 /// </para>
 /// <para>
-/// <b>Afinidade de thread.</b> Tudo roda na thread da UI (o Edit é de
-/// região: máscara + fundo + um texto, não a página inteira) — o mesmo
-/// padrão da casa: um comando de cada vez, sem reentrância.
+    /// <b>Afinidade de thread.</b> Campos e comandos pertencem ao Dispatcher
+    /// WPF. O motor calcula em uma cópia na pool e protege a adoção com seu
+    /// gate; a continuação da UI só apresenta o pedido ainda vigente.
 /// </para>
 /// </remarks>
 public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDisposable
@@ -161,6 +162,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         {
             if (SetProperty(ref _novoTexto, value))
             {
+                DescartarPrevia();
                 PreverCommand.NotifyCanExecuteChanged();
             }
         }
@@ -175,7 +177,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     public string TamanhoFonte
     {
         get => _tamanhoFonte;
-        set => SetProperty(ref _tamanhoFonte, value);
+        set { if (SetProperty(ref _tamanhoFonte, value)) DescartarPrevia(); }
     }
 
     private string _corHex = string.Empty;
@@ -184,7 +186,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     public string CorHex
     {
         get => _corHex;
-        set => SetProperty(ref _corHex, value);
+        set { if (SetProperty(ref _corHex, value)) DescartarPrevia(); }
     }
 
     private string _deslocamentoX = string.Empty;
@@ -193,7 +195,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     public string DeslocamentoX
     {
         get => _deslocamentoX;
-        set => SetProperty(ref _deslocamentoX, value);
+        set { if (SetProperty(ref _deslocamentoX, value)) DescartarPrevia(); }
     }
 
     private string _deslocamentoY = string.Empty;
@@ -202,7 +204,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     public string DeslocamentoY
     {
         get => _deslocamentoY;
-        set => SetProperty(ref _deslocamentoY, value);
+        set { if (SetProperty(ref _deslocamentoY, value)) DescartarPrevia(); }
     }
 
     private string? _errosParse;
@@ -217,7 +219,9 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     /// <summary>As opções do preview pendente (parseadas no Prever). O Aplicar
     /// promove a MESMA coisa que o usuário viu — nunca re-parseia, porque o
     /// parse dos campos poderia divergir do que foi visto a 400%.</summary>
-    private ScannedEditOptions? _opcoesPrevistas;
+    private sealed record PreviewRequest(ScannedEditSession Session, ScannedPageEditState DocumentPage,
+        int PageIndex, ScannedEditDecision Decision, int Revision);
+    private PreviewRequest? _pedidoPrevisto;
 
     private ImageSource? _previewImagem;
 
@@ -264,7 +268,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         DeslocamentoX = string.Empty;
         DeslocamentoY = string.Empty;
         ErrosParse = null;
-        _opcoesPrevistas = null;
+        _pedidoPrevisto = null;
         AvisoRegiao = null;
         AplicadoResumo = null;
 
@@ -298,6 +302,10 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
 
         MotivoVazio = string.Empty;
         Visivel = true;
+        if (estado.Decisoes.Count > 0) _sessao = CriarSessao(estado);
+        AtualizarLinhas();
+        AplicadoResumo = ResumoDecisoes();
+        DesfazerCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(Titulo));
         OnPropertyChanged(nameof(TemTrabalhoPendente));
     }
@@ -330,7 +338,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     }
 
     private bool PodePrever() =>
-        Rows.Any(r => r.IsSelected) && !string.IsNullOrWhiteSpace(NovoTexto);
+        Visivel && Rows.Any(r => r.IsSelected) && !string.IsNullOrWhiteSpace(NovoTexto);
 
     /// <summary>O Edit pesado (máscara + inpaint) roda fora da UI (S20e). O
     /// token é cancelado quando a prévia fica obsoleta: novo Prever, seleção
@@ -392,12 +400,15 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         _previsaoAtual?.Dispose();
         _previsaoAtual = new CancellationTokenSource();
         var ct = _previsaoAtual.Token;
+        var sessao = _sessao;
+        var pedido = new PreviewRequest(sessao, estado, _pageIndex,
+            new ScannedEditDecision(row.Region, NovoTexto, ajustes.Options), seq);
 
         ScannedEditPreview? previa = null;
         var falhou = false;
         try
         {
-            previa = await _sessao.PreverAsync(row.Region, NovoTexto, ajustes.Options, ct).ConfigureAwait(true);
+            previa = await sessao.PreverAsync(pedido.Decision.Region, pedido.Decision.NewText, pedido.Decision.Options, ct).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -405,14 +416,15 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         }
         catch (ObjectDisposedException)
         {
-            // A sessão fechou por baixo do painel (documento reaberto).
-            FecharSessao();
             return;
         }
         catch (InvalidOperationException)
         {
             falhou = true; // Corrida de estado: recomeça o ciclo do estado novo.
         }
+
+        if (seq != _previsaoSeq || !ReferenceEquals(sessao, _sessao)
+            || !ReferenceEquals(estado, _store.Estado(pedido.PageIndex)) || !Visivel) return;
 
         if (falhou)
         {
@@ -437,8 +449,8 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
             return;
         }
 
-        _opcoesPrevistas = ajustes.Options;
-        PreviewImagem = _converter(previa.Comparacao);
+        _pedidoPrevisto = pedido;
+        PreviewImagem = sessao.LerComparacao(_converter);
         AvisoRegiao = previa.Report.Warnings.Count > 0
             ? string.Join(" · ", previa.Report.Warnings)
             : row.Region.Warning;
@@ -447,7 +459,9 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         DesfazerCommand.NotifyCanExecuteChanged();
     }
 
-    private bool PodeAplicar() => _sessao is not null && _sessao.TemCandidato;
+    private bool PodeAplicar() => Visivel && _pedidoPrevisto is { } pedido
+        && pedido.Revision == _previsaoSeq && ReferenceEquals(pedido.Session, _sessao)
+        && ReferenceEquals(pedido.DocumentPage, _store.Estado(pedido.PageIndex)) && pedido.Session.TemCandidato;
 
     /// <summary>
     /// Promove a prévia aprovada: o bitmap a 400% vira o estado corrente da
@@ -455,23 +469,15 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     /// </summary>
     private void Aplicar()
     {
-        if (_sessao is null || !_sessao.TemCandidato)
+        if (!PodeAplicar())
         {
             return;
         }
 
-        var row = Rows.FirstOrDefault(r => r.IsSelected);
-        var texto = NovoTexto;
-        var regiao = row?.Region ?? throw new InvalidOperationException(
-            "Nenhuma regiao selecionada para a previa pendente.");
-
-        // As opções do preview são promovidas — o que o usuário viu é o que
-        // entra na decisão (nunca re-parsear os campos: poderia divergir do
-        // que foi visto a 400%).
-        var opcoes = _opcoesPrevistas ?? ScannedEditOptions.Default;
-        _sessao.Aplicar();
-        _store.AdicionarDecisao(_pageIndex, new ScannedEditDecision(regiao, texto, opcoes));
-        row?.MarcarAplicada(texto);
+        var pedido = _pedidoPrevisto!;
+        pedido.Session.Aplicar();
+        _store.AdicionarDecisao(pedido.PageIndex, pedido.Decision);
+        AtualizarLinhas();
 
         // A prévia foi promovida — ela não é mais preview, é estado. Um novo
         // ciclo de edição começa do bitmap novo (reexecutar aqui mascararia
@@ -496,8 +502,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         // save (a sessão é a dona do bitmap, o armazém é a dona do registro).
         _store.RemoverUltimaDecisao(_pageIndex);
 
-        var row = Rows.FirstOrDefault(r => r.IsSelected);
-        row?.MarcarPendente();
+        AtualizarLinhas();
 
         DescartarPrevia();
         AplicadoResumo = ResumoDecisoes();
@@ -513,13 +518,27 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
             : $"{decisoes} região(ões) pendente(s) de salvar nesta página.";
     }
 
+    private void AtualizarLinhas()
+    {
+        var decisoes = _store.Estado(_pageIndex)?.Decisoes ?? [];
+        foreach (var row in Rows)
+        {
+            var ultima = decisoes.LastOrDefault(d => d.Region.Text.Id == row.Region.Text.Id);
+            if (ultima is null) row.MarcarPendente();
+            else row.MarcarAplicada(ultima.NewText);
+        }
+        var selecionada = Rows.FirstOrDefault(r => r.IsSelected);
+        if (selecionada is not null) NovoTexto = selecionada.AppliedText ?? selecionada.CurrentText;
+    }
+
     /// <summary>Cria a sessão transitória da página (bitmap render na escala do OCR).</summary>
     private ScannedEditSession? CriarSessao(ScannedPageEditState estado)
     {
+        SKBitmap? bitmap = null;
         try
         {
-            var bitmap = _renderPage(_pageIndex, estado.Escala);
-            return new ScannedEditSession(
+            bitmap = _renderPage(_pageIndex, estado.Escala);
+            var sessao = new ScannedEditSession(
                 estado.Ocr,
                 estado.Camada,
                 estado.Plano,
@@ -527,6 +546,17 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
                 estado.PageWidthPt,
                 estado.PageHeightPt,
                 estado.SharedReferenceCount);
+            bitmap = null; // Ownership transferred only after successful construction.
+            try
+            {
+                foreach (var decisao in estado.Decisoes)
+                {
+                    sessao.Prever(decisao.Region, decisao.NewText, decisao.Options);
+                    sessao.Aplicar();
+                }
+                return sessao;
+            }
+            catch { sessao.Dispose(); throw; }
         }
         catch (ArgumentException)
         {
@@ -537,15 +567,18 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
                 "resolução do OCR. Feche e reabra o documento.";
             return null;
         }
+        finally { bitmap?.Dispose(); }
     }
 
     /// <summary>Descarta a prévia pendente da tela (o candidato morre na sessão).</summary>
     private void DescartarPrevia()
     {
+        ++_previsaoSeq;
+        _previsaoAtual?.Cancel();
         // Um novo Prever substitui o candidato; para descartar de verdade,
         // a sessão expõe o descarte — aqui basta limpar a tela e o botão.
         PreviewImagem = null;
-        _opcoesPrevistas = null;
+        _pedidoPrevisto = null;
         _sessao?.DescartarCandidato();
         AplicarCommand.NotifyCanExecuteChanged();
     }
@@ -553,6 +586,9 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     /// <summary>Descarta a sessão transitória (fechar painel, trocar página, documento novo).</summary>
     private void FecharSessao()
     {
+        DescartarPrevia();
+        _previsaoAtual?.Dispose();
+        _previsaoAtual = null;
         PreviewImagem = null;
         _sessao?.Dispose();
         _sessao = null;

@@ -19,7 +19,9 @@ public sealed class PdfiumDocumentService : IPdfDocumentService
         var snapshot = Path.Combine(directory, $"{Guid.NewGuid():N}.pdf");
         try
         {
-            File.Copy(path, snapshot);
+            using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var output = new FileStream(snapshot, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                input.CopyTo(output);
             return OpenCore(snapshot, password, Path.GetFullPath(path));
         }
         catch
@@ -66,8 +68,12 @@ public sealed class PdfiumDocumentService : IPdfDocumentService
                     $"O PDF '{Path.GetFileName(path)}' foi aberto mas nao tem nenhuma pagina.");
             }
 
-            return new PdfiumDocument(originalPath ?? path, handle, pageCount,
-                originalPath is null ? null : path);
+            try
+            {
+                return new PdfiumDocument(originalPath ?? path, handle, pageCount,
+                    originalPath is null ? null : path);
+            }
+            catch { PdfiumNative.FPDF_CloseDocument(handle); throw; }
         }
         finally
         {

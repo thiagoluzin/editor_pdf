@@ -67,7 +67,21 @@ public sealed class CompressionService : ICompressionService
         // arquivo CRESCE, porque a atualização incremental deixa os objetos
         // antigos no prefixo. Um diálogo de compressão que devolvesse um arquivo
         // maior seria lido como defeito do programa.
-        return _escritor.Write(pdfPath, destino, paginas, perfil, compact: true);
+        // The writer cannot interrupt every native operation. Stage its result
+        // so closing the dialog before the commit never publishes a late output.
+        var staged = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destino))!,
+            $".pdfstudio-compress-{Guid.NewGuid():N}.pdf");
+        try
+        {
+            var result = _escritor.Write(pdfPath, staged, paginas, perfil, compact: true);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(staged, destino, overwrite: true);
+            return result with { OutputPath = destino };
+        }
+        finally
+        {
+            if (File.Exists(staged)) File.Delete(staged);
+        }
     }
 
     /// <inheritdoc />

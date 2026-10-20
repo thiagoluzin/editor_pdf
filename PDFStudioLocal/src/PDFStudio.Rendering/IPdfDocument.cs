@@ -15,6 +15,12 @@ public interface IPdfDocument : IDisposable
     /// <summary>Caminho do arquivo aberto.</summary>
     string FilePath { get; }
 
+    /// <summary>Immutable revision used by rendering, analysis and saving.</summary>
+    string SourcePath => FilePath;
+
+    /// <summary>Content identity at open, independent of file size or timestamps.</summary>
+    string SourceSha256 => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(SourcePath)));
+
     /// <summary>Total de paginas.</summary>
     int PageCount { get; }
 

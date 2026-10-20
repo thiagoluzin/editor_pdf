@@ -383,15 +383,15 @@ public sealed class LayoutEngine
     {
         if (draft.AnalysisFailed)
         {
-            return "a analise da pagina falhou; no modo Fidelidade ela sai como imagem.";
+            return "a analise da pagina falhou; confira o resultado exportado e a contagem de paginas em imagem no relatorio.";
         }
 
         return draft.Kind switch
         {
-            PageKind.Scanned => "a pagina e uma digitalizacao; no modo Fidelidade ela sai como imagem.",
-            PageKind.Unknown => "a pagina nao pode ser classificada; no modo Fidelidade ela sai como imagem.",
+            PageKind.Scanned => "a pagina e uma digitalizacao; texto OCR pode conter erros. Confira o resultado exportado.",
+            PageKind.Unknown => "a pagina nao pode ser classificada; confira o resultado exportado.",
             _ => "ha texto de baixa confianca (fonte nao resolvida ou CID sem /ToUnicode); " +
-                 "no modo Fidelidade a pagina sai como imagem.",
+                 "confira o texto exportado e a contagem de paginas em imagem no relatorio.",
         };
     }
 

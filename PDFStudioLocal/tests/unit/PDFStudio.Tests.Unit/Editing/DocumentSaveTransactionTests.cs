@@ -115,5 +115,85 @@ public sealed class DocumentSaveTransactionTests : IDisposable
         Assert.Contains("AUDIT_PAGE_ZERO", result.GetPage(1).Text);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExternalReplacementIsPreservedAndSaveAsUsesOpenedRevision(bool sameSizeAndTimestamp)
+    {
+        File.Copy(Source, Target);
+        using var live = new PdfiumDocumentService().OpenSnapshot(Target);
+        var time = File.GetLastWriteTimeUtc(Target);
+        var replacement = File.ReadAllBytes(Target);
+        if (sameSizeAndTimestamp) replacement[10] ^= 1;
+        else replacement = File.ReadAllBytes(AnalysisTestSupport.CorpusPath("sample-01-texto-1pagina.pdf"));
+        File.WriteAllBytes(Target, replacement);
+        File.SetLastWriteTimeUtc(Target, time);
+        Assert.Throws<DocumentConflictException>(() => new DocumentSaveTransaction().Save(
+            live.SourcePath, Target, [], null, Patches(), expectedDestinationSha256: live.SourceSha256));
+        Assert.Equal(replacement, File.ReadAllBytes(Target));
+        var copy = Path.Combine(_folder, "copy.pdf");
+        new DocumentSaveTransaction().Save(live.SourcePath, copy, [], null, Patches());
+        using var result = PdfDocument.Open(copy);
+        Assert.Equal(3, result.NumberOfPages);
+        Assert.Contains("AUDIT_PAGE_ZERO", result.GetPage(1).Text);
+        using var bitmap = live.RenderPage(0, .2);
+        Assert.True(bitmap.Width > 0);
+    }
+
+    [Fact]
+    public void DestinationProtectionFailurePreservesBothFiles()
+    {
+        File.Copy(Source, Target);
+        using var live = new PdfiumDocumentService().OpenSnapshot(Target);
+        var before = File.ReadAllBytes(Target);
+        using var busy = new FileStream(Target, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        Assert.Throws<DocumentConflictException>(() => new DocumentSaveTransaction().Save(
+            live.SourcePath, Target, [], null, Patches(), expectedDestinationSha256: live.SourceSha256));
+        busy.Dispose();
+        Assert.Equal(before, File.ReadAllBytes(Target));
+    }
+
+    [Fact]
+    public void ValidationAndPublicationKeepDestinationProtected()
+    {
+        File.Copy(Source, Target);
+        using var live = new PdfiumDocumentService().OpenSnapshot(Target);
+        new DocumentSaveTransaction().Save(live.SourcePath, Target, [], null, Patches(), _ =>
+        {
+            Assert.Throws<IOException>(() => File.WriteAllText(Target, "external"));
+            Assert.Throws<IOException>(() => File.Move(Target, Path.Combine(_folder, "stolen.pdf")));
+        }, live.SourceSha256);
+        using var result = PdfDocument.Open(Target);
+        Assert.Contains("AUDIT_PAGE_ZERO", result.GetPage(1).Text);
+        Assert.Empty(Directory.GetFiles(_folder, ".pdfstudio-*.pdf"));
+    }
+
+    [Fact]
+    public void CompetingCreationDuringRenameIsNeverOverwritten()
+    {
+        File.Copy(Source, Target);
+        var original = File.ReadAllBytes(Target);
+        using var live = new PdfiumDocumentService().OpenSnapshot(Target);
+        var transaction = new DocumentSaveTransaction { BeforeInstallForTest = () => File.WriteAllText(Target, "external winner") };
+        var failure = Assert.Throws<DocumentConflictException>(() => transaction.Save(
+            live.SourcePath, Target, [], null, Patches(), expectedDestinationSha256: live.SourceSha256));
+        Assert.Equal("external winner", File.ReadAllText(Target));
+        var backup = Assert.Single(Directory.GetFiles(_folder, ".pdfstudio-backup-*.pdf"));
+        Assert.Equal(original, File.ReadAllBytes(backup));
+        Assert.Contains(backup, failure.Message);
+    }
+
+    [Fact]
+    public void FailedInstallRestoresProtectedOriginal()
+    {
+        File.Copy(Source, Target);
+        var original = File.ReadAllBytes(Target);
+        using var live = new PdfiumDocumentService().OpenSnapshot(Target);
+        var transaction = new DocumentSaveTransaction { BeforeInstallForTest = () => throw new IOException("injected rename failure") };
+        Assert.Throws<IOException>(() => transaction.Save(live.SourcePath, Target, [], null, Patches(), expectedDestinationSha256: live.SourceSha256));
+        Assert.Equal(original, File.ReadAllBytes(Target));
+        Assert.Empty(Directory.GetFiles(_folder, ".pdfstudio-*.pdf"));
+    }
+
     public void Dispose() => Directory.Delete(_folder, true);
 }

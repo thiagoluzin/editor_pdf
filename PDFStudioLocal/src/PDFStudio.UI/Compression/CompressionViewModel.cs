@@ -58,7 +58,7 @@ public interface ICompressionTargetPicker
     /// Pede o destino da saída, sugerindo um nome ao lado do original.
     /// Devolve <c>null</c> se o usuário cancelou.
     /// </summary>
-    string? EscolherDestino(string origem);
+    string? EscolherDestino(string filePath);
 }
 
 /// <summary>
@@ -71,9 +71,7 @@ public interface ICompressionTargetPicker
 /// final. Isso é <see cref="CompressionPreview"/>, <see cref="CompressionSizes"/>,
 /// <see cref="CompressionProfiles.ExigeAviso"/> e
 /// <see cref="CompressionReport.ToDisplayText"/> — no motor, coberto pela
-/// suíte. A razão é medida, não estética: <c>PDFStudio.UI</c> é
-/// <c>net10.0-windows</c> e a suíte é <c>net10.0</c>, então <b>o que ficasse
-/// aqui não teria teste nenhum</b>.
+/// suíte. O ciclo de vida da janela é coberto pela suíte WPF da aplicação.
 /// </para>
 /// <para>
 /// <b>O que sobra para a tela é apresentação:</b> os rótulos em pt-BR (o enum é
@@ -86,7 +84,8 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
     private readonly ICompressionService _servico;
     private readonly ICompressionTargetPicker _destino;
 
-    private string? _origem;
+    private string? _sourcePath;
+    private string? _filePath;
     private IReadOnlyList<PageModel> _paginas = [];
     private long _tamanho;
     private CompressionPreview? _preview;
@@ -97,8 +96,13 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
     private string _relatorio = string.Empty;
     private BitmapSource? _amostra;
     private int _paginaDaAmostra = 1;
-    private CancellationTokenSource? _cancellation;
     private bool _disposed;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _operations;
+
+    /// <summary>After Dispose, completes when pending workers have released their resources.</summary>
+    public Task Completion => _closed.Task;
 
     public CompressionViewModel(ICompressionService servico, ICompressionTargetPicker destino)
     {
@@ -119,7 +123,7 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
         _escolhido = Perfis.First(p => p.Perfil == CompressionProfile.Balanced);
 
         ConfirmarCommand = new AsyncRelayCommand(ConfirmarAsync, PodeConfirmar);
-        VerAmostraCommand = new AsyncRelayCommand(VerAmostraAsync, () => !IsBusy && Paginas > 0);
+        VerAmostraCommand = new AsyncRelayCommand(VerAmostraAsync, () => !_disposed && !IsBusy && Paginas > 0);
         FecharCommand = new RelayCommand(() => FecharRequested?.Invoke(this, EventArgs.Empty));
     }
 
@@ -134,7 +138,7 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
 
     /// <summary>Nome do arquivo aberto, só para o cabeçalho.</summary>
     public string NomeDoArquivo =>
-        _origem is null ? "(nenhum documento)" : Path.GetFileName(_origem);
+        _filePath is null ? "(nenhum documento)" : Path.GetFileName(_filePath);
 
     /// <summary>O tamanho atual, formatado como no preview.</summary>
     public string TamanhoAtual => CompressionSizes.Formatar(_tamanho);
@@ -237,13 +241,22 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
     /// num PDF grande a leitura leva segundos, e um diálogo que congela ao abrir
     /// é lido como travamento.
     /// </remarks>
-    public async Task InicializarAsync(string origem, IReadOnlyList<PageModel> paginas)
+    /// <param name="sourcePath">Cópia imutável lida pelo motor.</param>
+    /// <param name="filePath">Identidade do documento para cabeçalho e sugestão de destino.</param>
+    /// <param name="paginas">Modelo analisado da mesma revisão.</param>
+    public async Task InicializarAsync(string sourcePath, string filePath, IReadOnlyList<PageModel> paginas)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(origem);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(paginas);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (IsBusy) throw new InvalidOperationException("A compressão já está carregando ou processando.");
+        _operations++;
+        try
+        {
 
-        _origem = origem;
+        _sourcePath = sourcePath;
+        _filePath = filePath;
         _paginas = paginas;
         _paginaDaAmostra = 1;
         _tamanho = 0;
@@ -259,39 +272,44 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
             // O tamanho do arquivo entra no try junto com a estimativa: um
             // arquivo removido entre a abertura e o diálogo derrubaria a janela
             // por uma leitura que é só informativa.
-            _tamanho = new FileInfo(origem).Length;
-            _preview = await Task.Run(() => _servico.Estimar(origem, paginas)).ConfigureAwait(true);
+            _tamanho = new FileInfo(sourcePath).Length;
+            var preview = await Task.Run(() => _servico.Estimar(sourcePath, paginas)).ConfigureAwait(true);
+            if (_disposed) return; // Estimar does not support cancellation.
+            _preview = preview;
         }
         catch (Exception ex)
         {
+            Serilog.Log.Warning(ex, "Falha na estimativa de compressão.");
+            if (_disposed) return;
             // A estimativa é um conforto: sem ela o diálogo ainda comprime.
             _preview = null;
             Relatorio = $"Não foi possível estimar o tamanho: {ex.Message}";
         }
         finally
         {
-            IsBusy = false;
+            if (!_disposed) IsBusy = false;
         }
 
+        if (_disposed) return;
         OnPropertyChanged(nameof(TamanhoAtual));
 
         AtualizarEscolha();
         await VerAmostraAsync().ConfigureAwait(true);
+        }
+        finally { FinishOperation(); }
     }
 
     /// <summary>Renderiza a página escolhida a 100% de zoom.</summary>
     public async Task VerAmostraAsync(CancellationToken cancellationToken = default)
     {
-        if (_origem is not { } origem || Paginas == 0)
+        if (_disposed || _sourcePath is not { } origem || Paginas == 0 || IsBusy)
         {
             return;
         }
 
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        _cancellation?.Dispose();
-        _cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var token = _cancellation.Token;
+        _operations++;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        var token = cancellation.Token;
 
         var pagina = PaginaDaAmostra - 1;
         IsBusy = true;
@@ -305,6 +323,7 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
             // viva enquanto a janela estiver aberta.
             using (bitmap)
             {
+                if (_disposed || token.IsCancellationRequested) return;
                 Amostra = SkiaBitmapConverter.ToBitmapSource(bitmap);
             }
         }
@@ -314,32 +333,46 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            Amostra = null;
-            Aviso = $"Não foi possível mostrar a amostra: {ex.Message}";
+            Serilog.Log.Warning(ex, "Falha na amostra de compressão.");
+            if (!_disposed)
+            {
+                Amostra = null;
+                Aviso = $"Não foi possível mostrar a amostra: {ex.Message}";
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (!_disposed) IsBusy = false;
+            FinishOperation();
         }
     }
 
     /// <summary>Comprime para o destino escolhido e mede o resultado.</summary>
     public async Task ConfirmarAsync(CancellationToken cancellationToken = default)
     {
-        if (_origem is not { } origem || !PodeConfirmar())
+        if (_sourcePath is not { } origem || _filePath is not { } filePath || !PodeConfirmar())
         {
             return;
         }
 
-        var destino = _destino.EscolherDestino(origem);
+        var destino = _destino.EscolherDestino(filePath);
+        if (_disposed) return;
         if (string.IsNullOrWhiteSpace(destino))
         {
             return;
         }
 
-        _cancellation?.Dispose();
-        _cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var token = _cancellation.Token;
+        // Ler um snapshot não torna o documento original um destino permitido.
+        if (MesmoCaminho(destino, filePath) || MesmoCaminho(destino, origem))
+        {
+            Relatorio = "Escolha outro arquivo para a saída. A compressão preserva o documento original.";
+            return;
+        }
+
+        if (_disposed) return; // A native destination dialog can pump a close event.
+        _operations++;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        var token = cancellation.Token;
 
         var perfil = _escolhido.Perfil;
         IsBusy = true;
@@ -352,19 +385,21 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
 
             // O texto é do motor: é ele que sabe dizer que o arquivo cresceu e
             // por quê (sem compactação, a atualização incremental só acrescenta).
-            Relatorio = resultado.ToDisplayText();
+            if (!_disposed && !token.IsCancellationRequested) Relatorio = resultado.ToDisplayText();
         }
         catch (OperationCanceledException)
         {
-            Relatorio = "Compressão cancelada. O arquivo de origem não foi tocado.";
+            if (!_disposed) Relatorio = "Compressão cancelada. O arquivo de origem não foi tocado.";
         }
         catch (Exception ex)
         {
-            Relatorio = $"Não foi possível comprimir: {ex.Message}";
+            Serilog.Log.Error(ex, "Falha ao comprimir o documento.");
+            if (!_disposed) Relatorio = $"Não foi possível comprimir: {ex.Message}";
         }
         finally
         {
-            IsBusy = false;
+            if (!_disposed) IsBusy = false;
+            FinishOperation();
         }
     }
 
@@ -376,16 +411,30 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
-        _cancellation?.Cancel();
-        _cancellation?.Dispose();
-        _cancellation = null;
+        _lifetime.Cancel();
+        _amostra = null;
+        if (_operations == 0) CompleteClose();
+    }
+
+    private void FinishOperation()
+    {
+        if (--_operations == 0 && _disposed) CompleteClose();
+    }
+
+    private void CompleteClose()
+    {
+        _lifetime.Dispose();
+        _closed.TrySetResult();
     }
 
     private bool PodeConfirmar() =>
-        !IsBusy &&
-        _origem is not null &&
+        !_disposed && !IsBusy &&
+        _sourcePath is not null && _filePath is not null &&
         Paginas > 0 &&
         (!ExigeAviso || _avisoAceito);
+
+    private static bool MesmoCaminho(string a, string b) => string.Equals(
+        Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
     private void AtualizarEscolha()
     {
@@ -407,7 +456,7 @@ public sealed class CompressionViewModel : ObservableObject, IDisposable
     /// </summary>
     private void AtualizarAviso()
     {
-        if (_origem is null)
+        if (_sourcePath is null)
         {
             Aviso = "Nenhum documento aberto para comprimir.";
             return;

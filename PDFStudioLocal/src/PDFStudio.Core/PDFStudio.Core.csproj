@@ -25,6 +25,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PDFStudio.Tests.Unit" />
+    <InternalsVisibleTo Include="PDFStudio.Tests.CrashHost" />
     <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
   </ItemGroup>
 

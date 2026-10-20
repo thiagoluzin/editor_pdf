@@ -503,6 +503,33 @@ public sealed class S27TriagemTests
             $"o filho sobreviveu ao teto: basal={basal}, depois={depois}");
     }
 
+    [PowerShellRequiredFact]
+    public async Task CancellationImmediatelyAfterStartKillsExactlyTheCreatedProcess()
+    {
+        using var caller = new CancellationTokenSource();
+        var service = ServicoComTransporteReal("Start-Sleep -Seconds 30");
+        Process? child = null;
+        service.AfterProcessStartForTest = process =>
+        {
+            child = Process.GetProcessById(process.Id);
+            caller.Cancel();
+        };
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DecidirAsync(ScanAmbiguo(), caller.Token));
+            Assert.NotNull(child);
+            Assert.True(child.WaitForExit(5000), $"processo criado {child.Id} sobreviveu ao cancelamento");
+        }
+        finally
+        {
+            if (child is not null)
+            {
+                if (!child.HasExited) { child.Kill(entireProcessTree: true); child.WaitForExit(5000); }
+                child.Dispose();
+            }
+        }
+    }
+
     private static int ContarPowerShell()
     {
         var nome = Path.GetFileNameWithoutExtension(PowerShell!);

@@ -117,6 +117,12 @@ public sealed class PowerPointExporter
 
             var slideLayoutPart = slideMasterPart.AddNewPart<SlideLayoutPart>();
             slideLayoutPart.SlideLayout = BuildSlideLayout();
+            // PowerPoint requires the layout -> master relationship as well as
+            // master -> layout. Schema validation alone does not check this graph.
+            slideLayoutPart.AddPart(slideMasterPart);
+            var themePart = slideMasterPart.AddNewPart<ThemePart>();
+            themePart.Theme = BuildTheme();
+            presentationPart.AddPart(themePart);
             slideMasterPart.SlideMaster.InsertBefore(new P.SlideLayoutIdList(
                 new P.SlideLayoutId
                 {
@@ -169,6 +175,43 @@ public sealed class PowerPointExporter
     }
 
     // --- estrutura do pacote ------------------------------------------------
+
+    private static D.Theme BuildTheme()
+    {
+        var colors = new D.ColorScheme(
+            new D.Dark1Color(new D.RgbColorModelHex { Val = "000000" }),
+            new D.Light1Color(new D.RgbColorModelHex { Val = "FFFFFF" }),
+            new D.Dark2Color(new D.RgbColorModelHex { Val = "222222" }),
+            new D.Light2Color(new D.RgbColorModelHex { Val = "EEEEEE" }),
+            new D.Accent1Color(new D.RgbColorModelHex { Val = "4472C4" }),
+            new D.Accent2Color(new D.RgbColorModelHex { Val = "ED7D31" }),
+            new D.Accent3Color(new D.RgbColorModelHex { Val = "A5A5A5" }),
+            new D.Accent4Color(new D.RgbColorModelHex { Val = "FFC000" }),
+            new D.Accent5Color(new D.RgbColorModelHex { Val = "5B9BD5" }),
+            new D.Accent6Color(new D.RgbColorModelHex { Val = "70AD47" }),
+            new D.Hyperlink(new D.RgbColorModelHex { Val = "0563C1" }),
+            new D.FollowedHyperlinkColor(new D.RgbColorModelHex { Val = "954F72" })) { Name = "PDF Studio" };
+        var fonts = new D.FontScheme(
+            new D.MajorFont(new D.LatinFont { Typeface = "Arial" },
+                new D.EastAsianFont { Typeface = "" }, new D.ComplexScriptFont { Typeface = "" }),
+            new D.MinorFont(new D.LatinFont { Typeface = "Arial" },
+                new D.EastAsianFont { Typeface = "" }, new D.ComplexScriptFont { Typeface = "" })) { Name = "PDF Studio" };
+        var fills = new D.FillStyleList();
+        var lines = new D.LineStyleList();
+        var effects = new D.EffectStyleList();
+        var backgrounds = new D.BackgroundFillStyleList();
+        for (var i = 0; i < 3; i++)
+        {
+            fills.Append(new D.SolidFill(new D.SchemeColor { Val = D.SchemeColorValues.PhColor }));
+            lines.Append(new D.Outline(
+                new D.SolidFill(new D.SchemeColor { Val = D.SchemeColorValues.PhColor }),
+                new D.PresetDash { Val = D.PresetLineDashValues.Solid }) { Width = 12700 });
+            effects.Append(new D.EffectStyle(new D.EffectList()));
+            backgrounds.Append(new D.SolidFill(new D.SchemeColor { Val = D.SchemeColorValues.PhColor }));
+        }
+        return new D.Theme(new D.ThemeElements(colors, fonts,
+            new D.FormatScheme(fills, lines, effects, backgrounds) { Name = "PDF Studio" })) { Name = "PDF Studio" };
+    }
 
     private static P.SlideMaster BuildSlideMaster()
     {

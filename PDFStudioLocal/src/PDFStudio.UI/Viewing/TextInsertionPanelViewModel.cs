@@ -209,7 +209,26 @@ public sealed partial class TextInsertionPanelViewModel : ObservableObject
         $"#{_red:X2}{_green:X2}{_blue:X2}");
 
     /// <summary>Cor escolhida, como o modelo entende.</summary>
-    public ModelColor SelectedColor => new(255, _red, _green, _blue);
+    public ModelColor SelectedColor
+    {
+        get => new(255, _red, _green, _blue);
+        set
+        {
+            if (_red == value.R && _green == value.G && _blue == value.B)
+            {
+                return;
+            }
+
+            _red = value.R;
+            _green = value.G;
+            _blue = value.B;
+            OnPropertyChanged(nameof(Red));
+            OnPropertyChanged(nameof(Green));
+            OnPropertyChanged(nameof(Blue));
+            NotifyColor();
+            Refresh();
+        }
+    }
 
     /// <summary>Alinhamento escolhido no controle.</summary>
     public AlignmentChoice Alignment

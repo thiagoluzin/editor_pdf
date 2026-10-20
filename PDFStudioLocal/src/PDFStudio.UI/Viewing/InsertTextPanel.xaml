@@ -1,6 +1,7 @@
 <UserControl x:Class="PDFStudio.UI.Viewing.InsertTextPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
              Background="#F5F5F5">
 
     <!--
@@ -89,7 +90,11 @@
                 <TextBox Text="{Binding SizePt, UpdateSourceTrigger=LostFocus}"
                          FontSize="11" />
 
-                <TextBlock Text="Cor (R, G, B)" Style="{StaticResource FieldLabel}" />
+                <TextBlock Text="Cor do texto" Style="{StaticResource FieldLabel}" />
+                <viewing:TextColorPalette x:Name="TextPalette"
+                                          SelectedColor="{Binding SelectedColor, Mode=TwoWay}"
+                                          Margin="0,3,0,4" />
+                <TextBlock Text="Personalizar (R, G, B)" Style="{StaticResource FieldLabel}" />
                 <StackPanel Orientation="Horizontal">
                     <Rectangle Width="22" Height="22"
                                Fill="{Binding ColorBrush}"

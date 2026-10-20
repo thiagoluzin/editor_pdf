@@ -23,7 +23,7 @@ namespace PDFStudio.App.ViewModels;
 /// ViewModel da janela principal: abre arquivos, mostra o status e expoe o zoom.
 /// A visualizacao em si e do <see cref="PdfViewerViewModel"/>.
 /// </summary>
-public sealed class MainViewModel : ObservableObject, IDisposable
+public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposable
 {
     private readonly IPdfDocumentService _documentService;
     private readonly IFileDialogService _fileDialog;
@@ -60,9 +60,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _assinaturaConfirmada;
 
     private PdfViewerViewModel? _viewer;
+    public enum SaveOutcome { NotPublished, PublishedAndReopened, PublishedReopenPending }
+    public SaveOutcome LastSaveOutcome { get; private set; }
+    private sealed record PublishedRevision(string Destination, string RecoveryPath, FileStream Protection);
+    private PublishedRevision? _publishedRevision;
     private ThumbnailsViewModel? _thumbnails;
     private DocumentSearchService? _search;
     private CancellationTokenSource? _indexCancellation;
+    private Task _indexTask = Task.CompletedTask;
+    private Task? _disposeTask;
+    private bool _disposed;
+    internal Func<string, int, DocumentSearchService>? SearchFactoryForTest;
+    internal Action<IProgress<(int Done, int Total)>>? IndexProgressForTest;
     private CancellationTokenSource? _classificationCancellation;
     private string _statusText = "Pronto";
     private int? _selectedZoomPreset;
@@ -285,7 +294,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // Salvamento (S12b): grava as edicoes no PDF via IncrementalPatchWriter.
         // Habilita so quando ha edicao ainda nao gravada.
-        SaveCommand = new AsyncRelayCommand(async () => { await SaveAsync(); }, () => !IsBusy && HasUnsavedEdits);
+        SaveCommand = new AsyncRelayCommand(async () => { await SaveAsync(); }, () => !IsBusy && (HasUnsavedEdits || _publishedRevision is not null));
         SaveAsCommand = new AsyncRelayCommand(SaveAsAsync, () => !IsBusy && HasDocument);
 
         // Fase 6: exportacao Office. Depende do documento aberto (o PDF que
@@ -305,7 +314,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OcrPageCommand = new AsyncRelayCommand(
             () => OcrPaginaAtualAsync(),
             () => _ocrDisponibilidade is { Disponivel: true }
-                && !IsOcrEmAndamento && !IsBusy
+                && !IsOcrEmAndamento && CanInteract
                 && _viewer is not null);
         OcrCancelCommand = new RelayCommand(
             () => _ocrCancellation?.Cancel(),
@@ -361,6 +370,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return false;
         }
 
+        if (_publishedRevision is not null) return await RetryPublishedOpenAsync();
+
         if (!_viewer.CommitPendingText())
         {
             StatusText = _viewer.EditMessage ?? "Revise o texto antes de salvar.";
@@ -381,7 +392,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        return await WriteAndReloadAsync(_viewer.FilePath, _viewer.FilePath, plans);
+        return await WriteAndReloadAsync(_viewer.SourcePath, _viewer.FilePath, plans);
     }
 
     /// <summary>
@@ -410,9 +421,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         var nome = NomeDoFormato(format);
         if (!await ConfirmPendingEditsAsync()) return;
-        var origem = _viewer!.FilePath;
+        var origem = _viewer!.SourcePath;
 
-        var destino = _fileDialog.SaveOfficeAs(format, origem);
+        var destino = _fileDialog.SaveOfficeAs(format, _viewer.FilePath);
         if (string.IsNullOrEmpty(destino))
         {
             return;
@@ -490,6 +501,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (_publishedRevision is not null) { await RetryPublishedOpenAsync(); return; }
+
         if (!_viewer.CommitPendingText())
         {
             StatusText = _viewer.EditMessage ?? "Revise o texto antes de salvar.";
@@ -509,7 +522,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await WriteAndReloadAsync(_viewer.FilePath, target, plans);
+        await WriteAndReloadAsync(_viewer.SourcePath, target, plans);
     }
 
     // ------------------------------------------------ S20b: OCR da pagina ----
@@ -739,8 +752,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private async Task<bool> WriteAndReloadAsync(
         string sourcePath, string outputPath, IReadOnlyList<TextEditPlan> plans)
     {
+        string? recovery = null;
+        FileStream? recoveryProtection = null;
         try
         {
+            LastSaveOutcome = SaveOutcome.NotPublished;
             IsBusy = true;
             StatusText = $"Salvando {Path.GetFileName(outputPath)}...";
 
@@ -791,19 +807,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 .Where(c => !porPaginaS20c.ContainsKey(c.PageIndex))
                 .Select(c => new ScannedEditPatch(c.PageIndex, [], c.Lines))
                 .Concat(patchesS20c).ToArray();
+            var recoveryDirectory = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "published");
+            Directory.CreateDirectory(recoveryDirectory);
+            recovery = Path.Combine(recoveryDirectory, $"{Guid.NewGuid():N}.pdf");
+            var expected = string.Equals(Path.GetFullPath(outputPath), Path.GetFullPath(_viewer!.FilePath), StringComparison.OrdinalIgnoreCase)
+                ? _viewer.SourceSha256 : null;
             await Task.Run(() => new DocumentSaveTransaction().Save(
                 sourcePath, outputPath, plans, pages, listaS20c,
-                staged => { using var check = _documentService.Open(staged); }))
+                staged =>
+                {
+                    using var check = _documentService.Open(staged);
+                    File.Copy(staged, recovery);
+                    recoveryProtection = new FileStream(recovery, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }, expected))
                 .ConfigureAwait(true);
+
+            _publishedRevision = new PublishedRevision(Path.GetFullPath(outputPath), recovery, recoveryProtection!);
+            recovery = null;
+            recoveryProtection = null;
+            LastSaveOutcome = SaveOutcome.PublishedReopenPending;
+            NotifySessionCommands();
 
             // Reabre o arquivo gravado: reanalisa (OperatorRange fresco) e o
             // bitmap passa a mostrar o texto editado. A pilha de undo e
             // reiniciada — coerente com "salvar cristaliza as edicoes".
             // S20c: salvar cristaliza - decisoes viraram bytes no arquivo.
-            if (!await OpenDocumentAsync(outputPath))
+            if (!await RetryPublishedOpenAsync())
             {
-                StatusText = "Arquivo gravado, mas a reabertura falhou. As edicoes continuam na sessao.";
-                return false;
+                StatusText = "Arquivo salvo. Reabertura pendente: clique Salvar para recuperar a visualização sem reaplicar edições.";
+                return true;
             }
 
             // Selo de verificacao (S13, tarefa 5). A afirmacao e sobre a
@@ -830,6 +862,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             StatusText = $"Salvo: {Path.GetFileName(outputPath)} — {seal}";
             return true;
         }
+        catch (DocumentConflictException ex)
+        {
+            StatusText = "Conflito de gravação; edições preservadas. Use Salvar como em outro arquivo ou reabra o PDF.";
+            _dialogs.Show(ex.Message, "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         catch (NotSupportedException ex)
         {
             Log.Warning(ex, "PDF fora do MVP de gravacao: {Arquivo}", sourcePath);
@@ -852,6 +889,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            recoveryProtection?.Dispose();
+            if (recovery is not null && File.Exists(recovery)) File.Delete(recovery);
             IsBusy = false;
         }
         return false;
@@ -902,8 +941,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand SaveAsCommand { get; }
 
     /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
-    public bool HasUnsavedEdits => _viewer?.HasUnsavedEdits == true
-        || _pages?.HasChanges == true || _armazemS20c.TemDecisoes;
+    public bool HasUnsavedEdits => _publishedRevision is null && (_viewer?.HasUnsavedEdits == true
+        || _pages?.HasChanges == true || _armazemS20c.TemDecisoes);
+
+    private async Task<bool> RetryPublishedOpenAsync()
+    {
+        var published = _publishedRevision;
+        if (published is null) return true;
+        if (!await OpenDocumentAsync(published.Destination, published.RecoveryPath)) return false;
+        _publishedRevision = null;
+        LastSaveOutcome = SaveOutcome.PublishedAndReopened;
+        published.Protection.Dispose();
+        try { File.Delete(published.RecoveryPath); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        NotifySessionCommands();
+        return true;
+    }
 
     // ------------------------------------------------- Fase 6: exportacao ----
 
@@ -977,9 +1031,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Descricao do proximo redo.</summary>
     public string? NextRedoDescription => _stack?.NextRedoDescription;
 
-    private bool CanUndo() => !IsBusy && _stack is { UndoCount: > 0 };
+    private bool CanUndo() => CanInteract && _stack is { UndoCount: > 0 };
 
-    private bool CanRedo() => !IsBusy && _stack is { RedoCount: > 0 };
+    private bool CanRedo() => CanInteract && _stack is { RedoCount: > 0 };
 
     private void Undo()
     {
@@ -1022,8 +1076,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public IRelayCommand CompressCommand { get; }
 
     /// <summary>
-    /// O que o diálogo de compressão precisa: o caminho do arquivo aberto e o
-    /// modelo já analisado.
+    /// O que o diálogo de compressão precisa: a revisão imutável para leitura,
+    /// a identidade apresentada ao usuário e o modelo dessa revisão.
     /// </summary>
     /// <remarks>
     /// Nulo enquanto a análise não terminou, e nulo sem documento aberto. É a
@@ -1031,10 +1085,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// "Comprimir..." sobre um documento que ainda está sendo analisado abriria
     /// um diálogo sem estimativa e sem saber o que comprimir.
     /// </remarks>
-    public (string Caminho, PdfDocumentModel Modelo)? AlvoDeCompressao =>
+    public (string SourcePath, string FilePath, PdfDocumentModel Modelo)? AlvoDeCompressao =>
         _viewer is null || _openReport?.Model is not { } modelo
             ? null
-            : (_viewer.FilePath, modelo);
+            : (_viewer.SourcePath, _viewer.FilePath, modelo);
 
     /// <summary>F8: abre/fecha o painel de diagnostico por pagina (S08).</summary>
     public IRelayCommand ToggleDiagnosticsCommand { get; }
@@ -1063,10 +1117,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public async Task<bool> ConfirmPendingEditsAsync()
     {
         if (IsBusy) return false;
+        if (_publishedRevision is not null) return await RetryPublishedOpenAsync();
         if (!HasUnsavedEdits) return true;
         var answer = _dialogs.Show("Ha alteracoes nao salvas. Salvar antes de continuar?\n\nNao: continuar sem incluir essas alteracoes. Cancelar: permanecer neste documento.",
             "PDF Studio Local", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
-        return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && await SaveAsync());
+        return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && await SaveAsync() && _publishedRevision is null);
     }
 
     private void OnSessionChanged(object? sender, EventArgs e)
@@ -1282,7 +1337,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool CanInteract => !IsBusy;
+    public bool CanInteract => !_disposed && !IsBusy && _publishedRevision is null;
 
     public bool IsBusy
     {
@@ -1360,11 +1415,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Abre um caminho conhecido (usado tambem pelo argumento de linha de comando).</summary>
     public async Task OpenFileAsync(string path)
     {
-        if (IsBusy || !await ConfirmPendingEditsAsync()) return;
+        if (_disposed || IsBusy || !await ConfirmPendingEditsAsync()) return;
         await OpenDocumentAsync(path);
     }
 
-    private async Task<bool> OpenDocumentAsync(string path)
+    private async Task<bool> OpenDocumentAsync(string path, string? revisionPath = null)
     {
         IsBusy = true;
         StatusText = $"Abrindo {Path.GetFileName(path)}...";
@@ -1373,20 +1428,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IPdfDocument? document = null;
         try
         {
-            var (caminho, aviso) = await OferecerCopiaEditavelAsync(path);
+            var (caminho, aviso) = revisionPath is null
+                ? await OferecerCopiaEditavelAsync(path) : (path, (string?)null);
             path = caminho;
-            document = await Task.Run(() => _documentService.OpenSnapshot(path));
+            document = await Task.Run(() => revisionPath is null
+                ? _documentService.OpenSnapshot(path) : _documentService.OpenSnapshotFromRevision(path, revisionPath));
             var stack = new CommandStack();
             var pages = new PageSequence(document.PageCount);
             candidate = new PdfViewerViewModel(document, new PageRenderService(document))
                 { Stack = stack, ImageDialogs = _imageDialogs };
             await candidate.OpenAsync();
-            thumbnails = new ThumbnailsViewModel(candidate, document, DocumentFingerprint.Compute(path), pages);
+            thumbnails = new ThumbnailsViewModel(candidate, document, DocumentFingerprint.Compute(document.SourcePath), pages);
             await thumbnails.LoadAsync();
             var availability = await Task.Run(() => OcrModelLocator.Localizar());
 
             // Commit the new session only after all candidate resources are ready.
-            CloseViewer();
+            await CloseViewerAsync();
+            if (_disposed) return false;
             _armazemS20c.LimparTudo();
             if (_stack is not null) _stack.Changed -= OnSessionChanged;
             _stack = stack;
@@ -1404,9 +1462,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             thumbnails = null;
             document = null;
             OnPropertyChanged(nameof(OcrTooltip));
-            StartSearchIndex(path, _viewer!.PageCount, _viewer);
-            StartClassification(path);
-            DetectarAssinatura(path);
+            StartSearchIndex(_viewer!.SourcePath, _viewer.PageCount, _viewer);
+            StartClassification(_viewer.SourcePath);
+            DetectarAssinatura(_viewer.SourcePath);
             StatusText = BuildStatus();
             SyncZoomPreset();
             NotifySessionCommands();
@@ -1764,8 +1822,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsClassifying = false;
-            StatusText = BuildStatus();
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                IsClassifying = false;
+                StatusText = BuildStatus();
+            }
         }
     }
 
@@ -1946,11 +2007,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var fingerprint = DocumentFingerprint.Compute(path);
-            var extractor = new PdfPigTextExtractor(path);
-            var index = SearchIndex.OpenOrCreate(fingerprint);
-
-            var search = new DocumentSearchService(extractor, index, pageCount);
+            var search = SearchFactoryForTest?.Invoke(path, pageCount) ?? CreateSearchService(path, pageCount);
             _search = search;
             viewer.TextProvider = search;
 
@@ -1967,13 +2024,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             var progress = new Progress<(int Done, int Total)>(report =>
             {
+                if (!ReferenceEquals(_search, search) || cancellation.IsCancellationRequested) return;
                 IndexProgress = $"indexando {report.Done}/{report.Total}";
                 OnPropertyChanged(nameof(MatchSummary));
             });
 
             IsIndexing = true;
-
-            _ = IndexInBackgroundAsync(search, progress, cancellation.Token);
+            IndexProgressForTest?.Invoke(progress);
+            _indexTask = IndexInBackgroundAsync(search, progress, cancellation.Token);
         }
         catch (Exception ex)
         {
@@ -1983,6 +2041,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             IsIndexing = false;
             IndexProgress = string.Empty;
         }
+    }
+
+    private static DocumentSearchService CreateSearchService(string path, int pageCount)
+    {
+        var extractor = new PdfPigTextExtractor(path);
+        SearchIndex? index = null;
+        try
+        {
+            index = SearchIndex.OpenOrCreate(DocumentFingerprint.Compute(path));
+            return new DocumentSearchService(extractor, index, pageCount);
+        }
+        catch { index?.Dispose(); extractor.Dispose(); throw; }
     }
 
     private async Task IndexInBackgroundAsync(
@@ -2004,9 +2074,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsIndexing = false;
-            IndexProgress = string.Empty;
-            OnPropertyChanged(nameof(MatchSummary));
+            if (ReferenceEquals(_search, search) && !cancellationToken.IsCancellationRequested)
+            {
+                IsIndexing = false;
+                IndexProgress = string.Empty;
+                OnPropertyChanged(nameof(MatchSummary));
+            }
         }
     }
 
@@ -2016,7 +2089,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task SearchAsync()
     {
-        if (_viewer is null || _search is null)
+        if (_disposed || _viewer is null || _search is null)
         {
             return;
         }
@@ -2028,27 +2101,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var search = _search;
+        var viewer = _viewer;
         try
         {
             IsBusy = true;
             StatusText = "Buscando...";
 
-            while (_search is not null && !_search.IsReady && !IsIndexing)
-            {
-                // O indice ainda nao terminou e nao ha tarefa rodando (abriu
-                // um documento cuja indexacao foi interrompida): termina agora.
-                await _search.BuildIndexAsync().ConfigureAwait(true);
-                break;
-            }
-
-            // Espera passivamente a indexacao em andamento terminar.
-            while (IsIndexing && _search is not null)
-            {
-                await Task.Delay(120).ConfigureAwait(true);
-            }
-
-            var hits = _search?.Search(SearchText) ?? Array.Empty<SearchHit>();
-            _viewer.SetSearchResults(hits);
+            await _indexTask.ConfigureAwait(true);
+            if (!ReferenceEquals(_search, search) || _disposed) return;
+            if (!search.IsReady) await search.BuildIndexAsync().ConfigureAwait(true);
+            if (!ReferenceEquals(_search, search) || _disposed) return;
+            var hits = await Task.Run(() => search.Search(SearchText));
+            if (!ReferenceEquals(_search, search) || _disposed) return;
+            viewer.SetSearchResults(hits);
 
             OnPropertyChanged(nameof(MatchCount));
             OnPropertyChanged(nameof(CurrentMatchNumber));
@@ -2062,11 +2128,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Log.Error(ex, "Falha na busca por '{Termo}'.", SearchText);
-            StatusText = "Falha na busca";
+            if (ReferenceEquals(_search, search) && !_disposed) StatusText = "Falha na busca";
         }
         finally
         {
-            IsBusy = false;
+            if (ReferenceEquals(_search, search) && !_disposed) IsBusy = false;
         }
     }
 
@@ -2160,8 +2226,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             : $"{status}  ·  {_avisoCopiaEditavel}";
     }
 
-    private void CloseViewer()
+    private async Task CloseViewerAsync()
     {
+        var search = _search;
+        var indexTask = _indexTask;
+        _search = null; // Late progress/completion belongs to the old session.
+        _indexTask = Task.CompletedTask;
         // A indexacao escreve no banco do documento antigo: cancela antes de
         // soltar o objeto, senao ela continua rodando sobre um indice fechado.
         if (_indexCancellation is not null)
@@ -2212,11 +2282,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Diagnostics.Clear();
         IsClassifying = false;
 
-        if (_search is not null)
+        if (search is not null)
         {
-            _search.Dispose();
-            _search = null;
+            await search.DisposeAsync();
         }
+        await indexTask; // Includes the observed UI continuation, without blocking it.
 
         if (_thumbnails is not null)
         {
@@ -2240,9 +2310,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SearchCommand.NotifyCanExecuteChanged();
     }
 
-    public void Dispose()
+    public void Dispose() => _ = DisposeAsync();
+
+    public ValueTask DisposeAsync()
     {
-        CloseViewer();
+        if (_disposeTask is null)
+        {
+            _disposed = true;
+            IsBusy = true;
+            _disposeTask = DisposeCoreAsync();
+            _ = _disposeTask.ContinueWith(t => Log.Error(t.Exception, "Falha ao encerrar o documento."),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+        return new ValueTask(_disposeTask);
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        _publishedRevision?.Protection.Dispose();
+        await CloseViewerAsync();
 
         // S20b: o motor carregou tres .onnx e ocupa memoria nativa — solta
         // quando a janela fecha (armadilha 4: "Lazy, unica, descartada com a

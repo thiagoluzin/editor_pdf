@@ -30,7 +30,7 @@ public interface IFileDialogService
     /// extensao nova (<c>nota-fiscal.docx</c>), que e o que o usuario espera ver.
     /// </remarks>
     /// <param name="format">Formato de destino da exportacao.</param>
-    /// <param name="sourcePath">PDF de origem, para sugerir nome e pasta.</param>
+    /// <param name="filePath">Identidade do PDF apresentado ao usuário, para sugerir nome e pasta.</param>
     /// <returns>O caminho escolhido, ou <c>null</c> quando o usuario cancela.</returns>
-    string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath);
+    string? SaveOfficeAs(OfficeExportFormat format, string? filePath);
 }

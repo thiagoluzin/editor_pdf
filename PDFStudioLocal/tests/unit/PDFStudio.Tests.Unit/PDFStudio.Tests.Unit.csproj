@@ -31,6 +31,14 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <ProjectReference Include="../../tools/PDFStudio.Tests.CrashHost/PDFStudio.Tests.CrashHost.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- OCR and indexing have timing guards. Bound collection scheduling so
+       unrelated heavy tests do not exhaust the host's CPU at the same time.
+       Explicit concurrency inside individual tests is unchanged. -->
+  <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

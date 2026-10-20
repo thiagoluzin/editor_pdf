@@ -2,6 +2,13 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using SkiaSharp;
 using PDFStudio.App.Services;
 using PDFStudio.Analysis;
 using PDFStudio.App.ViewModels;
@@ -17,7 +24,7 @@ using UglyToad.PdfPig;
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 namespace PDFStudio.Tests.App;
 
-public sealed class SessionTests
+public sealed partial class SessionTests
 {
     [Theory]
     [InlineData(false)]
@@ -256,24 +263,127 @@ public sealed class SessionTests
         Assert.Equal(File.ReadAllBytes(f.Source), File.ReadAllBytes(f.Dialogs.Destination));
     });
 
+    private static readonly Lazy<Dispatcher> TestDispatcher = new(() =>
+    {
+        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var dispatcher = Dispatcher.CurrentDispatcher;
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+                _ = new Application
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown,
+                    Resources = new ResourceDictionary
+                    {
+                        Source = new Uri("pack://application:,,,/PDFStudio.UI;component/Themes/Generic.xaml")
+                    }
+                };
+                ready.SetResult(dispatcher);
+                Dispatcher.Run();
+            }
+            catch (Exception ex) { ready.TrySetException(ex); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        return ready.Task.GetAwaiter().GetResult();
+    });
+
     internal static async Task Sta(Func<Task> action)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
+        _ = TestDispatcher.Value.BeginInvoke(new Action(async () =>
         {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
-            dispatcher.BeginInvoke(new Action(async () =>
-            {
-                try { await action(); done.TrySetResult(); }
-                catch (Exception ex) { done.TrySetException(ex); }
-                finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
-            }));
-            Dispatcher.Run();
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+            try { await action(); done.TrySetResult(); }
+            catch (Exception ex) { done.TrySetException(ex); }
+        }));
         await done.Task.WaitAsync(TimeSpan.FromSeconds(90));
     }
+
+    [Theory]
+    [InlineData(false, "rotate")] [InlineData(true, "rotate")]
+    [InlineData(false, "duplicate")] [InlineData(true, "duplicate")]
+    [InlineData(false, "delete")] [InlineData(true, "delete")]
+    [InlineData(false, "text")] [InlineData(true, "text")]
+    public Task PublishedSaveRetriesOnlyReopening(bool saveAs, string operation) => Sta(async () =>
+    {
+        using var f = new Fixture(); await f.Open();
+        if (operation == "rotate") f.Vm.Thumbnails!.RotateClockwiseCommand.Execute(null);
+        if (operation == "duplicate") f.Vm.Thumbnails!.DuplicateCommand.Execute(null);
+        if (operation == "delete") f.Vm.Thumbnails!.DeleteCommand.Execute(null);
+        if (operation == "text")
+        {
+            var viewer = f.Vm.Viewer!; viewer.IsEditMode = true;
+            var page = viewer.ObjectProvider!.GetPageModel(0)!;
+            foreach (var text in page.TextObjects.Where(t => t.CurrentText.Trim().Length > 10))
+            {
+                var corners = TextObjectHitTester.DeviceCorners(TextObjectHitTester.DisplayGeometry(page, viewer.Zoom), text.Quad);
+                if (viewer.BeginInlineEdit(0, corners.Average(p => p.X), corners.Average(p => p.Y)) is not null) break;
+            }
+            Assert.True(viewer.IsEditingObject);
+            viewer.Pages[0].InlineEdit!.Text = "TEXTO ALTERADO";
+        }
+        f.Dialogs.Destination = Path.Combine(f.Folder, "saved.pdf");
+        f.Service.FailSnapshots = true;
+        await (saveAs ? f.Vm.SaveAsCommand : f.Vm.SaveCommand).ExecuteAsync(null);
+        Assert.Equal(MainViewModel.SaveOutcome.PublishedReopenPending, f.Vm.LastSaveOutcome);
+        Assert.False(f.Vm.HasUnsavedEdits);
+        Assert.False(f.Vm.CanInteract);
+        Assert.False(f.Vm.UndoCommand.CanExecute(null));
+        var destination = saveAs ? f.Dialogs.Destination : f.Source;
+        var published = File.ReadAllBytes(destination);
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(published, File.ReadAllBytes(destination));
+        Assert.False(await f.Vm.ConfirmPendingEditsAsync());
+        await f.Vm.ExportWordCommand.ExecuteAsync(null);
+        Assert.Equal(0, f.Dialogs.Exports);
+        f.Service.FailSnapshots = false;
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(MainViewModel.SaveOutcome.PublishedAndReopened, f.Vm.LastSaveOutcome);
+        Assert.True(f.Vm.CanInteract);
+        Assert.False(f.Vm.HasUnsavedEdits);
+        Assert.Equal(published, File.ReadAllBytes(destination));
+        Assert.Equal(destination, f.Vm.Viewer!.FilePath);
+        using var result = PdfDocument.Open(destination);
+        Assert.Equal(operation == "duplicate" ? 4 : operation == "delete" ? 2 : 3, result.NumberOfPages);
+        if (operation == "text") Assert.Contains("TEXTO ALTERADO", result.GetPage(1).Text);
+        if (operation == "rotate") Assert.Equal(90, result.GetPage(1).Rotation.Value);
+        var evidence = Environment.GetEnvironmentVariable("PDFSTUDIO_EVIDENCE_DIR");
+        if (!string.IsNullOrEmpty(evidence)) File.Copy(destination, Path.Combine(evidence, $"recovery-{saveAs}-{operation}.pdf"), true);
+    });
+
+    [Fact]
+    public Task ExternalChangeSaveConflictKeepsWorkAndCopyUsesVisibleDocument() => Sta(async () =>
+    {
+        using var f = new Fixture(); await f.Open();
+        f.Vm.Thumbnails!.DuplicateCommand.Execute(null);
+        File.Copy(f.Other, f.Source, true);
+        var external = File.ReadAllBytes(f.Source);
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        Assert.True(f.Vm.HasUnsavedEdits);
+        Assert.Equal(external, File.ReadAllBytes(f.Source));
+        f.Dialogs.Destination = Path.Combine(f.Folder, "copy.pdf");
+        await f.Vm.SaveAsCommand.ExecuteAsync(null);
+        using var copy = PdfDocument.Open(f.Dialogs.Destination);
+        Assert.Equal(4, copy.NumberOfPages);
+    });
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public Task RetryingPublishedSaveNeverWritesAnotherRevision(bool saveAs) => Sta(async () =>
+    {
+        using var f = new Fixture(); await f.Open();
+        var original = File.ReadAllBytes(f.Source);
+        f.Vm.Thumbnails!.RotateClockwiseCommand.Execute(null);
+        f.Dialogs.Destination = Path.Combine(f.Folder, "saved.pdf");
+        f.Service.FailSnapshots = true;
+        await (saveAs ? f.Vm.SaveAsCommand : f.Vm.SaveCommand).ExecuteAsync(null);
+        var destination = saveAs ? f.Dialogs.Destination : f.Source;
+        var published = File.ReadAllBytes(destination);
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(published, File.ReadAllBytes(destination));
+        if (saveAs) Assert.Equal(original, File.ReadAllBytes(f.Source));
+    });
 
     private sealed class Fixture : IDisposable
     {
@@ -282,6 +392,7 @@ public sealed class SessionTests
         public string Other => Path.Combine(Folder, "other.pdf");
         public Dialogs Dialogs { get; } = new();
         public MainViewModel Vm { get; }
+        public FailingSnapshotService Service { get; } = new();
         public Fixture()
         {
             var root = new DirectoryInfo(AppContext.BaseDirectory);
@@ -289,7 +400,7 @@ public sealed class SessionTests
             if (root is null) throw new InvalidOperationException("Repository root not found");
             File.Copy(Path.Combine(root.FullName, "tests/corpus/pdf/sample-02-texto-3paginas.pdf"), Source);
             File.Copy(Path.Combine(root.FullName, "tests/corpus/pdf/sample-01-texto-1pagina.pdf"), Other);
-            Vm = new MainViewModel(new PdfiumDocumentService(), Dialogs, Dialogs, Dialogs, Dialogs,
+            Vm = new MainViewModel(Service, Dialogs, Dialogs, Dialogs, Dialogs,
                 new EditableCopyPreparer(new QpdfTool()), dialogs: Dialogs);
         }
         public async Task Open()
@@ -300,6 +411,122 @@ public sealed class SessionTests
             Assert.NotNull(Vm.Viewer); Assert.False(Vm.IsClassifying); Assert.False(Vm.IsIndexing);
         }
         public void Dispose() => Vm.Dispose();
+    }
+
+    private sealed class FailingSnapshotService : IPdfDocumentService
+    {
+        private readonly PdfiumDocumentService _real = new();
+        public bool FailSnapshots { get; set; }
+        public IPdfDocument Open(string path, string? password = null) => _real.Open(path, password);
+        public IPdfDocument OpenSnapshot(string path, string? password = null)
+        {
+            if (FailSnapshots) throw new IOException("injected reopen failure after publication");
+            return _real.OpenSnapshot(path, password);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public Task RealPanelsKeepPaletteBindingsUndoAndSavedColor(bool insertion) => Sta(async () =>
+    {
+        using var f = new Fixture(); await f.Open();
+        var viewer = f.Vm.Viewer!;
+        TextObject? target = null;
+        if (insertion)
+        {
+            viewer.IsInsertMode = true;
+            Assert.True(viewer.BeginInsertDrag(0, 30 * viewer.Zoom, 70 * viewer.Zoom));
+            Assert.True(viewer.EndInsertDrag(0, 270 * viewer.Zoom, 104 * viewer.Zoom));
+            viewer.Pages[0].InlineEdit!.Text = "PALETA COR SALVA";
+        }
+        else
+        {
+            viewer.IsEditMode = true;
+            viewer.SelectAdjacentObject(1);
+            target = Assert.IsType<TextObject>(viewer.SelectedObject);
+        }
+        var oldText = target?.CurrentText;
+        var oldBounds = target?.BoundingBox;
+        var panel = insertion ? (FrameworkElement)new InsertTextPanel { DataContext = viewer.Insertion }
+            : new ObjectInspectorPanel { DataContext = viewer };
+        var host = new Window { Content = panel, Width = 350, Height = 900,
+            Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            host.Show(); host.UpdateLayout(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var palette = Assert.Single(Descendants<TextColorPalette>(panel));
+            Assert.All(Descendants<System.Windows.Shapes.Rectangle>(palette), r =>
+            {
+                Assert.True(r.ActualWidth >= 16);
+                Assert.True(r.ActualHeight >= 16);
+            });
+            host.Activate();
+            var focusButton = Descendants<Button>(palette).First();
+            Assert.True(focusButton.IsTabStop);
+            Assert.True(focusButton.Focus());
+            Assert.True(focusButton.IsKeyboardFocused);
+            Assert.True(focusButton.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)));
+            foreach (var color in new[] { new ModelColor(255, 255, 0, 0), new ModelColor(255, 0, 0, 255), new ModelColor(255, 255, 0, 0) })
+            {
+                var button = Assert.Single(Descendants<Button>(palette), b => b.DataContext is TextColorSwatch swatch && swatch.Color == color);
+                Assert.True(button.Focusable);
+                Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button)));
+                var peer = new ButtonAutomationPeer(button);
+                Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke)).Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal(color, insertion ? viewer.Insertion.SelectedColor : viewer.TextStyle.SelectedColor);
+            }
+            if (insertion) { viewer.Insertion.Red = 17; viewer.Insertion.Green = 34; viewer.Insertion.Blue = 51; }
+            else { viewer.TextStyle.Red = 17; viewer.TextStyle.Green = 34; viewer.TextStyle.Blue = 51; }
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Equal(new ModelColor(255, 17, 34, 51), palette.SelectedColor);
+            var evidence = Environment.GetEnvironmentVariable("PDFSTUDIO_EVIDENCE_DIR");
+            if (!string.IsNullOrEmpty(evidence))
+            {
+                var capture = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth), (int)Math.Ceiling(panel.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                capture.Render(panel);
+                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(capture));
+                using var stream = File.Create(Path.Combine(evidence, $"palette-panel-{insertion}.png"));
+                encoder.Save(stream);
+            }
+            if (!insertion)
+            {
+                Assert.True(viewer.TextStyle.ApplyCommand.CanExecute(null), viewer.TextStyle.Message);
+                viewer.TextStyle.ApplyCommand.Execute(null);
+                Assert.Equal(new ModelColor(255, 17, 34, 51), target!.CurrentFillColor);
+                f.Vm.UndoCommand.Execute(null);
+                Assert.Null(target.CurrentFillColor);
+                f.Vm.RedoCommand.Execute(null);
+                Assert.Equal(new ModelColor(255, 17, 34, 51), target.CurrentFillColor);
+            }
+            await f.Vm.SaveCommand.ExecuteAsync(null);
+            Assert.False(f.Vm.HasUnsavedEdits, f.Vm.StatusText);
+            var model = new PdfAnalyzer().Analyze(f.Source);
+            var saved = Assert.Single(model.Pages[0].TextObjects, t => t.OriginalText == (insertion ? "PALETA COR SALVA" : oldText));
+            Assert.Equal(new ModelColor(255, 17, 34, 51), saved.FillColor);
+            if (oldBounds is { } bounds) Assert.Equal(bounds, saved.BoundingBox);
+            using var doc = new PdfiumDocumentService().Open(f.Source);
+            using var bitmap = doc.RenderPage(0, 2);
+            Assert.True(bitmap.Pixels.Count(p => Math.Abs(p.Red - 17) < 4 && Math.Abs(p.Green - 34) < 4 && Math.Abs(p.Blue - 51) < 4) > 10);
+            if (!string.IsNullOrEmpty(evidence))
+            {
+                File.Copy(f.Source, Path.Combine(evidence, $"palette-saved-{insertion}.pdf"), true);
+                using var image = SKImage.FromBitmap(bitmap);
+                using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(Path.Combine(evidence, $"palette-render-{insertion}.png"), data.ToArray());
+            }
+        }
+        finally { host.Close(); }
+    });
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) yield return match;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
+        }
     }
 
     private sealed class Dialogs : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs, IOfficeExportPipeline

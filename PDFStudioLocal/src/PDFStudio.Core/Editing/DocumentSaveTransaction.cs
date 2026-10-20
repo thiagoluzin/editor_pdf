@@ -1,17 +1,28 @@
 namespace PDFStudio.Core.Editing;
 
+internal enum PublicationCheckpoint { Prepared, BackupCreated, BeforeInstall, Installed }
+
 /// <summary>Stages all edits in source-page order and publishes exactly once.</summary>
 public sealed class DocumentSaveTransaction
 {
+    internal Action? BeforeInstallForTest;
+    internal Action<PublicationCheckpoint>? CheckpointForTest;
+    private readonly PublicationRecovery _recovery;
+
+    public DocumentSaveTransaction(string? recoveryDirectory = null) => _recovery = new PublicationRecovery(recoveryDirectory);
     public void Save(string sourcePath, string outputPath,
         IReadOnlyList<TextEditPlan> plans, PageSequence? pages,
-        IReadOnlyList<ScannedEditPatch> scanned, Action<string>? validate = null)
+        IReadOnlyList<ScannedEditPatch> scanned, Action<string>? validate = null,
+        string? expectedDestinationSha256 = null)
     {
         var destination = Path.GetFullPath(outputPath);
+        var id = Guid.NewGuid().ToString("N");
         var staged = Path.Combine(Path.GetDirectoryName(destination)!,
-            $".pdfstudio-{Guid.NewGuid():N}.pdf");
+            $".pdfstudio-{id}.pdf");
+        var journal = Path.Combine(_recovery.DirectoryPath, id + ".json");
         try
         {
+            using var publication = new ProtectedPdfPublication(destination, expectedDestinationSha256);
             File.Copy(sourcePath, staged);
             var writer = new IncrementalPatchWriter();
             if (plans.Count > 0)
@@ -24,11 +35,12 @@ public sealed class DocumentSaveTransaction
                 GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, [], pages));
             validate?.Invoke(staged);
             // Same-directory rename: no partial result is ever published.
-            File.Move(staged, destination, overwrite: true);
+            publication.Publish(staged, id, _recovery, BeforeInstallForTest, CheckpointForTest);
         }
         finally
         {
-            if (File.Exists(staged)) File.Delete(staged);
+            // A durable intent owns the staged revision until recovery resolves it.
+            if (!File.Exists(journal) && File.Exists(staged)) File.Delete(staged);
         }
     }
 }

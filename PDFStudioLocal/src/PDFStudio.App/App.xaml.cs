@@ -29,7 +29,7 @@ public partial class App : Application
 {
     private IHost? _host;
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
@@ -59,13 +59,20 @@ public partial class App : Application
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
             mainWindow.Show();
 
+            var recovery = new PublicationRecovery();
+            var recovered = await Task.Run(recovery.RecoverAll);
+            if (!mainWindow.IsVisible) return;
+            var visible = recovered.Where(item => item.Status != PublicationRecoveryStatus.Active).ToArray();
+            if (visible.Length > 0)
+                new PublicationRecoveryWindow(recovery, visible) { Owner = mainWindow }.ShowDialog();
+
             // Argumento de linha de comando: "PDFStudio.App.exe arquivo.pdf"
             // Abre direto — util no dia a dia e nos testes de fumaca da S04.
             var argument = e.Args.FirstOrDefault(candidate => !candidate.StartsWith('-'));
             if (!string.IsNullOrWhiteSpace(argument) && File.Exists(argument))
             {
                 var viewModel = _host.Services.GetRequiredService<MainViewModel>();
-                _ = viewModel.OpenFileAsync(argument);
+                await viewModel.OpenFileAsync(argument);
             }
         }
         catch (Exception ex)

@@ -122,6 +122,7 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(ColorBrush));
                 OnPropertyChanged(nameof(ColorHex));
+                OnPropertyChanged(nameof(SelectedColor));
                 Refresh();
             }
         }
@@ -136,6 +137,7 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(ColorBrush));
                 OnPropertyChanged(nameof(ColorHex));
+                OnPropertyChanged(nameof(SelectedColor));
                 Refresh();
             }
         }
@@ -150,6 +152,7 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(ColorBrush));
                 OnPropertyChanged(nameof(ColorHex));
+                OnPropertyChanged(nameof(SelectedColor));
                 Refresh();
             }
         }
@@ -172,7 +175,30 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
         $"#{_red:X2}{_green:X2}{_blue:X2}");
 
     /// <summary>Cor escolhida, como o modelo entende.</summary>
-    public ModelColor SelectedColor => new(255, _red, _green, _blue);
+    public ModelColor SelectedColor
+    {
+        get => new(255, _red, _green, _blue);
+        set
+        {
+            if (_red == value.R && _green == value.G && _blue == value.B)
+            {
+                return;
+            }
+
+            // Uma escolha de paleta e uma mudanca, nao tres previas com
+            // cores intermediarias. O motor continua decidindo se aplica.
+            _red = value.R;
+            _green = value.G;
+            _blue = value.B;
+            OnPropertyChanged(nameof(Red));
+            OnPropertyChanged(nameof(Green));
+            OnPropertyChanged(nameof(Blue));
+            OnPropertyChanged(nameof(ColorBrush));
+            OnPropertyChanged(nameof(ColorHex));
+            OnPropertyChanged(nameof(SelectedColor));
+            Refresh();
+        }
+    }
 
     /// <summary>Previa da ultima consulta ao motor.</summary>
     public TextStylePreview Preview

@@ -247,11 +247,11 @@ public sealed class S15PageManagerTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Duplicar_pagina_com_anotacao_nao_compartilha_o_objeto_de_anotacao()
+    public void Duplicar_pagina_com_anotacao_recusa_sem_publicar_perda_de_dados()
     {
         // Armadilha nº 2: anotacao pertence a uma pagina; duas apontando para o
-        // mesmo objeto e invalido. Como o modelo ainda nao extrai /Annots
-        // (pendencia da S09), a garantia honesta e NAO compartilhar.
+        // mesmo objeto e invalido. Sem suporte para clonar /Annots, recusar
+        // antes de publicar impede que a copia perca conteudo silenciosamente.
         var source = WritePdf(BuildMultiPagePdf(2, withAnnots: true));
         var before = IncrementalPatchWriter.ReadPageTree(source);
         Assert.True(before.PageAt(0).HasAnnots);
@@ -259,11 +259,14 @@ public sealed class S15PageManagerTests(ITestOutputHelper output)
         var sequence = new PageSequence(2);
         new DuplicatePageCommand(sequence, sequence.All[0].Id).Execute();
 
-        var saved = SaveWithPages(source, sequence);
-        var tree = IncrementalPatchWriter.ReadPageTree(saved);
-
-        Assert.True(tree.PageAt(0).HasAnnots, "a original tem de manter a anotacao");
-        Assert.False(tree.PageAt(1).HasAnnots, "a copia nao pode reusar o mesmo objeto de anotacao");
+        var original = File.ReadAllBytes(source);
+        var target = Path.Combine(Path.GetTempPath(), $"s15-refused-{Guid.NewGuid():N}.pdf");
+        var error = Assert.Throws<NotSupportedException>(() =>
+            new DocumentSaveTransaction().Save(source, target, [], sequence, []));
+        Assert.Contains("anotações", error.Message);
+        Assert.False(File.Exists(target));
+        Assert.Equal(original, File.ReadAllBytes(source));
+        Assert.True(IncrementalPatchWriter.ReadPageTree(source).PageAt(0).HasAnnots);
     }
 
     [Fact]

@@ -100,6 +100,9 @@ public sealed class ScannedEditSession : IDisposable
     private SKBitmap? _imagemCandidata;
     private OCRObject? _linhaCandidata;
     private bool _disposta;
+    // All native bitmap ownership and revision transitions share this gate.
+    // Workers only own a copy; adoption checks and mutations are atomic here.
+    private readonly object _gate = new();
 
     /// <summary>S20e/R1: a "época" do estado mutável — incrementa em TODO
     /// mutador de bitmap/candidato (a instalação de candidato via
@@ -116,6 +119,7 @@ public sealed class ScannedEditSession : IDisposable
     /// real (Edit de ~ms num scan de teste) não é determinística por timing:
     /// o teste que dependia dela provou o próprio R1 ao falhar intermitente.</summary>
     internal Action? PosCopiaParaTeste;
+    internal Action? AntesAdocaoParaTeste;
 
     /// <summary>O resultado do OCR da página, <b>antes</b> de qualquer edição.</summary>
     public OcrPage Ocr { get; }
@@ -147,24 +151,40 @@ public sealed class ScannedEditSession : IDisposable
     public double Escala => Ocr.BitmapWidth / PageWidthPt;
 
     /// <summary>As decisões pendentes, na ordem — o que o desfazer desfaz.</summary>
-    public IReadOnlyList<ScannedEditDecision> Decisoes =>
-        _decisoes.Select(d => d.Escolha).ToArray();
+    public IReadOnlyList<ScannedEditDecision> Decisoes
+    { get { lock (_gate) return _decisoes.Select(d => d.Escolha).ToArray(); } }
 
     /// <summary>Verdadeiro quando há decisões pendentes de salvar.</summary>
-    public bool TemDecisoes => _decisoes.Count > 0;
+    public bool TemDecisoes { get { lock (_gate) return _decisoes.Count > 0; } }
 
     /// <summary>
     /// Verdadeiro quando existe uma prévia ainda não aplicada. O painel usa
     /// para habilitar o "Aplicar": só se aplica o que se viu a 400%.
     /// </summary>
-    public bool TemCandidato => _candidato is not null;
+    public bool TemCandidato { get { lock (_gate) return _candidato is not null; } }
+
+    /// <summary>Read the candidate under the bitmap ownership gate; return a managed copy.</summary>
+    public T LerComparacao<T>(Func<SKBitmap, T> converter)
+    {
+        lock (_gate)
+        {
+            RecusarSeDisposta();
+            if (_candidato is null || _previewComparacao is null)
+                throw new InvalidOperationException("Nenhuma prévia válida para mostrar.");
+            return converter(_previewComparacao);
+        }
+    }
 
     /// <summary>
     /// Descarta a prévia pendente (o bitmap candidato morre) — o chamador
     /// fez outra escolha (outra região, outro texto) e a prévia na tela não
-    /// é mais a que seria aplicada. Sem efeito quando não há prévia.
+    /// é mais a que seria aplicada. Invalida também o cálculo em voo, mesmo
+    /// quando ainda não existe candidato instalado.
     /// </summary>
-    public void DescartarCandidato() => DescartarCandidatoInterno();
+    public void DescartarCandidato()
+    {
+        lock (_gate) { DescartarCandidatoInterno(); _epoca++; }
+    }
 
     /// <summary>Cria a sessão de uma página. O bitmap passado passa a ser seu.</summary>
     /// <param name="ocr">Resultado do OCR da página (com as linhas reconhecidas).</param>
@@ -254,24 +274,28 @@ public sealed class ScannedEditSession : IDisposable
         string novoTexto,
         ScannedEditOptions? opcoes = null)
     {
-        ArgumentNullException.ThrowIfNull(regiao);
-        RecusarSeDisposta();
+        lock (_gate)
+        {
 
-        DescartarCandidato();
+            ArgumentNullException.ThrowIfNull(regiao);
+            RecusarSeDisposta();
 
-        // O Edit não altera a entrada: o candidato nasce de um bitmap novo e o
-        // corrente segue intocado — é o que permite descartar a prévia sem
-        // recompor nada. A instalação passa pelo AdotarCandidato (ponto ÚNICO,
-        // com o bump da época) — um Prever sincrono tem de ser visto pela
-        // adoção de um PreverAsync em voo tanto quanto um Aplicar.
-        var resultado = ScannedRegionEditor.Edit(
-            _bitmapCorrente, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
-        AdotarCandidato(regiao, novoTexto, opcoes, resultado);
-        return new ScannedEditPreview(
-            resultado.PreviewBefore,
-            resultado.PreviewAfter,
-            resultado.PreviewComparison,
-            resultado.Report);
+            DescartarCandidato();
+
+            // O Edit não altera a entrada: o candidato nasce de um bitmap novo e o
+            // corrente segue intocado — é o que permite descartar a prévia sem
+            // recompor nada. A instalação passa pelo AdotarCandidato (ponto ÚNICO,
+            // com o bump da época) — um Prever sincrono tem de ser visto pela
+            // adoção de um PreverAsync em voo tanto quanto um Aplicar.
+            var resultado = ScannedRegionEditor.Edit(
+                _bitmapCorrente, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
+            AdotarCandidato(regiao, novoTexto, opcoes, resultado);
+            return new ScannedEditPreview(
+                resultado.PreviewBefore,
+                resultado.PreviewAfter,
+                resultado.PreviewComparison,
+                resultado.Report);
+        }
     }
 
     /// <summary>
@@ -286,8 +310,7 @@ public sealed class ScannedEditSession : IDisposable
     /// o worker executasse esse trecho, dois PreverAsync concorrentes — ou um
     /// PreverAsync contra Aplicar/Desfazer/Dispose na UI — escreveriam campos
     /// da sessão em paralelo. Aqui o worker só roda o <see cref="ScannedRegionEditor.Edit"/> sobre uma <b>cópia</b> do bitmap corrente
-    /// (a sessão não muda até a adoção, que acontece de volta na thread que
-    /// chama — a da UI).
+    /// (a sessão não muda até a adoção, protegida pelo gate da sessão).
     /// </para>
     /// <para>
     /// <b>Corridas, recusadas com motivo.</b> Se o estado andou enquanto o
@@ -310,28 +333,25 @@ public sealed class ScannedEditSession : IDisposable
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(regiao);
-        RecusarSeDisposta();
-
-        DescartarCandidato();
-
-        // S20e/R5: a cópia é TOMADA SINCRONAMENTE, na thread que chama — o
-        // worker nunca lê campo da sessão. A versão anterior lia
-        // _bitmapCorrente dentro do Task.Run: um Aplicar na UI podia dar
-        // Dispose no bitmap no MEIO da cópia (DrawBitmap sobre memória
-        // liberada = 0xC0000005, a família B03 da S18, derruba o host).
-        var copia = Copiar(_bitmapCorrente);
-        var epocaDeOrigem = _epoca;
-
-        // Costura one-shot: dispara uma única vez (a chamada a consome) — o
-        // teste define um gesto por rodada de PreverAsync, e um gesto velho
-        // nunca vazaria para o PreverAsync seguinte.
-        var costura = PosCopiaParaTeste;
-        PosCopiaParaTeste = null;
-        costura?.Invoke();
-
+        SKBitmap copia;
+        int epocaDeOrigem;
+        Action? costura;
+        Action? antesAdocao;
+        lock (_gate)
+        {
+            RecusarSeDisposta();
+            DescartarCandidato();
+            copia = Copiar(_bitmapCorrente);
+            epocaDeOrigem = _epoca;
+            costura = PosCopiaParaTeste;
+            PosCopiaParaTeste = null;
+            antesAdocao = AntesAdocaoParaTeste;
+            AntesAdocaoParaTeste = null;
+        }
         ScannedRegionEdit resultado;
         try
         {
+            costura?.Invoke();
             resultado = await Task.Run(
                 () => ScannedRegionEditor.Edit(copia, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default, ct),
                 ct).ConfigureAwait(false);
@@ -343,29 +363,30 @@ public sealed class ScannedEditSession : IDisposable
             copia.Dispose();
         }
 
-        // De volta à thread que chama (a da UI): adoção do resultado. A ÉPOCA
-        // é a prova: se qualquer mutador rodou desde a cópia (Aplicar,
-        // Desfazer, DescartarCandidato — inclui um Prever sincrono ou outro
-        // PreverAsync que adotou), o resultado descreve um passado da página.
-        if (_epoca != epocaDeOrigem || _disposta)
+        try { antesAdocao?.Invoke(); }
+        catch { resultado.Dispose(); throw; }
+        lock (_gate)
         {
-            resultado.Dispose();
-            RecusarSeDisposta();
-            throw new InvalidOperationException(
-                "O estado da sessao mudou enquanto o preview era composto (aplicar/desfazer/novo preview). Recomponha a pre-visualizacao.");
-        }
+            if (_epoca != epocaDeOrigem || _disposta || ct.IsCancellationRequested)
+            {
+                resultado.Dispose();
+                ct.ThrowIfCancellationRequested();
+                RecusarSeDisposta();
+                throw new InvalidOperationException(
+                    "O estado da sessao mudou enquanto o preview era composto (aplicar/desfazer/novo preview). Recomponha a pre-visualizacao.");
+            }
 
-        AdotarCandidato(regiao, novoTexto, opcoes, resultado);
-        return new ScannedEditPreview(
-            resultado.PreviewBefore,
-            resultado.PreviewAfter,
-            resultado.PreviewComparison,
-            resultado.Report);
+            AdotarCandidato(regiao, novoTexto, opcoes, resultado);
+            return new ScannedEditPreview(
+                resultado.PreviewBefore,
+                resultado.PreviewAfter,
+                resultado.PreviewComparison,
+                resultado.Report);
+        }
     }
 
     /// <summary>S20e: instala o resultado de um Edit como candidato corrente —
-    /// o único ponto que muta o estado na adoção (o PreverAsync chama de volta
-    /// na thread que o invocou; o Prever sincrono direto).</summary>
+    /// o único ponto que muta o estado na adoção (ambos os caminhos seguram o gate da sessão).</summary>
     private void AdotarCandidato(
         ScannedEditRegion regiao,
         string novoTexto,
@@ -389,47 +410,51 @@ public sealed class ScannedEditSession : IDisposable
     /// <exception cref="InvalidOperationException">Sem prévia pendente.</exception>
     public void Aplicar()
     {
-        RecusarSeDisposta();
-        if (_candidato is null || _imagemCandidata is null || _linhaCandidata is null)
+        lock (_gate)
         {
-            throw new InvalidOperationException(
-                "Nenhuma previa pendente: chame Prever antes de Aplicar.");
+
+            RecusarSeDisposta();
+            if (_candidato is null || _imagemCandidata is null || _linhaCandidata is null)
+            {
+                throw new InvalidOperationException(
+                    "Nenhuma previa pendente: chame Prever antes de Aplicar.");
+            }
+
+            // Movimento de posse em três passos: (1) tira tudo do candidato para
+            // variáveis locais (um novo Prever não derruba o que está sendo
+            // promovido), (2) registra a decisão, (3) troca o estado — os bitmaps
+            // antigos do corrente são descartados, os do candidato assumem.
+            var escolha = _candidato;
+            var imagem = _imagemCandidata;
+            var linha = _linhaCandidata;
+            var antes = _previewAntes;
+            var depois = _previewDepois;
+            var comparacao = _previewComparacao;
+
+            _candidato = null;
+            _imagemCandidata = null;
+            _linhaCandidata = null;
+            _previewAntes = null;
+            _previewDepois = null;
+            _previewComparacao = null;
+
+            _decisoes.Add(new Decisao(escolha, linha));
+
+            _bitmapCorrente.Dispose();
+            _bitmapCorrente = imagem;
+            // R1 da revisao da S20c: o par promovido e ESTADO corrente, e o Prever
+            // seguinte o troca SEM passar pelo descarte do candidato (nulo apos o
+            // Aplicar). Sobrescrever sem Dispose vazava os 3 previews de cada
+            // decisao aplicada (armadilha 4) — o contrato do registro promete o
+            // descarte no proximo Prever, e e exatamente o que este par faz.
+            _previewAntes?.Dispose();
+            _previewDepois?.Dispose();
+            _previewComparacao?.Dispose();
+            _previewAntes = antes;
+            _previewDepois = depois;
+            _previewComparacao = comparacao;
+            _epoca++;
         }
-
-        // Movimento de posse em três passos: (1) tira tudo do candidato para
-        // variáveis locais (um novo Prever não derruba o que está sendo
-        // promovido), (2) registra a decisão, (3) troca o estado — os bitmaps
-        // antigos do corrente são descartados, os do candidato assumem.
-        var escolha = _candidato;
-        var imagem = _imagemCandidata;
-        var linha = _linhaCandidata;
-        var antes = _previewAntes;
-        var depois = _previewDepois;
-        var comparacao = _previewComparacao;
-
-        _candidato = null;
-        _imagemCandidata = null;
-        _linhaCandidata = null;
-        _previewAntes = null;
-        _previewDepois = null;
-        _previewComparacao = null;
-
-        _decisoes.Add(new Decisao(escolha, linha));
-
-        _bitmapCorrente.Dispose();
-        _bitmapCorrente = imagem;
-        // R1 da revisao da S20c: o par promovido e ESTADO corrente, e o Prever
-        // seguinte o troca SEM passar pelo descarte do candidato (nulo apos o
-        // Aplicar). Sobrescrever sem Dispose vazava os 3 previews de cada
-        // decisao aplicada (armadilha 4) — o contrato do registro promete o
-        // descarte no proximo Prever, e e exatamente o que este par faz.
-        _previewAntes?.Dispose();
-        _previewDepois?.Dispose();
-        _previewComparacao?.Dispose();
-        _previewAntes = antes;
-        _previewDepois = depois;
-        _previewComparacao = comparacao;
-        _epoca++;
     }
 
     /// <summary>
@@ -439,16 +464,20 @@ public sealed class ScannedEditSession : IDisposable
     /// </summary>
     public bool Desfazer()
     {
-        RecusarSeDisposta();
-        if (_decisoes.Count == 0)
+        lock (_gate)
         {
-            return false;
-        }
 
-        _decisoes.RemoveAt(_decisoes.Count - 1);
-        RecomporEstado();
-        _epoca++;
-        return true;
+            RecusarSeDisposta();
+            if (_decisoes.Count == 0)
+            {
+                return false;
+            }
+
+            _decisoes.RemoveAt(_decisoes.Count - 1);
+            RecomporEstado();
+            _epoca++;
+            return true;
+        }
     }
 
     /// <summary>
@@ -494,11 +523,6 @@ public sealed class ScannedEditSession : IDisposable
     /// <summary>Descarta a prévia pendente, se houver.</summary>
     private void DescartarCandidatoInterno()
     {
-        if (_candidato is null)
-        {
-            return;
-        }
-
         _imagemCandidata?.Dispose();
         _previewAntes?.Dispose();
         _previewDepois?.Dispose();
@@ -509,7 +533,6 @@ public sealed class ScannedEditSession : IDisposable
         _previewDepois = null;
         _previewComparacao = null;
         _candidato = null;
-        _epoca++;
     }
 
     /// <summary>
@@ -526,23 +549,27 @@ public sealed class ScannedEditSession : IDisposable
     /// </param>
     public ScannedEditPatch? MontarPatch(bool allowShared = false)
     {
-        RecusarSeDisposta();
-        if (_decisoes.Count == 0)
+        lock (_gate)
         {
-            return null;
-        }
 
-        var imagem = _decisoes[0].Escolha.Region.Image;
-        return ScannedEditWriter.BuildPagePatchTip(
-            Ocr,
-            imagem,
-            _bitmapCorrente,
-            [.. _decisoes.Select(d => d.LinhaNova)],
-            PageWidthPt,
-            PageHeightPt,
-            updateLayer: true,
-            SharedReferenceCount,
-            allowShared);
+            RecusarSeDisposta();
+            if (_decisoes.Count == 0)
+            {
+                return null;
+            }
+
+            var imagem = _decisoes[0].Escolha.Region.Image;
+            return ScannedEditWriter.BuildPagePatchTip(
+                Ocr,
+                imagem,
+                _bitmapCorrente,
+                [.. _decisoes.Select(d => d.LinhaNova)],
+                PageWidthPt,
+                PageHeightPt,
+                updateLayer: true,
+                SharedReferenceCount,
+                allowShared);
+        }
     }
 
     /// <summary>Uso após o Dispose é recusa GERENCIADA, nunca um access
@@ -557,18 +584,22 @@ public sealed class ScannedEditSession : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_disposta)
+        lock (_gate)
         {
-            return;
-        }
 
-        _disposta = true;
-        _epoca++;
-        DescartarCandidato();
-        _previewAntes?.Dispose();
-        _previewDepois?.Dispose();
-        _previewComparacao?.Dispose();
-        _bitmapCorrente.Dispose();
-        _paginaOriginal.Dispose();
+            if (_disposta)
+            {
+                return;
+            }
+
+            _disposta = true;
+            _epoca++;
+            DescartarCandidato();
+            _previewAntes?.Dispose();
+            _previewDepois?.Dispose();
+            _previewComparacao?.Dispose();
+            _bitmapCorrente.Dispose();
+            _paginaOriginal.Dispose();
+        }
     }
 }

@@ -26,6 +26,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Dotnet = & (Join-Path $PSScriptRoot 'find-dotnet.ps1')
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 # O SDK 10 gera .slnx por padrao; mantemos o formato novo em vez do .sln legado.
@@ -47,7 +48,7 @@ $dotnetArgs.Add('--nologo')
 if (-not $SkipRestore) {
     # Restore explicito: deixa a falha de NuGet separada da falha de compilacao.
     Write-Host '==> Restore' -ForegroundColor Cyan
-    & dotnet restore $Solution --nologo
+    & $Dotnet restore $Solution --nologo
     if ($LASTEXITCODE -ne 0) { throw "Restore falhou (codigo $LASTEXITCODE)." }
 }
 $dotnetArgs.Add('--no-restore')
@@ -56,7 +57,7 @@ if (-not $NoWarnAsError) {
     $dotnetArgs.Add('-warnaserror')
 }
 
-& dotnet $dotnetArgs.ToArray()
+& $Dotnet $dotnetArgs.ToArray()
 if ($LASTEXITCODE -ne 0) {
     throw "Build falhou (codigo $LASTEXITCODE)."
 }

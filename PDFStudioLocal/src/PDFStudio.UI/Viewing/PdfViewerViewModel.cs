@@ -186,6 +186,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public int PageCount => _document.PageCount;
 
     public string FilePath => _document.FilePath;
+    public string SourcePath => _document.SourcePath;
+    public string SourceSha256 => _document.SourceSha256;
 
     /// <summary>Geometria atual; <c>null</c> antes do layout ser montado.</summary>
     public PageLayout? Layout => _layout;
@@ -1664,7 +1666,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        var plano = ImageExtractor.Plan(FilePath, imagem);
+        var plano = ImageExtractor.Plan(SourcePath, imagem);
         if (!plano.CanApply)
         {
             ImageMessage = plano.Warning;

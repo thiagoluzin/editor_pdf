@@ -97,7 +97,7 @@ public static class PageTreePlanner
         }
 
         // 2. Rotacao: sempre na pagina, nunca no ancestral.
-        ApplyRotations(visible, tree, finalOrder, patches);
+        ApplyRotations(visible, tree, finalOrder, patches, newObjects);
 
         // 3. Remonta o /Kids da raiz na ordem final e corrige o /Count.
         var root = tree.Interior[tree.RootObjectNumber];
@@ -164,6 +164,8 @@ public static class PageTreePlanner
     private static int BuildDuplicate(int sourceNumber, BuildContext context)
     {
         var source = context.Tree.Leaves[sourceNumber];
+        if (source.HasAnnots)
+            throw new NotSupportedException("Duplicar páginas com anotações ou campos de formulário ainda não é suportado. Desfaça a duplicação; nenhum resultado foi publicado.");
         var pageNumber = context.Allocate();
 
         var contents = new List<int>();
@@ -172,9 +174,7 @@ public static class PageTreePlanner
             var raw = context.Reader.RawStreamOf(contentNumber);
             if (raw is null)
             {
-                context.Warnings.Add(
-                    $"Content stream {contentNumber} nao pode ser copiado; a duplicata sai sem ele.");
-                continue;
+                throw new NotSupportedException($"O conteúdo {contentNumber} não pode ser copiado com segurança. Desfaça a duplicação; nenhum resultado foi publicado.");
             }
 
             var copy = context.Allocate();
@@ -188,16 +188,6 @@ public static class PageTreePlanner
                 ? Reference(contents[0])
                 : KidsValue(contents))
             : RemoveEntry(dictionary, "/Contents");
-
-        // Anotacao pertence a uma pagina: duas apontando para o mesmo objeto de
-        // anotacao e invalido (armadilha 2). Como o modelo ainda nao extrai
-        // anotacoes (pendencia da S09), nao ha como clona-las — o honesto e nao
-        // copiar a referencia, em vez de compartilhar um objeto invalido.
-        if (source.HasAnnots)
-        {
-            dictionary = RemoveEntry(dictionary, "/Annots");
-            context.Warnings.Add("A duplicata nao herda as anotacoes da pagina original.");
-        }
 
         if (!context.IsFlat)
         {
@@ -249,7 +239,8 @@ public static class PageTreePlanner
         IReadOnlyList<PageEntry> visible,
         PdfPageTree tree,
         List<int> finalOrder,
-        Dictionary<int, string> patches)
+        Dictionary<int, string> patches,
+        List<PageTreeNewObject> newObjects)
     {
         for (var i = 0; i < visible.Count; i++)
         {
@@ -260,9 +251,10 @@ public static class PageTreePlanner
             }
 
             var pageNumber = finalOrder[i];
+            var newIndex = newObjects.FindIndex(item => item.ObjectNumber == pageNumber);
             var current = patches.TryGetValue(pageNumber, out var patched)
                 ? patched
-                : tree.Leaves[pageNumber].Dictionary;
+                : newIndex >= 0 ? newObjects[newIndex].Dictionary : tree.Leaves[pageNumber].Dictionary;
 
             // Rotacao de partida: a do arquivo (ja com heranca resolvida). Para
             // duplicata, a da pagina de origem — o dicionario copiado ja a traz.
@@ -293,10 +285,14 @@ public static class PageTreePlanner
             // a rotacao de partida, e a mutacao P04 provou (sobreviveu porque
             // nenhuma entrada chega aqui com os dois iguais).
 
-            patches[pageNumber] = SetEntry(
+            var rotated = SetEntry(
                 current,
                 "/Rotate",
                 target.ToString(CultureInfo.InvariantCulture));
+            if (newIndex >= 0)
+                newObjects[newIndex] = newObjects[newIndex] with { Dictionary = rotated };
+            else
+                patches[pageNumber] = rotated;
         }
     }
 

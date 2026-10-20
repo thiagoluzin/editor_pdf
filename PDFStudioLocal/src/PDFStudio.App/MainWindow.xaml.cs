@@ -32,6 +32,18 @@ public partial class MainWindow : Window
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
+    private void OnCapabilitiesClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
+        "PDF Studio Local — candidato 1.0.4\n\n" +
+        "• Visualização, busca, edição de texto compatível, estilo, cores e inserção. Objetos sem suporte são recusados pelo inspetor.\n" +
+        "• Imagens: inserir, extrair, substituir, mover, redimensionar e remover. Páginas: girar, mover, duplicar e remover.\n" +
+        "• Salvar e Salvar como reiniciam o histórico de desfazer. OCR tem histórico local, separado do desfazer global.\n" +
+        "• Recuperação protege publicações interrompidas; não recupera todas as edições ainda não salvas em memória.\n" +
+        "• Formulários editáveis não estão completos. Duplicação com anotações/campos é recusada ao salvar. Detecção de assinatura não assina nem valida criptograficamente.\n" +
+        "• Exportação Word/Excel/PowerPoint pode alterar o layout. Excel exporta apenas tabelas detectadas; confira no programa de destino.\n" +
+        "• Compressão grava uma cópia; a economia varia conforme o PDF.\n" +
+        "• Lote: somente as operações habilitadas no catálogo. OCR e Office no lote ainda não estão disponíveis.",
+        "Capacidades e limitações", MessageBoxButton.OK, MessageBoxImage.Information);
+
     private void OnExitClick(object sender, RoutedEventArgs e)
     {
         Close();
@@ -111,7 +123,7 @@ public partial class MainWindow : Window
         }
 
         var window = _services.GetRequiredService<CompressionWindow>();
-        window.Inicializar(alvo.Caminho, alvo.Modelo.Pages);
+        window.Inicializar(alvo.SourcePath, alvo.FilePath, alvo.Modelo.Pages);
         window.Owner = this;
         window.ShowDialog();
     }
@@ -127,10 +139,17 @@ public partial class MainWindow : Window
         {
             if (await ViewModel.ConfirmPendingEditsAsync())
             {
+                await ViewModel.DisposeAsync();
                 _closeApproved = true;
                 // Even a completed confirmation task must let OnClosing return first.
                 _ = Dispatcher.BeginInvoke(new Action(Close));
             }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Falha ao encerrar a janela principal.");
+            MessageBox.Show(this, $"Não foi possível concluir o encerramento:\n{ex.Message}",
+                "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally { _closePending = false; }
     }

@@ -18,6 +18,9 @@
     <Project Path="src/PDFStudio.UI/PDFStudio.UI.csproj" />
   </Folder>
   <Folder Name="/tests/" />
+  <Folder Name="/tests/tools/">
+    <Project Path="tests/tools/PDFStudio.Tests.CrashHost/PDFStudio.Tests.CrashHost.csproj" />
+  </Folder>
   <Folder Name="/tests/app/">
     <Project Path="tests/app/PDFStudio.Tests.App/PDFStudio.Tests.App.csproj" />
   </Folder>

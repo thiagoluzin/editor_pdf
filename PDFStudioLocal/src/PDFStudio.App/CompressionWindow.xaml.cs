@@ -19,8 +19,11 @@ namespace PDFStudio.App;
 /// </remarks>
 public partial class CompressionWindow : Window
 {
-    private string? _origem;
+    private string? _sourcePath;
+    private string? _filePath;
     private IReadOnlyList<PageModel>? _paginas;
+    private bool _closed;
+    public Task Initialization { get; private set; } = Task.CompletedTask;
 
     public CompressionWindow(CompressionViewModel viewModel)
     {
@@ -36,12 +39,14 @@ public partial class CompressionWindow : Window
     public CompressionViewModel ViewModel { get; }
 
     /// <summary>Diz qual documento comprimir.</summary>
-    public void Inicializar(string origem, IReadOnlyList<PageModel> paginas)
+    public void Inicializar(string sourcePath, string filePath, IReadOnlyList<PageModel> paginas)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(origem);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(paginas);
 
-        _origem = origem;
+        _sourcePath = sourcePath;
+        _filePath = filePath;
         _paginas = paginas;
     }
 
@@ -49,9 +54,20 @@ public partial class CompressionWindow : Window
     {
         Loaded -= OnLoaded;
 
-        if (_origem is { } origem && _paginas is { } paginas)
+        if (_closed) return;
+        try
         {
-            await ViewModel.InicializarAsync(origem, paginas);
+            if (_sourcePath is { } sourcePath && _filePath is { } filePath && _paginas is { } paginas)
+            {
+                Initialization = ViewModel.InicializarAsync(sourcePath, filePath, paginas);
+                await Initialization;
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Falha ao carregar a janela de compressão.");
+            if (!_closed) MessageBox.Show(this, $"Não foi possível carregar a compressão:\n{ex.Message}",
+                "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -59,6 +75,7 @@ public partial class CompressionWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
         ViewModel.FecharRequested -= OnFecharRequested;
         ViewModel.Dispose();
         base.OnClosed(e);

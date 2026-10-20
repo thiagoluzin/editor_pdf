@@ -1,3 +1,5 @@
+> **Atualização 11/10/2026:** consulte a seção final do candidato 1.0.4 e [o relatório vigente](ENTREGA_CANDIDATO_1.0.4_2026-10-11.md). Os registros anteriores preservam o histórico.
+
 # Pendências
 
 Dívida técnica e itens adiados **registrados por sessões de execução**.
@@ -3345,3 +3347,15 @@ comparar com `"Nao"` custou uma rodada.
 **Verificacao completa:** `SESSOES/S26b_Copia_Editavel.md` (suite 1452/1452, leg
 `s26b` 10/10 mortas, evidencia de janela no app instalado nas duas respostas e o
 fluxo completo na copia preparada pelo proprio app).
+
+## Candidato 1.0.4 — atualização de 11/10/2026
+
+Referência vigente: [relatório de entrega](ENTREGA_CANDIDATO_1.0.4_2026-10-11.md). Os registros anteriores são históricos e não reabrem R01–R06, S30 ou identidade de caminhos já corrigidos.
+
+Resolvidos nesta revisão: descarte SQLite durante inserção; continuação da compressão depois do fechamento; recuperação de publicação interrompida; rotação de página recém-criada; custo quadrático de exclusão por página no índice. A exportação PPTX foi conferida em consumidor real e sua estrutura revisada.
+
+Condições restantes para liberar: gerar e ensaiar instalador em VM/ambiente descartável sem SDK, testar offline com rede desligada, atalhos/desinstalação/preservação de documentos/retorno à versão anterior; concluir as linhas ainda parciais do roteiro visual detalhado no relatório. Inno Setup, LibreOffice e VM compatível não estavam disponíveis; seis testes de LibreOffice permanecem ignorados.
+
+Fora do escopo, ainda pendentes: continuidade de Undo após salvar; integração do histórico OCR com Undo global; recuperação de todas as edições em memória; formulários completos; assinatura/validação criptográfica; OCR/Office no lote; novas anotações, tarja permanente, CLI/MCP, grafo COS completo e reescrita do motor.
+
+O candidato local, os logs completos incluindo falhas e o inventário de fontes estão em `artifacts/candidato-estavel-20261011/`. Não confundir pacote produzido com instalação validada.

@@ -1,3 +1,5 @@
+> **Estado vigente em 11/10/2026:** consulte o addendum §32 e [a entrega do candidato 1.0.4](SESSOES/ENTREGA_CANDIDATO_1.0.4_2026-10-11.md). O retrato abaixo é histórico.
+
 # Mapa de estado — PDF Studio Local
 
 Retrato do projeto em **2026-09-19**, depois das **revisões da S27**
@@ -3063,3 +3065,17 @@ embarcado (os dois marcadores novos presentes, o título original ausente,
 | Revisões em atraso | **nenhuma** — S27, **S20b** (2026-09-19), **S20c** (2026-09-20, `REVISAO_S20c.md`: R1 aplicado na revisão; a nota de edição identidade virou a S20d no mesmo dia), **S20d** (2026-09-20, `REVISAO_S20d.md`: R1 NaN/Infinity corrigido no `6591bc8`) e **S20e** (2026-09-20, `REVISAO_S20e.md`: R1 corrupção de decisão por guarda cego ao Prever sincrono + R5 cópia no worker — época da sessão, `b9eb58f`, suíte 1423/1423) revisadas |
 | Dívidas de documentação | corpo deste mapa defasado entre §28 e §30 (só o §31 está vivo); Jev/TypeSafe **registrado** em `DEPENDENCIAS.md` pela S27a |
 | `PENDENCIAS.md` | atualizado pela S27 com os três encaixes naturais do slot (lote, perfil da S18, teste de mão com a API real) |
+
+## 32 — Candidato local 1.0.4 — revisão de 11/10/2026
+
+O estado consolidado desta entrega está em [ENTREGA_CANDIDATO_1.0.4_2026-10-11.md](SESSOES/ENTREGA_CANDIDATO_1.0.4_2026-10-11.md). Este addendum atualiza o §31 sem apagar avaliações anteriores.
+
+- Encerramento SQLite coordenado entre sessão, tarefa, operações e conexão; regressões com barreiras.
+- Fechamento da compressão coberto com janela WPF real durante estimativa, renderização e compressão. Os 19 testes de identidade foram preservados.
+- Publicação recuperável por registro persistente e hashes; processos auxiliares interrompidos em quatro pontos; conflitos preservados e cópia explícita na abertura.
+- Correção de rotação em páginas recém-duplicadas/inseridas; duplicação com anotações/campos recusada para impedir perda silenciosa.
+- Índice `hits_page` elimina a varredura repetida na substituição das páginas indexadas. O limite original do teste de desempenho foi mantido.
+- Ajuda e mensagens explicitam capacidades e limitações. Revisão do PPTX incluiu abertura em consumidor Microsoft, pois validação XML isolada não basta.
+- Build estrito, suítes completas, repetições limitadas, roteiro visual, pacote isolado, hashes, diff e fontes novos estão discriminados no relatório.
+
+A entrega é um candidato para revisão. Instalação/desinstalação em VM, Inno Setup e passos visuais ainda não demonstrados permanecem condições de liberação. Não houve commit, push ou substituição da instalação de produção.

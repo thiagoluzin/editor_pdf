@@ -44,9 +44,12 @@ public sealed class SearchIndex : IDisposable
     /// Versao do esquema. Se mudar, o banco existente e descartado e recriado:
     /// e dado derivado (contrato §2), nao ha o que migrar.
     /// </summary>
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
 
     private readonly SqliteConnection _connection;
+    private readonly object _gate = new();
+    private int _closing;
+    internal Action? ClosingForTest;
     private bool _disposed;
 
     private SearchIndex(SqliteConnection connection) => _connection = connection;
@@ -98,6 +101,10 @@ public sealed class SearchIndex : IDisposable
             );
             """);
 
+        // Page replacement must seek its own rows rather than scan all previous
+        // pages on every insertion (quadratic work for large documents).
+        Exec(connection, "CREATE INDEX IF NOT EXISTS hits_page ON hits(page);");
+
         Exec(connection, """
             CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(
                 term,
@@ -142,42 +149,45 @@ public sealed class SearchIndex : IDisposable
     /// </summary>
     public void InsertPage(int pageIndex, IReadOnlyList<string> words)
     {
-        EnsureOpen();
-
-        using var transaction = _connection.BeginTransaction();
-
-        using (var delete = _connection.CreateCommand())
+        lock (_gate)
         {
-            delete.Transaction = transaction;
-            delete.CommandText = "DELETE FROM hits WHERE page = $page;";
-            delete.Parameters.AddWithValue("$page", pageIndex);
-            delete.ExecuteNonQuery();
-        }
+            EnsureOpen();
 
-        using (var insert = _connection.CreateCommand())
-        {
-            insert.Transaction = transaction;
-            insert.CommandText = "INSERT INTO hits(page, word, term) VALUES ($page, $word, $term);";
-            var page = insert.Parameters.Add("$page", SqliteType.Integer);
-            var word = insert.Parameters.Add("$word", SqliteType.Integer);
-            var term = insert.Parameters.Add("$term", SqliteType.Text);
-            page.Value = pageIndex;
+            using var transaction = _connection.BeginTransaction();
 
-            for (var w = 0; w < words.Count; w++)
+            using (var delete = _connection.CreateCommand())
             {
-                var text = words[w];
-                if (string.IsNullOrWhiteSpace(text))
-                {
-                    continue;
-                }
-
-                word.Value = w;
-                term.Value = text;
-                insert.ExecuteNonQuery();
+                delete.Transaction = transaction;
+                delete.CommandText = "DELETE FROM hits WHERE page = $page;";
+                delete.Parameters.AddWithValue("$page", pageIndex);
+                delete.ExecuteNonQuery();
             }
-        }
 
-        transaction.Commit();
+            using (var insert = _connection.CreateCommand())
+            {
+                insert.Transaction = transaction;
+                insert.CommandText = "INSERT INTO hits(page, word, term) VALUES ($page, $word, $term);";
+                var page = insert.Parameters.Add("$page", SqliteType.Integer);
+                var word = insert.Parameters.Add("$word", SqliteType.Integer);
+                var term = insert.Parameters.Add("$term", SqliteType.Text);
+                page.Value = pageIndex;
+
+                for (var w = 0; w < words.Count; w++)
+                {
+                    var text = words[w];
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        continue;
+                    }
+
+                    word.Value = w;
+                    term.Value = text;
+                    insert.ExecuteNonQuery();
+                }
+            }
+
+            transaction.Commit();
+        }
     }
 
     /// <summary>
@@ -187,10 +197,13 @@ public sealed class SearchIndex : IDisposable
     {
         get
         {
-            EnsureOpen();
-            using var command = _connection.CreateCommand();
-            command.CommandText = "SELECT COUNT(DISTINCT page) FROM hits;";
-            return Convert.ToInt32(command.ExecuteScalar() ?? 0);
+            lock (_gate)
+            {
+                EnsureOpen();
+                using var command = _connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(DISTINCT page) FROM hits;";
+                return Convert.ToInt32(command.ExecuteScalar() ?? 0);
+            }
         }
     }
 
@@ -205,44 +218,47 @@ public sealed class SearchIndex : IDisposable
     /// <param name="limit">Limite maximo de ocorrencias.</param>
     public IReadOnlyList<SearchHit> Query(string query, int limit = 5000)
     {
-        EnsureOpen();
-        ArgumentException.ThrowIfNullOrEmpty(query);
-
-        var match = BuildMatch(query);
-        if (match.Length == 0)
+        lock (_gate)
         {
-            return Array.Empty<SearchHit>();
+            EnsureOpen();
+            ArgumentException.ThrowIfNullOrEmpty(query);
+
+            var match = BuildMatch(query);
+            if (match.Length == 0)
+            {
+                return Array.Empty<SearchHit>();
+            }
+
+            using var command = _connection.CreateCommand();
+            command.CommandText =
+                "SELECT h.page, h.word, h.term FROM terms t " +
+                "JOIN hits h ON h.id = t.rowid " +
+                "WHERE terms MATCH $q ORDER BY rank LIMIT $limit;";
+            command.Parameters.AddWithValue("$q", match);
+            command.Parameters.AddWithValue("$limit", limit);
+
+            // O primeiro token e a referencia para o offset dentro da palavra.
+            var needle = FirstToken(query);
+
+            var results = new List<SearchHit>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var term = reader.GetString(2);
+                var start = term.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+                results.Add(new SearchHit(reader.GetInt32(0), reader.GetInt32(1), start < 0 ? 0 : start, needle.Length));
+            }
+
+            // ORDER BY rank embaralha; a navegacao (Enter/Shift+Enter) precisa da
+            // ordem de leitura.
+            results.Sort(static (a, b) =>
+            {
+                var byPage = a.PageIndex.CompareTo(b.PageIndex);
+                return byPage != 0 ? byPage : a.WordIndex.CompareTo(b.WordIndex);
+            });
+
+            return results;
         }
-
-        using var command = _connection.CreateCommand();
-        command.CommandText =
-            "SELECT h.page, h.word, h.term FROM terms t " +
-            "JOIN hits h ON h.id = t.rowid " +
-            "WHERE terms MATCH $q ORDER BY rank LIMIT $limit;";
-        command.Parameters.AddWithValue("$q", match);
-        command.Parameters.AddWithValue("$limit", limit);
-
-        // O primeiro token e a referencia para o offset dentro da palavra.
-        var needle = FirstToken(query);
-
-        var results = new List<SearchHit>();
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            var term = reader.GetString(2);
-            var start = term.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
-            results.Add(new SearchHit(reader.GetInt32(0), reader.GetInt32(1), start < 0 ? 0 : start, needle.Length));
-        }
-
-        // ORDER BY rank embaralha; a navegacao (Enter/Shift+Enter) precisa da
-        // ordem de leitura.
-        results.Sort(static (a, b) =>
-        {
-            var byPage = a.PageIndex.CompareTo(b.PageIndex);
-            return byPage != 0 ? byPage : a.WordIndex.CompareTo(b.WordIndex);
-        });
-
-        return results;
     }
 
     /// <summary>
@@ -303,14 +319,22 @@ public sealed class SearchIndex : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        // Reject queued operations as soon as shutdown is requested. The owner
+        // awaits its workers before calling this; direct callers must not close
+        // an active index on the UI thread. An admitted transaction finishes first.
+        Interlocked.Exchange(ref _closing, 1);
+        ClosingForTest?.Invoke();
+        lock (_gate)
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        _disposed = true;
-        _connection.Dispose();
+            _disposed = true;
+            _connection.Dispose();
+        }
     }
 
-    private void EnsureOpen() => ObjectDisposedException.ThrowIf(_disposed, this);
+    private void EnsureOpen() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _closing) != 0, this);
 }

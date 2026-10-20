@@ -1,0 +1,28 @@
+<UserControl x:Class="PDFStudio.UI.Viewing.TextColorPalette"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
+             x:Name="Palette">
+    <!-- Nao troca o DataContext do painel nem aplica uma edicao: apenas
+         atualiza a cor escolhida pelo binding TwoWay. Tab + Espaco/Enter
+         funcionam como nos demais botoes WPF. -->
+    <ItemsControl x:Name="Swatches" ItemsSource="{Binding Colors, ElementName=Palette}">
+        <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+                <UniformGrid Columns="6" />
+            </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+            <DataTemplate>
+                <Button Width="28" Height="28" Margin="2" Padding="3"
+                        HorizontalAlignment="Left"
+                        Command="{Binding SelectColorCommand, RelativeSource={RelativeSource AncestorType={x:Type viewing:TextColorPalette}}}"
+                        CommandParameter="{Binding}"
+                        ToolTip="{Binding Label}"
+                        AutomationProperties.Name="{Binding Label}">
+                    <Rectangle Width="18" Height="18" Fill="{Binding Brush}" Stroke="#808080" StrokeThickness="1" />
+                </Button>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+</UserControl>
