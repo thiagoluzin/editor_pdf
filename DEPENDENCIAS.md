@@ -57,7 +57,20 @@ sessão que a introduziu: **nome · versão · licença · por que · sessão**.
 | DocumentFormat.OpenXml | 3.3.0 | **MIT** | Escrita do DOCX na exportacao PDF -> Word (S21): paragrafos com `Run`/`RunProperties`, tabelas, imagens embutidas, secoes e cabecalho/rodape. A licenca foi conferida no `.nuspec` do pacote (`<license type="expression">MIT</license>`), e o pacote **nao** faz chamada de rede. O `DEPENDENCIAS.md` ja reservava este nome para o `PDFStudio.Office` — o dono previsto e o dono que a S21 construiu | S21 |
 | LibreOffice (headless) | 26.8.0.3 (medido; **nao fixada** — e um programa do usuario, deteccao em runtime) | **MPL-2.0** | Conversao DOCX/XLSX/PPTX → PDF dentro do merge (S16a). Roda **em subprocesso, offline**, como o qpdf: nao ha linkagem nem codigo copiado, entao o MPL-2.0 **nao** se estende ao PDFStudio. Nada e baixado e nada e embutido no instalador — sem ele, os itens Office ficam de fora do merge com motivo e o resto do lote segue. Instrucoes em `docs/INSTALACAO.md` | S16a |
 
-### S16a — nenhum pacote novo, um programa externo novo
+### Ferramentas isoladas de validação da 1.0.4 (2026-10-20)
+
+Estas ferramentas ficam em `artifacts/fechamento-1.0.4-20261020/tools`; não são
+dependências do aplicativo nem entram no ZIP ou instalador:
+
+| Nome | Versão | Licença | Uso |
+|---|---|---|---|
+| Inno Setup | 6.7.3 | Inno Setup License | Compilar o instalador a partir do pacote congelado; assinatura Authenticode do distribuidor conferida |
+| QEMU para Windows | 11.1.0, distribuição 20260811 | GPL-2.0 e licenças dos componentes | Máquina virtual descartável e offline; SHA-512 conferido contra o distribuidor |
+| pycdlib | 1.14.0 | LGPLv2 | Preparar mídias somente de leitura para o laboratório |
+| LibreOffice | 26.8.1 | MPL-2.0 | Instalação administrativa isolada para testar a integração opcional; SHA-256 oficial conferido; 15 testes direcionados passaram |
+| Windows 11 Enterprise LTSC Evaluation | 26100.1742 | Termos de avaliação da Microsoft | Sistema convidado do laboratório, obtido no Evaluation Center; não redistribuir com o produto |
+
+### S16a — nenhum pacote novo, um programa externo novo (detalhes)
 
 A conversao de Office → PDF **nao** acrescenta pacote NuGet. O que ela
 acrescenta e uma **dependencia de runtime opcional**: o `soffice.exe` do
