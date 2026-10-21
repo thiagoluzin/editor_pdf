@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Core.Editing;
 using Serilog;
 
@@ -19,6 +20,15 @@ namespace PDFStudio.UI.Viewing;
 /// </remarks>
 public partial class ThumbnailsPanel : UserControl
 {
+    private void OnPageMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ContextMenu menu) return;
+        foreach (var item in menu.Items.OfType<MenuItem>())
+        {
+            if (item.Command is IRelayCommand command) command.NotifyCanExecuteChanged();
+        }
+    }
+
     /// <summary>
     /// Formato do payload do arrasto. E um formato proprio (e nao
     /// <c>DataFormats.FileDrop</c>) por dois motivos: deixa claro que o arrasto

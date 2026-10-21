@@ -37,6 +37,7 @@ sessão que a introduziu: **nome · versão · licença · por que · sessão**.
 | .NET SDK | 10.0.401 | MIT | Toolchain do projeto (C# 14 / net10.0) | S01 |
 | PDFium (bblanchon/pdfium-binaries) | chromium/8044 (`pdfium-win-x64.tgz`) | BSD-3-Clause | Render de páginas, geometria, coordenadas. **Nunca** salvar | S01 |
 | qpdf | 12.4.1 (`qpdf-12.4.1-msvc64.zip`) | Apache-2.0 | merge, split, rotate, repair, encrypt (subprocesso) | S01 |
+| Visual C++ Runtime (arquivos do pacote qpdf) | 14.51.36247.0 | Microsoft Visual C++ Redistributable | Bibliotecas já distribuídas em native/qpdf; quatro cópias app-local junto de onnxruntime.dll para permitir OCR sem runtime global no Windows limpo | Fechamento 1.0.4, 21/10 |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | MVVM (ObservableObject, RelayCommand, Messenger) | S02 |
 | Microsoft.Extensions.Hosting | 10.0.12 | MIT | Host de DI, ciclo de vida, configuration | S02 |
 | Microsoft.Extensions.Hosting.Abstractions | 10.0.12 | MIT | Contratos de host nos projetos de dominio | S02 |
@@ -67,6 +68,8 @@ dependências do aplicativo nem entram no ZIP ou instalador:
 | Inno Setup | 6.7.3 | Inno Setup License | Compilar o instalador a partir do pacote congelado; assinatura Authenticode do distribuidor conferida |
 | QEMU para Windows | 11.1.0, distribuição 20260811 | GPL-2.0 e licenças dos componentes | Máquina virtual descartável e offline; SHA-512 conferido contra o distribuidor |
 | pycdlib | 1.14.0 | LGPLv2 | Preparar mídias somente de leitura para o laboratório |
+| pyfatfs | 1.1.0 | MIT | Criar a mídia FAT removível com o roteiro de instalação do Windows |
+| fs / appdirs / six / setuptools | 2.4.16 / 1.4.4 / 1.17.0 / 80.9.0 | MIT | Dependências isoladas da preparação FAT; setuptools fixado abaixo de 81 para compatibilidade com pkg_resources |
 | LibreOffice | 26.8.1 | MPL-2.0 | Instalação administrativa isolada para testar a integração opcional; SHA-256 oficial conferido; 15 testes direcionados passaram |
 | Windows 11 Enterprise LTSC Evaluation | 26100.1742 | Termos de avaliação da Microsoft | Sistema convidado do laboratório, obtido no Evaluation Center; não redistribuir com o produto |
 

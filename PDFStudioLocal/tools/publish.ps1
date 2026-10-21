@@ -9,6 +9,10 @@ if (-not $OutputDirectory) {
 }
 $Out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $Out) { throw "Destination already exists: $Out. Choose a new candidate directory." }
+$VcRuntimeFiles = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+foreach ($runtime in $VcRuntimeFiles) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root "native/qpdf/$runtime"))) { throw "Missing bundled C++ runtime: $runtime" }
+}
 foreach ($required in @('native/pdfium/pdfium.dll','native/qpdf/qpdf.exe','models/ocr/latin_dict.txt',
     'models/ocr/ch_PP-OCRv4_det_mobile.onnx','models/ocr/ch_ppocr_mobile_v2.0_cls_mobile.onnx','models/ocr/latin_PP-OCRv3_rec_mobile.onnx')) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root $required))) { throw "Missing dependency: $required" }
@@ -22,6 +26,14 @@ foreach ($dir in @('native','models')) {
     $to = Join-Path $Out $dir
     if (Test-Path -LiteralPath $to) { throw "Unexpected publish content: $to" }
     Copy-Item -LiteralPath $from -Destination $to -Recurse
+}
+# ONNX Runtime loads next to the application. Its C++ dependencies must be in
+# that directory too; DLLs beside the qpdf subprocess are not searched by ORT.
+# Reuse the unmodified redistributable files already bundled with qpdf.
+foreach ($runtime in $VcRuntimeFiles) {
+    $target = Join-Path $Out $runtime
+    if (Test-Path -LiteralPath $target) { throw "Unexpected app-local runtime: $target" }
+    Copy-Item -LiteralPath (Join-Path $Root "native/qpdf/$runtime") -Destination $target
 }
 foreach ($forbidden in @('logs','workspace','cache','publication-recovery','preferences.json')) {
     if (Test-Path -LiteralPath (Join-Path $Out $forbidden)) { throw "Unexpected user data in candidate: $forbidden" }

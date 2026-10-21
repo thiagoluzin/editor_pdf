@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace PDFStudio.UI.Viewing;
 
@@ -19,10 +20,12 @@ public partial class PdfViewerControl : UserControl
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        DataContextChanged += OnDataContextChanged;
         SizeChanged += OnSizeChanged;
     }
 
     private PdfViewerViewModel? ViewModel => DataContext as PdfViewerViewModel;
+    private PdfViewerViewModel? _attachedViewModel;
 
     private ScrollViewer? ScrollViewer
     {
@@ -40,22 +43,41 @@ public partial class PdfViewerControl : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is null)
-        {
-            return;
-        }
-
-        ViewModel.DpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        ViewModel.ScrollToOffsetRequested += OnScrollToOffsetRequested;
-        ReportViewport();
+        AttachViewModel(ViewModel);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is not null)
+        AttachViewModel(null);
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        // The shell is loaded before a PDF is opened. Loaded alone cannot wire
+        // navigation, and a document switch must detach the previous session.
+        if (IsLoaded) AttachViewModel(ViewModel);
+    }
+
+    private void AttachViewModel(PdfViewerViewModel? model)
+    {
+        if (ReferenceEquals(_attachedViewModel, model)) return;
+        if (_attachedViewModel is not null)
         {
-            ViewModel.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
+            _attachedViewModel.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
         }
+        _attachedViewModel = model;
+        if (model is null) return;
+        var initialPage = model.CurrentPage - 1;
+        model.DpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        model.ScrollToOffsetRequested += OnScrollToOffsetRequested;
+        ReportViewport();
+        // Fitting the new document and hiding the empty-document panels can
+        // change the viewport twice. Restore its requested page after layout,
+        // rather than leaving the first page scrolled into its middle.
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (IsLoaded && ReferenceEquals(_attachedViewModel, model)) model.ScrollToPage(initialPage);
+        }));
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -71,6 +93,7 @@ public partial class PdfViewerControl : UserControl
 
     private void OnScrollToOffsetRequested(object? sender, double offset)
     {
+        if (!ReferenceEquals(sender, _attachedViewModel)) return;
         ScrollViewer?.ScrollToVerticalOffset(offset);
     }
 

@@ -98,6 +98,22 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
     public IRelayCommand DuplicateCommand => new RelayCommand(Duplicate);
     public IRelayCommand DeleteCommand => new RelayCommand(Delete);
     public IRelayCommand InsertBlankCommand => new RelayCommand(InsertBlank);
+    public IRelayCommand MoveUpCommand => new RelayCommand(() => MoveAdjacent(-1), () => AdjacentTarget(-1) is not null);
+    public IRelayCommand MoveDownCommand => new RelayCommand(() => MoveAdjacent(1), () => AdjacentTarget(1) is not null);
+
+    private int? AdjacentTarget(int direction)
+    {
+        var ids = SelectedIds();
+        if (_pages is null || ids.Count != 1) return null;
+        var index = Items.ToList().FindIndex(item => item.Id == ids[0]);
+        var target = index + direction;
+        return index >= 0 && target >= 0 && target < Items.Count ? target : null;
+    }
+
+    private void MoveAdjacent(int direction)
+    {
+        if (AdjacentTarget(direction) is { } target) MoveSelectionTo(target);
+    }
 
     /// <summary>Ids selecionados, na ordem em que aparecem no painel.</summary>
     private IReadOnlyList<int> SelectedIds()

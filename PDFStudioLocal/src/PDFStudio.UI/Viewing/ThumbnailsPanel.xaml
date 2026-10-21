@@ -60,12 +60,21 @@
                 <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
                 <Setter Property="ContextMenu">
                     <Setter.Value>
-                        <ContextMenu>
+                        <ContextMenu Opened="OnPageMenuOpened">
                             <MenuItem Header="Girar 90° horário"
                                       Command="{Binding PlacementTarget.Tag.RotateClockwiseCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <MenuItem Header="Girar 90° anti-horário"
                                       Command="{Binding PlacementTarget.Tag.RotateCounterClockwiseCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <Separator />
+                            <MenuItem Header="Mover página para cima"
+                                      ToolTip="Selecione uma página para movê-la uma posição acima."
+                                      Command="{Binding PlacementTarget.Tag.MoveUpCommand,
+                                                RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Mover página para baixo"
+                                      ToolTip="Selecione uma página para movê-la uma posição abaixo."
+                                      Command="{Binding PlacementTarget.Tag.MoveDownCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <Separator />
                             <MenuItem Header="Duplicar página"
