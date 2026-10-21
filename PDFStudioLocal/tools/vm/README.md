@@ -99,3 +99,30 @@ Os fluxos visuais do produto são verificados separadamente, com cópias do corp
 A conta e senha do XML são exclusivas da VM descartável e não devem ser usadas
 em nenhum sistema com dados reais. O Windows de avaliação e os binários das
 ferramentas não devem ser incluídos no pacote de distribuição do PDF Studio.
+
+## Diagnóstico da VM
+
+`read-guest-ntfs.py` lê arquivos específicos de uma VM BIOS/MBR pausada por
+uma exportação NBD local explicitamente marcada `writable:false`. O cliente
+implementa somente leitura e desconexão; recusa exportações graváveis, arquivos
+acima de 64 MiB, caminhos absolutos e substituição da pasta de saída. Pausar
+antes de exportar e sempre remover a exportação, parar o servidor NBD e retomar
+a VM em um bloco `finally`. Consultar `query-block` para obter o node-name
+atual; ele muda entre processos. Usar porta local livre. Não exportar discos
+físicos nem dados pessoais.
+
+As bibliotecas Dissect usadas aqui são exclusivas do laboratório e não podem
+ser incorporadas ao PDFStudio. A licença AGPL do leitor NTFS/registro não é
+autorização para acrescentar dependências AGPL ao produto.
+
+`prepare-repair.py <nova-imagem-fat>` prepara somente um ajuste de timeout de
+serviços para o Windows descartável já instalado. Exige o identificador do lab
+nos logs, salva SYSTEM antes da alteração, carrega/descarrega o hive offline
+e reinicia. Não contém instalação ou particionamento. Usar um snapshot completo
+antes e iniciar com `start-lab.ps1 ... -Resume -RepairBoot -AnswerFile
+<nova-imagem-fat>`. O DVD é tentado somente no primeiro boot. Confirmar a
+execução lendo `C:\PDFStudioLab\repair-timeout.log`; mídia preparada não prova
+reparo bem-sucedido. O ajuste não faz parte dos requisitos do PDFStudio.
+
+O relógio por instruções (`icount`) foi tentado e abandonado neste host:
+travou o emulador durante o boot. Não usá-lo para restaurar os snapshots normais.

@@ -70,6 +70,8 @@ dependências do aplicativo nem entram no ZIP ou instalador:
 | pycdlib | 1.14.0 | LGPLv2 | Preparar mídias somente de leitura para o laboratório |
 | pyfatfs | 1.1.0 | MIT | Criar a mídia FAT removível com o roteiro de instalação do Windows |
 | fs / appdirs / six / setuptools | 2.4.16 / 1.4.4 / 1.17.0 / 80.9.0 | MIT | Dependências isoladas da preparação FAT; setuptools fixado abaixo de 81 para compatibilidade com pkg_resources |
+| dissect.ntfs / dissect.cstruct / dissect.util | 3.16 / 4.7 / 3.24 | AGPL-3.0-or-later / Apache-2.0 / Apache-2.0 | Inspeção somente de leitura dos logs NTFS da VM pausada; ferramentas isoladas do laboratório, sem importação, cópia ou distribuição no núcleo/aplicativo |
+| dissect.regf / python-evtx / hexdump | 3.14 / 0.8.1 / 3.3 | AGPL-3.0-or-later / Apache-2.0 / domínio público | Leitura de cópias de hives/eventos da VM descartável; apenas laboratório, fora do produto e do publish |
 | LibreOffice | 26.8.1 | MPL-2.0 | Instalação administrativa isolada para testar a integração opcional; SHA-256 oficial conferido; 15 testes direcionados passaram |
 | Windows 11 Enterprise LTSC Evaluation | 26100.1742 | Termos de avaliação da Microsoft | Sistema convidado do laboratório, obtido no Evaluation Center; não redistribuir com o produto |
 

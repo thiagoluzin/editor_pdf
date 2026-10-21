@@ -9,6 +9,7 @@ param(
     [string]$QemuDirectory,
     [ValidateRange(1024,65535)][int]$QmpPort = 44441,
     [ValidateRange(1,4)][int]$CpuCount = 1,
+    [switch]$RepairBoot,
     [string]$VmName = 'PDFStudio-1.0.4-offline-lab'
 )
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,10 @@ if (-not (Test-Path -LiteralPath $disk) -or ($Firmware -eq 'uefi' -and -not (Tes
     throw 'Missing existing VM disk or firmware'
 }
 $boot = if ($Resume) { 'order=c,strict=on' } else { 'order=c,once=d' }
+if ($RepairBoot) {
+    if (-not $Resume -or $CheckpointTag) { throw 'Repair boot requires an existing disk and no RAM checkpoint' }
+    $boot = 'order=c,once=d,strict=on'
+}
 $acceleration = if ($CpuCount -gt 1) { 'tcg,thread=multi' } else { 'tcg,thread=single' }
 # Every drive is backed by a lab file. There are no physical disks, shared folders
 # or network cards. The unattended disk wipe can only reach windows.qcow2.
@@ -52,6 +57,7 @@ $arguments = @(
     '-cpu', 'max',
     '-smp', "$CpuCount,sockets=1,cores=$CpuCount,threads=1",
     '-m', '4096',
+    '-rtc', 'base=localtime',
     '-drive', "file=`"$disk`",format=qcow2,if=ide",
     '-drive', "file=`"$windows`",media=cdrom,readonly=on,if=ide,index=2",
     '-drive', "file=`"$seed`",media=cdrom,readonly=on,if=ide,index=3",
@@ -76,6 +82,6 @@ if ($CheckpointTag) {
 # This is the interactive guest console used for the requested visual QA.
 $process = Start-Process "$qemu\qemu-system-x86_64.exe" -ArgumentList $arguments `
     -PassThru -RedirectStandardError "$lab\qemu-stderr.log"
-@{ pid=$process.Id; disk=$disk; network='none'; accelerator='tcg'; cpu_count=$CpuCount; qmp_port=$QmpPort; iso=$windows; qemu=$qemu; name=$VmName; firmware=$Firmware; seed=$SeedFile; answer=$AnswerFile; started=(Get-Date).ToString('o') } |
+@{ pid=$process.Id; disk=$disk; network='none'; accelerator='tcg'; cpu_count=$CpuCount; repair_boot=[bool]$RepairBoot; qmp_port=$QmpPort; iso=$windows; qemu=$qemu; name=$VmName; firmware=$Firmware; seed=$SeedFile; answer=$AnswerFile; started=(Get-Date).ToString('o') } |
     ConvertTo-Json | Set-Content "$lab\vm-process.json"
 Write-Output "VM process: $($process.Id)"

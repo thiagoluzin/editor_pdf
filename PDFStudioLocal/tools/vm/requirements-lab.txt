@@ -4,3 +4,9 @@ fs==2.4.16
 appdirs==1.4.4
 six==1.17.0
 setuptools==80.9.0
+dissect.ntfs==3.16
+dissect.cstruct==4.7
+dissect.util==3.24
+dissect.regf==3.14
+python-evtx==0.8.1
+hexdump==3.3

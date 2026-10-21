@@ -306,3 +306,36 @@ O ajuste é do roteiro do laboratório, sem mudança no instalador da revisão 4
 Às 03:00, `latest` do Windows 10 foi novamente confirmado com essa mídia,
 disco já instalado e 788 MiB de RAM no início posterior. A VM continuou em
 execução; às 03:05 chegou à configuração inicial (“Just a moment”).
+
+### Diagnóstico da configuração inicial — 21/10, 04:20
+
+A instalação dos arquivos do Windows terminou, mas a configuração OOBE ainda
+não terminou. Às 03:32 apareceu “Why did my PC restart?”. A tentativa pelo
+botão Next voltou à configuração e reiniciou novamente. **Nenhum teste do
+aplicativo foi executado no convidado; a 1.0.4 continua pendente de aprovação.**
+
+A inspeção somente de leitura do NTFS pela exportação NBD local da VM pausada
+confirmou que a conta descartável Lab existe. Os eventos registram o serviço
+State Repository travado na inicialização, AppXSvc com dependência falhando
+e outros serviços excedendo o limite de 30 segundos. Há também avisos de
+repetição de I/O e timeout de ativação de CloudExperienceHost. Evidências em
+`windows10-lab/oobe-inspection-4` e `oobe-inspection-7`; isso aponta falhas da
+preparação do sistema em TCG, sem demonstrar defeito do PDFStudio.
+
+A experiência com relógio por instruções (`icount`) travou o QEMU tanto com
+uma quanto com duas CPUs. Ela foi abandonada e removida do launcher. O
+snapshot normal `oobe-normal-clock` foi restaurado. Um novo snapshot completo
+`before-service-repair` foi confirmado às 04:17, antes de qualquer reparo.
+
+Foi preparada uma mídia FAT separada, `answer-repair-timeout.img`, cujo
+unattend contém **somente RunSynchronous do WinPE**, sem DiskConfiguration
+nem ImageInstall. O roteiro exige o identificador do laboratório nos logs,
+preserva uma cópia do hive SYSTEM e amplia ServicesPipeTimeout para 120 s,
+depois descarrega o hive e reinicia. Nenhum SDK, driver adicional ou software
+do produto é instalado por esse reparo. A execução ainda precisa ser
+confirmada pelo log no disco. A alteração de timeout é restrita ao convidado;
+o host e o pacote da revisão 4 permanecem preservados.
+
+Referência do timeout: [Microsoft KB 922918](https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/service-not-start-events-7000-7011-time-out-error).
+O artigo trata de Windows Server; a aplicação ao laboratório cliente emulado
+é uma tentativa de diagnóstico, não uma correção já comprovada.
