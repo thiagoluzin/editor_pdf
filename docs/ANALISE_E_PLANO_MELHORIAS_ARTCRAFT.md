@@ -8,6 +8,88 @@ O editor tem uma base funcional relevante: renderização, análise, edição de
 
 Este plano incorpora [possiveis melhorias.md](<D:/editor_pdf/possiveis melhorias.md>) e corrige seu diagnóstico à luz do código atual. As fases abaixo são trabalho proposto; esta análise não implementa os recursos nem certifica a aplicação instalada.
 
+### Refinamento de implementação — 21/10/2026
+
+O usuário confirmou a ordem: concluir a entrega 1.0.4 e depois implementar
+sessão, desfazer e recuperação. O fechamento atual está em
+[FECHAMENTO_1.0.4_2026-10-20.md](../SESSOES/FECHAMENTO_1.0.4_2026-10-20.md).
+Os pontos a seguir refinam as fases antigas; ainda não foram implementados.
+
+A [arquitetura publicada do PdfCraft](https://github.com/storytold/pdfcraft/blob/main/docs/architecture.md)
+centraliza documentos e histórico na fachada do motor e mantém estados
+anteriores compartilhando dados imutáveis. O PDFStudio deve aproveitar esses
+princípios preservando seus projetos .NET/WPF e o salvamento transacional
+existente. Não copiar diretamente o modelo de objetos Rust nem seus comandos.
+
+**Sessão e histórico após salvar.** A sessão lógica terá um único histórico e
+será proprietária das revisões de trabalho. Cada revisão mantém seu PDF fonte
+imutável, modelos analisados, sequência de páginas, estado OCR e recursos
+privados. Cada entrada do histórico identifica a revisão cujos modelos seus
+comandos modificam. Salvar continua reabrindo/analisando o PDF publicado para
+obter offsets válidos e objetos independentes nas páginas duplicadas. A revisão
+anterior permanece enquanto houver comandos que a referenciem. Undo/Redo
+ativa a revisão correspondente antes de executar o comando.
+
+O histórico recebe identificadores de estado antes/depois e um checkpoint de
+salvamento. Marcar como salvo não apaga Redo. Coalescência não atravessa esse
+checkpoint nem revisões diferentes. Undo/Redo só movimenta a entrada depois
+de a operação retornar com sucesso. O arquivo lógico de destino, seu último
+hash publicado e a revisão salva permanecem separados do cursor do histórico:
+desfazer conteúdo após Salvar Como não volta a apontar para o nome anterior.
+
+Salvar depois de desfazer tudo pode exigir restaurar bytes da revisão anterior
+mesmo sem patches de texto/imagem. Deve respeitar o hash esperado do destino.
+Uma falha ao reabrir após publicação continua usando o contrato de retry atual;
+o retry não repete a gravação. O limite de histórico também deve considerar
+bytes/revisões retidos, com aviso explícito ao aparar entradas antigas. A
+revisão ativa e a última salva ficam protegidas da limpeza.
+
+**OCR e recursos.** Aplicar uma decisão e substituir o reconhecimento passam
+pela pilha global, com mementos dos registros imutáveis de ScannedEditStore.
+Não guardar bitmaps em cada comando. Aplicar promove a prévia já aprovada sem
+executá-la novamente. Undo/Redo restaura decisões, imagem e texto pesquisável
+e invalida prévias assíncronas antigas. O botão do painel usa o mesmo histórico.
+Imagens e fontes escolhidas externamente precisam ser copiadas e verificadas
+no espaço privado da sessão, para sobreviver à remoção do arquivo de origem.
+
+**Recuperação.** Preferir checkpoints do estado editável a conectar diretamente
+o journal antigo. O journal atual não contém Undo/Redo completos e a pilha
+limitada pode ter descartado o prefixo necessário ao replay. O checkpoint
+versionado guarda a fonte imutável com SHA-256, modificações por identidade de
+objeto, inserções, PageSequence, registros OCR, recursos e rascunho textual.
+Não serializar objetos WPF ou referências nativas. Arquivos grandes são blobs
+deduplicados; os metadados só são publicados atomicamente após persistência
+dos blobs, mantendo a geração anterior válida.
+
+A recuperação prepara uma sessão candidata, verifica schema, hashes, limites,
+identidades e caminhos e só então a ativa. Nunca escreve automaticamente no
+PDF original. Um hash externo diferente exige preservar o trabalho como cópia.
+Um lock exclusivo por sessão evita confundir outra janela ativa com um crash.
+No startup, oferecer Recuperar, Depois e Descartar com efeitos claros; Depois
+preserva os arquivos. Não guardar senhas de PDF. Dados descriptografados exigem
+armazenamento privado protegido, sem telemetria ou acesso de rede.
+
+Após reiniciar, o conteúdo recuperado pode começar com histórico vazio, mas
+continua marcado como não salvo até uma publicação confirmada. O checkpoint
+deve guardar o estado atual depois de Undo, sem ressuscitar comandos desfeitos.
+Falhas de persistência precisam aparecer na interface sem destruir a sessão.
+
+| Cenário de aceitação | Resultado exigido |
+|---|---|
+| Editar A/B, salvar, desfazer B, salvar A, refazer B | Redo continua disponível; salvamento e reabertura correspondem |
+| Salvar Como e desfazer conteúdo | Destino novo permanece; somente o conteúdo muda |
+| Duplicar página, salvar, editar somente a cópia, desfazer/refazer | Objetos independentes e ordem coerente entre revisões |
+| OCR, decisão de região e edição textual intercalados | Um único Ctrl+Z/Ctrl+Y, com imagem e texto juntos |
+| Falha de Undo/Redo ou de reabertura após publicar | Entrada e estado recuperáveis; retry não regrava |
+| Apagar a imagem/font externa depois de inseri-la | Undo/Redo, salvar e recuperar usam o recurso privado |
+| Encerrar processo após edição, Undo e rascunho | Recupera o último checkpoint confirmado sem reintroduzir a edição desfeita |
+| Checkpoint interrompido, corrompido ou de versão desconhecida | Usa a geração válida ou preserva dados e informa a falha |
+| Duas janelas e arquivo original alterado externamente | Não toma a sessão ativa nem sobrescreve o arquivo externo |
+
+Encerrar um processo prova recuperação de crash do processo; não prova
+resistência a perda de energia. A validação final precisa distinguir esses
+limites e medir o intervalo real desde o último checkpoint confirmado.
+
 ## O que significa o editor funcionar
 
 Para uma versão utilizável no dia a dia, o usuário deve abrir um PDF suportado, saber o que pode editar, alterar texto ou imagem, ver o resultado, desfazer, salvar e reabrir sem perda de conteúdo. Ao falhar uma operação, a sessão deve continuar utilizável. Ao encerrar inesperadamente, deve ser possível recuperar as alterações que já foram persistidas no workspace.
