@@ -282,3 +282,16 @@ troca de fixture: disco e 3,98 GiB de RAM em `latest`, mídia `seed-final-r4-v2.
 O processo continuou normalmente e, às 02:23, a interface mostrava **98%**.
 `vm-process.json` identifica a mídia atual; `checkpoint.json` identifica a mídia
 exata da captura. Um próximo snapshot deve registrar a mídia v3 já inserida.
+
+Antes do primeiro login, a mídia passou a `seed-final-r4-evidence.iso`, com o
+mesmo pacote e fixture normalizado. O roteiro acrescenta coleta opcional dos
+logs/PDFs sintéticos pela porta serial, após inserir `collect-evidence.iso`
+**somente depois do QA automatizado e visual**. O receptor
+`tools/vm/receive-evidence.py` verifica integridade e caminhos antes de extrair.
+Um round-trip sintético passou; um ZIP com travessia de diretórios foi recusado
+antes de criar saída. A API ZIP foi exercitada no Windows PowerShell 5.1.
+Isso é preparação de evidências, não execução aprovada do convidado.
+
+Às 02:35, a VM iniciou o Windows pelo disco após concluir arquivos, recursos
+e atualizações da mídia. A porta serial ainda estava vazia; o roteiro do
+aplicativo só começa no primeiro login. O Windows 11 permanece pausado.

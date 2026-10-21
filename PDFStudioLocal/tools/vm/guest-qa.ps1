@@ -155,6 +155,46 @@ public static class LabNativeLoader {
     }
     Report 'AUTOMATED-QA-PASSED' 'Ready for manual UI checks'
     Start-Process $exe -ArgumentList "$lab\sample-02-texto-3paginas.pdf"
+    # Export lab evidence after visual QA, without a guest network adapter or
+    # shared host folder. The operator inserts a read-only marker CD when ready.
+    $collectionDeadline = (Get-Date).AddMinutes(45)
+    while (-not (Test-Path (Join-Path $SeedRoot 'COLLECT-NOW.txt'))) {
+        if ((Get-Date) -gt $collectionDeadline) { return }
+        Start-Sleep -Seconds 3
+    }
+    Add-Type -AssemblyName System.IO.Compression
+    $archivePath = Join-Path $lab ('evidence-' + [Guid]::NewGuid().ToString('N') + '.zip')
+    $archiveStream = [IO.File]::Open($archivePath, [IO.FileMode]::CreateNew)
+    $archive = New-Object IO.Compression.ZipArchive($archiveStream, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $files = @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in @('.log','.jsonl','.json','.pdf') } |
+            ForEach-Object { @{file=$_.FullName;entry=('lab/' + $_.Name)} })
+        $logRoot = Join-Path $env:LOCALAPPDATA 'PDFStudioLocal\logs'
+        if (Test-Path $logRoot) {
+            $files += @(Get-ChildItem $logRoot -File -Recurse | ForEach-Object {
+                @{file=$_.FullName;entry=('app-logs/' + $_.FullName.Substring($logRoot.Length).TrimStart('\').Replace('\','/'))}
+            })
+        }
+        foreach ($item in $files) {
+            $inputStream = [IO.File]::Open($item.file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            try {
+                if ($inputStream.Length -gt 64MB) { throw 'Lab evidence file exceeds 64 MiB' }
+                $entry = $archive.CreateEntry($item.entry, [IO.Compression.CompressionLevel]::Optimal)
+                $outputStream = $entry.Open()
+                try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+            } finally { $inputStream.Dispose() }
+        }
+    } finally { $archive.Dispose(); $archiveStream.Dispose() }
+    $archiveHash = (Get-FileHash $archivePath).Hash
+    $bytes = [IO.File]::ReadAllBytes($archivePath)
+    $serial.WriteLine((@{transfer='begin';bytes=$bytes.Length;sha256=$archiveHash} | ConvertTo-Json -Compress))
+    $chunkIndex = 0
+    for ($offset = 0; $offset -lt $bytes.Length; $offset += 3072) {
+        $count = [Math]::Min(3072, $bytes.Length - $offset)
+        $serial.WriteLine((@{transfer='chunk';index=$chunkIndex;data=[Convert]::ToBase64String($bytes,$offset,$count)} | ConvertTo-Json -Compress))
+        $chunkIndex++
+    }
+    $serial.WriteLine((@{transfer='end';chunks=$chunkIndex;sha256=$archiveHash} | ConvertTo-Json -Compress))
 } catch {
     Report 'QA-FAILED' ($_ | Out-String)
     exit 1

@@ -68,6 +68,21 @@ O mesmo resultado JSON é transmitido para `<lab>/guest-serial.log`.
 Somente `AUTOMATED-QA-PASSED` confirma a conclusão do roteiro; a existência da
 VM, da mídia ou dos scripts não confirma aprovação.
 
+Após esse resultado e os ensaios visuais, o roteiro aguarda até 45 minutos
+por `COLLECT-NOW.txt` no CD de QA. Preparar um CD pequeno com
+`receive-evidence.py marker <lab>/collect-evidence.iso`; somente ao terminar
+o ensaio visual, inseri-lo em `ide3-cd0` via `blockdev-change-medium` do QMP.
+Não trocar o CD do Windows (`ide2-cd0`) nem retirar o instalador durante QA.
+O convidado compacta logs do Inno/aplicativo e PDFs sintéticos do laboratório,
+e envia o ZIP em blocos pela porta serial já existente. Nenhum agente de
+convidado, adaptador de rede ou pasta compartilhada é necessário.
+
+Executar `receive-evidence.py receive <lab>/guest-serial.log <saida-nova>`
+depois de `transfer=end`. O receptor valida ordem, tamanho, SHA-256, CRC,
+limites e caminhos antes de extrair, e recusa substituir uma saída existente.
+Não imprimir o conteúdo base64 do log. Esse arquivo pode ser maior após a
+coleta; consultar somente os metadados JSON dos registros de transferência.
+
 `qmp.py query-status` inspeciona o estado do emulador. `qmp.py query-blockstats`
 fornece estatísticas dos discos. `qmp.py system_powerdown` pede desligamento
 normal do convidado. Não encerrar à força durante instalação ou gravação.
