@@ -339,3 +339,27 @@ o host e o pacote da revisão 4 permanecem preservados.
 Referência do timeout: [Microsoft KB 922918](https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/service-not-start-events-7000-7011-time-out-error).
 O artigo trata de Windows Server; a aplicação ao laboratório cliente emulado
 é uma tentativa de diagnóstico, não uma correção já comprovada.
+
+Às 04:29, foi concluído no host o ensaio pendente de **abertura visual com
+senha correta** na revisão 4. O diálogo foi preenchido via acessibilidade
+SetValue e o botão Abrir exibiu o documento de uma página, título “Amostra 01
+- uma pagina” e rodapé Página 1/1. A dificuldade anterior era o foco do helper
+durante digitação, e não uma falha demonstrada do aplicativo. Evidências:
+`tests/manual-ui-protected-revisao4.json` e `ui-profile-revisao4/logs`. O processo
+foi encerrado normalmente pela janela, sem modificar o fixture. Este ensaio
+no host não substitui o gate de instalação limpa.
+
+O primeiro boot do reparo retornou sem alterar o hive. A inspeção do `boot.wim`
+original confirmou que **findstr.exe não está no WinPE da mídia**, embora reg
+e wpeutil estejam presentes. O roteiro agora usa explicitamente o findstr do
+Windows instalado e agrupa o laço de ControlSet com parênteses. Nova mídia
+`answer-repair-timeout-v3.img`; snapshot completo `before-service-repair-v3`
+confirmado às 04:33. A execução do reparo continua sujeita à confirmação do log.
+
+Para iniciar o DVD sem perder a confirmação de cinco segundos entre chamadas
+de ferramenta, foi criada uma cópia da ISO Windows 10 removendo somente
+`/boot/bootfix.bin`. A ISO original permanece preservada. Cópia BIOS noprompt:
+`downloads/windows10-ltsc-eval-bios-noprompt.iso`, 4.898.580.480 bytes, SHA-256
+`662D194212044BD86795AB104604C571A7C04E0C987AE6DACF56E854F1CD33B3`.
+As mídias de reparo não contêm ImageInstall nem DiskConfiguration e o launcher
+retorna ao disco no próximo boot. O laboratório continua sem adaptador de rede.

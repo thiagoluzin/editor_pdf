@@ -30,12 +30,16 @@ wpeutil reboot
 exit /b
 :repair
 set "labos=%~1"
-findstr /c:"PDFSTUDIO-LAB" "%labos%\Windows\Panther\UnattendGC\setupact.log" >nul || exit /b 10
+rem Stock Setup WinPE has no findstr.exe; use the installed OS binary.
+"%labos%\Windows\System32\findstr.exe" /c:"PDFSTUDIO-LAB" "%labos%\Windows\Panther\UnattendGC\setupact.log" >nul || exit /b 10
 if not exist "%labos%\PDFStudioLab" mkdir "%labos%\PDFStudioLab"
-if exist "%labos%\PDFStudioLab\SYSTEM.before-timeout" exit /b 11
-copy /b "%labos%\Windows\System32\config\SYSTEM" "%labos%\PDFStudioLab\SYSTEM.before-timeout" >nul || exit /b 12
+if not exist "%labos%\PDFStudioLab\SYSTEM.before-timeout" copy /b "%labos%\Windows\System32\config\SYSTEM" "%labos%\PDFStudioLab\SYSTEM.before-timeout" >nul
+if not exist "%labos%\PDFStudioLab\SYSTEM.before-timeout" exit /b 12
 reg load HKLM\PDFLABREPAIR "%labos%\Windows\System32\config\SYSTEM" >"%labos%\PDFStudioLab\repair-timeout.log" 2>&1 || exit /b 13
-for %%s in (ControlSet001 ControlSet002) do reg query HKLM\PDFLABREPAIR\%%s\Control >nul 2>&1 && reg add HKLM\PDFLABREPAIR\%%s\Control /v ServicesPipeTimeout /t REG_DWORD /d 120000 /f >>"%labos%\PDFStudioLab\repair-timeout.log" 2>&1
+for %%s in (ControlSet001 ControlSet002) do (
+    reg query HKLM\PDFLABREPAIR\%%s\Control >nul 2>&1
+    if not errorlevel 1 reg add HKLM\PDFLABREPAIR\%%s\Control /v ServicesPipeTimeout /t REG_DWORD /d 120000 /f >>"%labos%\PDFStudioLab\repair-timeout.log" 2>&1
+)
 reg unload HKLM\PDFLABREPAIR >>"%labos%\PDFStudioLab\repair-timeout.log" 2>&1
 exit /b
 '''.replace('\n', '\r\n')
