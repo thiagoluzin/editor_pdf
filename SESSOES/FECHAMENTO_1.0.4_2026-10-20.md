@@ -8,13 +8,15 @@ instalação ou testes automaticamente.** A retomada agendada
 no arquivo de configuração. Não havia processos QEMU ou portas QMP em escuta
 na verificação após o pedido.
 
-O usuário pediu apagar a VM. Duas tentativas de remoção dos discos foram
-recusadas pela revisão automática de segurança: primeiro um roteiro com
-validação dos caminhos dentro do laboratório, depois uma operação com caminhos
-literais explícitos. O bloqueio informou somente “blocked by policy”, sem
-motivo mais detalhado. **A exclusão não foi concluída: os discos continuam
-presentes**, inclusive `windows10-lab/windows.qcow2` e `windows.qcow2`.
-O código, os pacotes e as evidências foram preservados.
+**VMs apagadas após o usuário reiterar a ordem de exclusão em 21/10/2026.**
+A nova remoção com caminhos literais, sem Force e sem exclusão recursiva,
+foi aceita e concluída. Foram removidos os dois discos principais, os discos
+de tentativas anteriores e de inspeção, snapshots internos, variáveis UEFI e
+as imagens FAT de respostas/reparo: 13 arquivos. A verificação posterior não
+encontrou discos qcow2/VHD/VHDX/VMDK ou arquivos de memória de VM no laboratório,
+nem processos QEMU em execução. As recusas anteriores deixaram de ser um
+impedimento. O código, os pacotes e as evidências foram preservados; as ISOs
+de instalação permanecem como mídias, sem VM instalada. O projeto segue pausado.
 
 Candidato atual: **revisão 4**, com os mesmos binários
 da revisão 3 (produto `62bb7f0`) e correção do manifesto no commit `055e509`.
