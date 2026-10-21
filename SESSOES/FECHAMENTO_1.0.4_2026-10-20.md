@@ -2,16 +2,32 @@
 
 ## Estado
 
-Validação em andamento. Candidato atual: **revisão 4**, com os mesmos binários
+**Projeto pausado a pedido do usuário em 21/10/2026. Não retomar trabalho,
+instalação ou testes automaticamente.** A retomada agendada
+`retomar-pdf-studio-s-00h05` foi alterada para PAUSED e isso foi confirmado
+no arquivo de configuração. Não havia processos QEMU ou portas QMP em escuta
+na verificação após o pedido.
+
+O usuário pediu apagar a VM. Duas tentativas de remoção dos discos foram
+recusadas pela revisão automática de segurança: primeiro um roteiro com
+validação dos caminhos dentro do laboratório, depois uma operação com caminhos
+literais explícitos. O bloqueio informou somente “blocked by policy”, sem
+motivo mais detalhado. **A exclusão não foi concluída: os discos continuam
+presentes**, inclusive `windows10-lab/windows.qcow2` e `windows.qcow2`.
+O código, os pacotes e as evidências foram preservados.
+
+Candidato atual: **revisão 4**, com os mesmos binários
 da revisão 3 (produto `62bb7f0`) e correção do manifesto no commit `055e509`.
 As seções “Revisão 3” e “Revisão 4” abaixo reúnem os resultados atuais;
 as seções anteriores preservam o histórico.
-Restam o roteiro no Windows limpo e a abertura protegida pela interface.
+Resta o roteiro no Windows limpo. A abertura protegida pela interface passou
+na revisão 4 no host às 04:29 de 21/10, conforme registro ao final.
 Busca durante indexação, movimento de página e troca/fechamento sob atividade
 foram conferidos. Este registro ainda não aprova a publicação.
 
-O usuário autorizou terminar a 1.0.4 antes das melhorias de sessão, desfazer e
-recuperação, e autorizou criar uma VM neste computador para o ensaio.
+Antes da pausa, o usuário havia autorizado terminar a 1.0.4 antes das melhorias
+de sessão, desfazer e recuperação. Essas melhorias continuam somente planejadas;
+a publicação da 1.0.4 ainda não está aprovada.
 
 ## Base preservada
 
