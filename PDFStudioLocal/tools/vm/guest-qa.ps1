@@ -40,6 +40,12 @@ function Wait-AppWindow($process) {
     } while ((Get-Date) -lt $deadline)
     throw 'Application did not create a window within five minutes'
 }
+function Assert-CurrentRevision([string]$stage) {
+    foreach ($entry in @($expected | Where-Object { $_.path -match '^PDFStudio\.[^\\]+\.dll$' })) {
+        Assert ((Get-FileHash (Join-Path $app $entry.path)).Hash -eq $entry.sha256) 'current-revision-file-integrity' @{stage=$stage;file=$entry.path}
+    }
+    Report 'current-revision-version' @{stage=$stage;version=(Get-Item $exe).VersionInfo.FileVersion}
+}
 try {
     Report 'environment' (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,OSArchitecture)
     Assert (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'standard-user-token' $identity.Name
@@ -108,10 +114,12 @@ public static class LabNativeLoader {
         Report 'previous-installer-sha256' (Get-FileHash $previous).Hash
         $setup = Start-Process $previous -ArgumentList "$arguments /LOG=$lab\install-previous.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'previous-version-install' $setup.ExitCode
-        Report 'previous-app-version' (Get-Item $exe).VersionInfo.FileVersion
+        $previousVersion = (Get-Item $exe).VersionInfo.FileVersion
+        Assert ($previousVersion.StartsWith('1.0.3')) 'previous-app-version' $previousVersion
     }
     $setup = Start-Process $installer -ArgumentList "$arguments /LOG=$lab\install-upgrade.log" -WindowStyle Hidden -PassThru -Wait
     Assert ($setup.ExitCode -eq 0) 'reinstall' $setup.ExitCode
+    Assert-CurrentRevision 'upgrade'
     Assert ((Get-FileHash $document).Hash -eq $originalHash) 'reinstall-preserves-document' $originalHash
     if (Test-Path $previous) {
         $uninstall = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$lab\rollback-uninstall.log" -PassThru -Wait
@@ -119,6 +127,7 @@ public static class LabNativeLoader {
         Assert ($uninstall.ExitCode -eq 0) 'rollback-uninstall' $uninstall.ExitCode
         $setup = Start-Process $previous -ArgumentList "$arguments /LOG=$lab\install-rollback.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'rollback-install' $setup.ExitCode
+        Assert ((Get-Item $exe).VersionInfo.FileVersion.StartsWith('1.0.3')) 'rollback-version' (Get-Item $exe).VersionInfo.FileVersion
         Assert ((Get-FileHash $document).Hash -eq $originalHash) 'rollback-preserves-document' $originalHash
         $process = Start-Process $exe -PassThru
         Wait-AppWindow $process
@@ -128,6 +137,7 @@ public static class LabNativeLoader {
         if (-not $process.WaitForExit(90000)) { throw 'Previous application failed to close normally' }
         $setup = Start-Process $installer -ArgumentList "$arguments /LOG=$lab\install-restore-current.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'restore-current-version' $setup.ExitCode
+        Assert-CurrentRevision 'restore-current'
     }
     # Guest-only entry points keep visual QA independent of clipboard support
     # in the VM console. These are lab shortcuts, not installer output.

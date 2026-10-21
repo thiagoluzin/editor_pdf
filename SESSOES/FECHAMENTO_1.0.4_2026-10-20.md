@@ -266,3 +266,19 @@ roteiro de QA e scan sintético do ensaio visual.
 O Windows 11 continua pausado. Não confundir progresso da instalação do
 sistema operacional com aprovação do aplicativo; aguardar o roteiro no
 convidado e os ensaios visuais restantes.
+
+Atualização do laboratório: o Windows 10 usa agora `seed-final-r4-v3.iso`.
+O instalador e manifesto continuam os mesmos da revisão 4. O roteiro verifica
+também os hashes das 16 DLLs PDFStudio depois da atualização e da restauração
+da versão corrente, e exige versão 1.0.3 na instalação anterior e no retorno.
+O script passou no parser do **Windows PowerShell 5.1**, usado pelo convidado.
+O scan visual incluído é `ui/scan-normalizado.pdf` do ensaio de 11/10: RGB,
+1273×1800, sem cadeia ASCII85+Flate. A variante `scan-texto.pdf` com essa cadeia
+foi substituída antes do primeiro login, para usar o fixture já normalizado.
+Isso não modifica o programa nem os documentos do corpus.
+
+Snapshot mais recente do Windows 10 confirmado às 02:13, antes dessa última
+troca de fixture: disco e 3,98 GiB de RAM em `latest`, mídia `seed-final-r4-v2.iso`.
+O processo continuou normalmente e, às 02:23, a interface mostrava **98%**.
+`vm-process.json` identifica a mídia atual; `checkpoint.json` identifica a mídia
+exata da captura. Um próximo snapshot deve registrar a mídia v3 já inserida.
