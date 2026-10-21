@@ -2,8 +2,13 @@
 
 ## Estado
 
-Validação em andamento. Este registro não substitui a aprovação pendente do
-Windows limpo nem declara concluídos os fluxos manuais.
+Validação em andamento. Candidato atual: **revisão 4**, com os mesmos binários
+da revisão 3 (produto `62bb7f0`) e correção do manifesto no commit `055e509`.
+As seções “Revisão 3” e “Revisão 4” abaixo reúnem os resultados atuais;
+as seções anteriores preservam o histórico.
+Restam o roteiro no Windows limpo e a abertura protegida pela interface.
+Busca durante indexação, movimento de página e troca/fechamento sob atividade
+foram conferidos. Este registro ainda não aprova a publicação.
 
 O usuário autorizou terminar a 1.0.4 antes das melhorias de sessão, desfazer e
 recuperação, e autorizou criar uma VM neste computador para o ensaio.
@@ -155,6 +160,20 @@ de aplicação aprovados**, sem falhas, pulos, avisos ou erros de compilação.
 O LibreOffice isolado foi fornecido para executar também os testes de Office.
 Registro: `artifacts/fechamento-1.0.4-20261020/verify-publish-revisao3.log`.
 
+Os **88 testes de aplicação** passaram também numa cópia isolada dos testes
+com as **16 DLLs PDFStudio do pacote publicado**, incluindo o App.dll com RID.
+Hashes correspondentes em `tests/published-assembly-hashes.json`, resultado
+em `tests/published-assemblies-root-fixed.log` e TRX de mesmo nome. A primeira
+tentativa isolada ficou fora de `PDFStudioLocal`, impedindo os fixtures de
+encontrar a solução, corpus e dependências: 76 falhas de preparação, 12 passes.
+Foi preservada em `tests/published-assemblies.log`; reposicionar a cópia sob
+`PDFStudioLocal/artifacts` resolveu sem modificar produto ou testes.
+
+O manifesto do publish valida 511 arquivos; a distribuição exclui PDB e LIB,
+restando 493 arquivos, incluindo o próprio manifesto. Todos os SHA-256 do
+manifesto foram recalculados, e o ZIP passou CRC e comparação de entradas.
+Evidência: `tests/revisao3-integrity.json`.
+
 A auditoria de imports PE encontrou dependências do ONNX Runtime que não
 estavam na raiz do aplicativo: `msvcp140.dll`, `msvcp140_1.dll`,
 `vcruntime140.dll` e `vcruntime140_1.dll`. O publish agora copia os mesmos
@@ -170,6 +189,9 @@ como no instalador. SHA-256:
 `37702327582BC12E54BD8CEF22F4B6573A19D4BDCC3C1B08B038E2C9D5C70F4B`.
 Mídia de QA `seed-final-r3.iso`, com manifesto de **493 arquivos** e sem
 Autounattend duplicado, reinserida na VM existente.
+Depois foi substituída por `seed-final-r3-visual.iso`, mantendo o mesmo
+instalador e manifesto e acrescentando um scan sintético e atalhos de ensaio
+após o QA. A cópia usada no Windows 10 fica dentro de `windows10-lab/`.
 
 Ensaios visuais executados na revisão 2, sobre os mesmos fluxos de edição:
 
@@ -195,6 +217,14 @@ igual ao valor EN-US x64 do documento oficial
 [Windows 10 Evaluation Hash Values](https://download.microsoft.com/download/c/1/1/c11d2ca5-967c-45c0-bc7d-2d9ca3f1fe07/Windows10Enterprise22H2HashValues.pdf).
 Imagem e documento de hashes estão em `downloads/`; configuração e resultados
 da segunda VM ficam em `windows10-lab/`.
+Às 01:44 de 21/10, a interface confirmou “Installing Windows”, cópia de
+arquivos concluída e preparação de arquivos em 0%, com escrita no qcow2.
+O snapshot `winpe-loaded` foi gravado antes dessa etapa e confirmado pelo QMP.
+Às 01:47, ambas as VMs tiveram o snapshot persistente `latest` confirmado.
+O Windows 11 ficou **pausado** nesse snapshot, para concentrar recursos na
+instalação do Windows 10; este continuou em execução. Não iniciar uma terceira
+instalação nem recriar os discos. Consultar `vm-process.json` e `checkpoint.json`
+de cada laboratório antes de retomá-los.
 
 A aprovação da entrega continua pendente do ensaio real no Windows limpo e
 da senha do PDF protegido. Não iniciar as melhorias de sessão antes de fechar
@@ -206,3 +236,33 @@ na terceira miniatura exibiu de fato “Página 3 de 3”. Cancelar a abertura
 protegida preservou o documento anterior. A ferramenta também perde o foco
 ao enviar uma tecla ao PasswordBox modal; a senha continua pendente na VM,
 sem atribuir a limitação de automação a um defeito do aplicativo.
+
+### Revisão 4 — manifesto da distribuição
+
+Foi detectado que o manifesto interno da revisão 3 ainda listava PDB e LIB,
+apesar de esses arquivos não serem distribuídos pelo instalador e pelo ZIP.
+O publish foi corrigido para gerar o manifesto somente dos arquivos de runtime.
+A revisão 3 continua preservada; o candidato corrente é
+`package/PDFStudioLocal-1.0.4-win-x64-revisao4`.
+
+A revisão 4 foi copiada da 3 e teve **somente `manifest-sha256.json` alterado**.
+Os outros **511 arquivos têm SHA-256 idêntico**, incluindo as 16 DLLs
+PDFStudio já exercitadas pelos 88 testes do pacote publicado. Não houve nova
+compilação de código nem alteração de bibliotecas/modelos. Evidência:
+`tests/revisao4-only-manifest-change.json`.
+
+O manifesto agora tem **492 entradas**, correspondentes exatamente aos arquivos
+da distribuição além dele próprio; instalador e ZIP contêm **493 arquivos**.
+O instalador Inno foi recompilado a partir dessa árvore, sem alterar AppId ou
+versão. A mídia `seed-final-r4.iso` foi inserida nas duas VMs, com o mesmo
+roteiro de QA e scan sintético do ensaio visual.
+
+- Instalador: `installer-revisao4/PDFStudioLocal-Setup.exe`, SHA-256
+  `989ED2D8951837CBF74F7E7DD3818934198165E22B6276BC539733D2A2D102FC`.
+- ZIP portátil: `PDFStudioLocal-1.0.4-win-x64-revisao4.zip`, SHA-256
+  `87506DACCB8FA0A0B157F10316236B53670783E6D1F742F76F6DF98544A49351`.
+
+Às 02:01 de 21/10, o Windows 10 mostrou preparação de arquivos em **44%**.
+O Windows 11 continua pausado. Não confundir progresso da instalação do
+sistema operacional com aprovação do aplicativo; aguardar o roteiro no
+convidado e os ensaios visuais restantes.

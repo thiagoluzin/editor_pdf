@@ -11,6 +11,7 @@ parser.add_argument("--package", type=Path, required=True)
 parser.add_argument("--installer", type=Path, required=True)
 parser.add_argument("--previous-installer", type=Path)
 parser.add_argument("--corpus", type=Path, required=True)
+parser.add_argument("--ocr-fixture", type=Path, help="Synthetic scanned PDF for guest visual QA")
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--progress", action="store_true")
 parser.add_argument("--omit-answer", action="store_true", help="Use an independent removable answer image")
@@ -50,6 +51,8 @@ if args.previous_installer:
     add_file("previous.exe", args.previous_installer)
 for fixture in sorted(args.corpus.glob("sample-*.pdf")):
     add_bytes(fixture.name, fixture.read_bytes())
+if args.ocr_fixture:
+    add_bytes("scan-qa.pdf", args.ocr_fixture.read_bytes())
 temporary = args.output.with_suffix(args.output.suffix + ".partial")
 if temporary.exists():
     raise SystemExit(f"Partial media already exists: {temporary}")

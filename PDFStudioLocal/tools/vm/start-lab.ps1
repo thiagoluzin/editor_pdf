@@ -43,7 +43,7 @@ if (-not (Test-Path -LiteralPath $disk) -or ($Firmware -eq 'uefi' -and -not (Tes
 }
 $boot = if ($Resume) { 'order=c,strict=on' } else { 'order=c,once=d' }
 $acceleration = if ($CpuCount -gt 1) { 'tcg,thread=multi' } else { 'tcg,thread=single' }
-# Every drive is a file inside this lab. There are no physical disks, shared folders
+# Every drive is backed by a lab file. There are no physical disks, shared folders
 # or network cards. The unattended disk wipe can only reach windows.qcow2.
 $arguments = @(
     '-name', $VmName,

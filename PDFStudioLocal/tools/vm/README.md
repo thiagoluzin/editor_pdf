@@ -40,6 +40,10 @@ com `prepare-answer.py <lab>/answer-v7.img --bios`; criar a mídia de QA com
 apenas um Autounattend, na mídia removível. O modo UEFI exige a variante do XML
 sem `--bios`. O script recusa substituir imagens existentes.
 
+`prepare-lab.py --ocr-fixture <scan-sintetico.pdf>` também inclui `scan-qa.pdf`.
+Após o QA automatizado, atalhos exclusivos do laboratório permitem abrir o
+scan e o PDF protegido pela interface, sem depender do clipboard do console.
+
 `start-lab.ps1 -LabDirectory <lab> -SeedFile <arquivo-iso> -AnswerFile <arquivo-img>`
 inicia uma instalação nova; com `-Resume`, inicia pelo disco existente. Nunca
 usar uma nova instalação para retomar uma VM pausada.

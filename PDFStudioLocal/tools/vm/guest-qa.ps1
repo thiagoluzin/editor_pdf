@@ -129,6 +129,20 @@ public static class LabNativeLoader {
         $setup = Start-Process $installer -ArgumentList "$arguments /LOG=$lab\install-restore-current.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'restore-current-version' $setup.ExitCode
     }
+    # Guest-only entry points keep visual QA independent of clipboard support
+    # in the VM console. These are lab shortcuts, not installer output.
+    foreach ($sample in @(
+        @{name='Ensaio PDF protegido';file='sample-04-protegido.pdf'},
+        @{name='Ensaio OCR';file='scan-qa.pdf'}
+    )) {
+        $fixture = Join-Path $lab $sample.file
+        if (Test-Path $fixture) {
+            $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) ($sample.name + '.lnk')))
+            $shortcut.TargetPath = $exe
+            $shortcut.Arguments = '"' + $fixture + '"'
+            $shortcut.Save()
+        }
+    }
     Report 'AUTOMATED-QA-PASSED' 'Ready for manual UI checks'
     Start-Process $exe -ArgumentList "$lab\sample-02-texto-3paginas.pdf"
 } catch {
