@@ -11,7 +11,10 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
     $rule = New-Object Security.AccessControl.FileSystemAccessRule($identity.Name, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
     $acl.SetAccessRule($rule)
     Set-Acl $lab $acl
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -SeedRoot `"$SeedRoot`""
+    # Native command-line parsing consumes a trailing backslash before a quote
+    # ("E:\" becomes E:"). A dot keeps the quoted drive root intact.
+    $taskSeedRoot = $SeedRoot.TrimEnd('\') + '\.'
+    $action = New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -SeedRoot `"$taskSeedRoot`""
     $user = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName 'PDFStudioOfflineQA' -Action $action -Principal $user -Force | Out-Null
     Start-ScheduledTask -TaskName 'PDFStudioOfflineQA'

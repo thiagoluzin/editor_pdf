@@ -295,3 +295,14 @@ Isso é preparação de evidências, não execução aprovada do convidado.
 Às 02:35, a VM iniciou o Windows pelo disco após concluir arquivos, recursos
 e atualizações da mídia. A porta serial ainda estava vazia; o roteiro do
 aplicativo só começa no primeiro login. O Windows 11 permanece pausado.
+
+O laboratório Windows 10 usa agora `seed-final-r4-taskfix.iso`. Um ensaio real
+de passagem de argumentos para Windows PowerShell 5.1 encontrou que a raiz
+citada `"E:\"` chega ao processo como `E:"`. A ação da tarefa passa `E:\.`
+e usa o caminho absoluto do PowerShell, preservando a raiz do DVD. Os códigos
+de caracteres antes/depois constam de `tests/task-argument-root.json`.
+O ajuste é do roteiro do laboratório, sem mudança no instalador da revisão 4.
+
+Às 03:00, `latest` do Windows 10 foi novamente confirmado com essa mídia,
+disco já instalado e 788 MiB de RAM no início posterior. A VM continuou em
+execução; às 03:05 chegou à configuração inicial (“Just a moment”).
