@@ -38,7 +38,10 @@ foreach ($runtime in $VcRuntimeFiles) {
 foreach ($forbidden in @('logs','workspace','cache','publication-recovery','preferences.json')) {
     if (Test-Path -LiteralPath (Join-Path $Out $forbidden)) { throw "Unexpected user data in candidate: $forbidden" }
 }
-Get-ChildItem -LiteralPath $Out -File -Recurse | ForEach-Object {
+# Match the runtime files distributed by Inno and the portable ZIP. Developer
+# symbols and static libraries may exist in the publish tree but are excluded
+# from both distributions, so their absence must not invalidate the manifest.
+Get-ChildItem -LiteralPath $Out -File -Recurse | Where-Object { $_.Extension -notin @('.pdb', '.lib') } | ForEach-Object {
     [pscustomobject]@{ Path = [IO.Path]::GetRelativePath($Out, $_.FullName); Bytes = $_.Length;
         SHA256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Out 'manifest-sha256.json') -Encoding utf8
