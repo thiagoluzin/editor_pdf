@@ -26,6 +26,32 @@ rastrear os ajustes; `seed-v4.iso` é a revisão usada no segundo ensaio TCG.
 particiona o disco zero do convidado. Somente o script de partida, que conecta
 um arquivo qcow2 isolado, deve consumir essa mídia.
 
+## Configuração revisada em 21/10
+
+O modo padrão agora é BIOS, um CPU emulado e disco qcow2. O teste com firmware
+UEFI gravável travou no primeiro snapshot; essa configuração não foi aprovada.
+O modo BIOS gravou `bios-boot`, encerrou o QEMU e restaurou o mesmo estado com
+`-Resume -CheckpointTag bios-boot`. Esse teste confirma a retomada persistente;
+a aprovação do Windows e do produto é registrada separadamente.
+
+Instalar as bibliotecas isoladas com `requirements-lab.txt`. Criar a mídia FAT
+com `prepare-answer.py <lab>/answer-v7.img --bios`; criar a mídia de QA com
+`prepare-lab.py ... --omit-answer --output <lab>/seed-<revisao>.iso`. Assim há
+apenas um Autounattend, na mídia removível. O modo UEFI exige a variante do XML
+sem `--bios`. O script recusa substituir imagens existentes.
+
+`start-lab.ps1 -LabDirectory <lab> -SeedFile <arquivo-iso> -AnswerFile <arquivo-img>`
+inicia uma instalação nova; com `-Resume`, inicia pelo disco existente. Nunca
+usar uma nova instalação para retomar uma VM pausada.
+
+`checkpoint.py <lab> --tag latest` pausa brevemente, grava disco e memória
+juntos, confirma a presença do snapshot e continua a execução. Com `--pause`,
+mantém a VM pausada após gravar. `checkpoint.json` registra a confirmação.
+Para restaurar após fechar o processo, usar `start-lab.ps1 ... -Resume
+-CheckpointTag latest` com as mesmas mídias e configuração da captura.
+**QMP stop sozinho apenas pausa em memória: não permite recuperar o estado
+após encerrar o processo.** Não confundir stop com checkpoint.
+
 ## Verificação
 
 O primeiro login copia `guest-qa.ps1` para `C:\PDFStudioLab` e o agenda com token
@@ -41,6 +67,14 @@ VM, da mídia ou dos scripts não confirma aprovação.
 `qmp.py query-status` inspeciona o estado do emulador. `qmp.py query-blockstats`
 fornece estatísticas dos discos. `qmp.py system_powerdown` pede desligamento
 normal do convidado. Não encerrar à força durante instalação ou gravação.
+
+Para outro laboratório independente, `start-lab.ps1` aceita `-IsoFile`,
+`-QemuDirectory`, `-QmpPort`, `-CpuCount` e `-VmName`. Usar diretório, disco e
+porta exclusivos. Exemplo da alternativa Windows 10: `-QmpPort 44442
+-CpuCount 2 -VmName PDFStudio-1.0.4-win10-offline-lab`. Não mudar a configuração
+da VM existente para iniciar outra instalação. Consultar essa instância com
+`qmp.py query-status --port 44442`; `checkpoint.py` lê a porta gravada em
+`vm-process.json`. Restaurar snapshots com o mesmo número de CPUs e mídias.
 
 Os fluxos visuais do produto são verificados separadamente, com cópias do corpus.
 A conta e senha do XML são exclusivas da VM descartável e não devem ser usadas

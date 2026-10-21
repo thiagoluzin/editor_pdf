@@ -30,6 +30,16 @@ function Assert([bool]$condition, [string]$name, $detail) {
     if (-not $condition) { throw "$name failed: $detail" }
     Report $name $detail
 }
+function Wait-AppWindow($process) {
+    $deadline = (Get-Date).AddMinutes(5)
+    do {
+        Start-Sleep -Seconds 2
+        $process.Refresh()
+        if ($process.HasExited) { throw "Application exited before opening a window: $($process.ExitCode)" }
+        if ($process.MainWindowHandle -ne 0) { return }
+    } while ((Get-Date) -lt $deadline)
+    throw 'Application did not create a window within five minutes'
+}
 try {
     Report 'environment' (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,OSArchitecture)
     Assert (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'standard-user-token' $identity.Name
@@ -38,14 +48,36 @@ try {
     Assert ($adapters.Count -eq 0) 'offline' 'No virtual network adapter attached'
     $installer = Join-Path $SeedRoot 'setup.exe'
     Report 'installer-sha256' (Get-FileHash $installer -Algorithm SHA256).Hash
-    $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=desktopicon /LOG=$lab\install.log"
-    $setup = Start-Process $installer -ArgumentList $arguments -PassThru -Wait
+    $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=desktopicon'
+    $setup = Start-Process $installer -ArgumentList "$arguments /LOG=$lab\install-clean.log" -WindowStyle Hidden -PassThru -Wait
     Assert ($setup.ExitCode -eq 0) 'install' $setup.ExitCode
     $app = Join-Path $env:LOCALAPPDATA 'Programs\PDFStudioLocal'
     $expected = Get-Content (Join-Path $SeedRoot 'manifest.json') -Raw | ConvertFrom-Json
     foreach ($file in $expected) {
         $installed = Join-Path $app $file.path
         Assert ((Test-Path $installed) -and ((Get-FileHash $installed -Algorithm SHA256).Hash -eq $file.sha256)) 'file-integrity' $file.path
+    }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LabNativeLoader {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll", CharSet=CharSet.Ansi, ExactSpelling=true)]
+    public static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [DllImport("kernel32.dll")]
+    public static extern bool FreeLibrary(IntPtr module);
+}
+'@
+    foreach ($relative in @('onnxruntime.dll','OpenCvSharpExtern.dll','libSkiaSharp.dll','native\pdfium\pdfium.dll')) {
+        $module = [LabNativeLoader]::LoadLibraryEx((Join-Path $app $relative), [IntPtr]::Zero, 0x900)
+        $loadError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        Assert ($module -ne [IntPtr]::Zero) 'native-library-load' @{file=$relative;error=$loadError}
+        try {
+            if ($relative -eq 'onnxruntime.dll') {
+                Assert ([LabNativeLoader]::GetProcAddress($module,'OrtGetApiBase') -ne [IntPtr]::Zero) 'onnx-api-present' $true
+            }
+        } finally { [void][LabNativeLoader]::FreeLibrary($module) }
     }
     $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'PDFStudioLocal.lnk'
     $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'PDFStudioLocal\PDFStudioLocal.lnk'
@@ -56,12 +88,12 @@ try {
     Report 'app-version' (Get-Item $exe).VersionInfo.FileVersion
     Copy-Item (Join-Path $SeedRoot '*.pdf') $lab
     $process = Start-Process $exe -PassThru
-    Start-Sleep -Seconds 30
+    Wait-AppWindow $process
     $process.Refresh()
     Assert (-not $process.HasExited) 'app-starts' $process.Id
     Assert ($process.MainWindowHandle -ne 0) 'app-window' $process.MainWindowTitle
     [void]$process.CloseMainWindow()
-    if (-not $process.WaitForExit(30000)) { throw 'Application failed to close normally' }
+    if (-not $process.WaitForExit(90000)) { throw 'Application failed to close normally' }
     $document = Join-Path $app 'documento-do-usuario.pdf'
     Copy-Item "$lab\sample-01-texto-1pagina.pdf" $document
     $originalHash = (Get-FileHash $document).Hash
@@ -74,27 +106,27 @@ try {
     $previous = Join-Path $SeedRoot 'previous.exe'
     if (Test-Path $previous) {
         Report 'previous-installer-sha256' (Get-FileHash $previous).Hash
-        $setup = Start-Process $previous -ArgumentList $arguments -PassThru -Wait
+        $setup = Start-Process $previous -ArgumentList "$arguments /LOG=$lab\install-previous.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'previous-version-install' $setup.ExitCode
         Report 'previous-app-version' (Get-Item $exe).VersionInfo.FileVersion
     }
-    $setup = Start-Process $installer -ArgumentList $arguments -PassThru -Wait
+    $setup = Start-Process $installer -ArgumentList "$arguments /LOG=$lab\install-upgrade.log" -WindowStyle Hidden -PassThru -Wait
     Assert ($setup.ExitCode -eq 0) 'reinstall' $setup.ExitCode
     Assert ((Get-FileHash $document).Hash -eq $originalHash) 'reinstall-preserves-document' $originalHash
     if (Test-Path $previous) {
         $uninstall = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$lab\rollback-uninstall.log" -PassThru -Wait
         Start-Sleep -Seconds 5
         Assert ($uninstall.ExitCode -eq 0) 'rollback-uninstall' $uninstall.ExitCode
-        $setup = Start-Process $previous -ArgumentList $arguments -PassThru -Wait
+        $setup = Start-Process $previous -ArgumentList "$arguments /LOG=$lab\install-rollback.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'rollback-install' $setup.ExitCode
         Assert ((Get-FileHash $document).Hash -eq $originalHash) 'rollback-preserves-document' $originalHash
         $process = Start-Process $exe -PassThru
-        Start-Sleep -Seconds 30
+        Wait-AppWindow $process
         $process.Refresh()
         Assert (-not $process.HasExited -and $process.MainWindowHandle -ne 0) 'rollback-app-starts' (Get-Item $exe).VersionInfo.FileVersion
         [void]$process.CloseMainWindow()
-        if (-not $process.WaitForExit(30000)) { throw 'Previous application failed to close normally' }
-        $setup = Start-Process $installer -ArgumentList $arguments -PassThru -Wait
+        if (-not $process.WaitForExit(90000)) { throw 'Previous application failed to close normally' }
+        $setup = Start-Process $installer -ArgumentList "$arguments /LOG=$lab\install-restore-current.log" -WindowStyle Hidden -PassThru -Wait
         Assert ($setup.ExitCode -eq 0) 'restore-current-version' $setup.ExitCode
     }
     Report 'AUTOMATED-QA-PASSED' 'Ready for manual UI checks'

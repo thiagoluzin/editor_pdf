@@ -79,3 +79,130 @@ virtuais e 4 GiB de RAM.
 No ensaio visual preliminar no host, a automação perdeu o foco de uma janela
 modal de senha WPF. Isso não foi classificado como defeito do produto nem como
 teste aprovado.
+
+## Ponto de retomada
+
+O segundo processo da VM responde ao QMP, mas a janela foi minimizada durante
+o trabalho. A ferramenta de UI retorna `window is minimized` ao observar e
+`user input was detected in this window` ao tentar restaurar, impedindo a
+inspeção do console. Foi solicitado ao usuário restaurar a janela QEMU pela
+barra de tarefas. Não usar outra ferramenta para contornar essa proteção.
+
+Na última inspeção, o DVD havia fornecido aproximadamente 525 MiB e ainda não
+havia escrita no qcow2. Portanto, não há evidência de Windows instalado nem de
+execução do roteiro de QA. O processo continua ativo; consultar `vm-process.json`
+e `qmp.py query-status` antes de iniciar outra instância.
+
+### Retomada noturna autorizada
+
+Em 20/10, foi possível restaurar o console e confirmar visualmente a instalação
+do Windows em 11%, com escrita no disco virtual. O usuário informou que estava
+usando a máquina e depois pediu trabalho somente de madrugada, iniciando às
+00:05. A interação visual foi interrompida e a VM foi pausada via QMP `stop`;
+`query-status` confirmou `paused`, `running: false`.
+
+Foi criada a automação de retomada única `retomar-pdf-studio-s-00h05`, para
+21/10/2026 às 00:05, America/Sao_Paulo. Retomar o processo existente com
+`python PDFStudioLocal/tools/vm/qmp.py cont`, após conferir sua identidade e
+estado. Não reiniciar a instalação nem criar outra VM. A conclusão da 1.0.4
+continua precedendo as melhorias de sessão, desfazer e recuperação.
+
+### Execução de 21/10 e revisão do candidato
+
+Às 00:05, o processo anterior já não existia e o QMP recusava conexão. A imagem
+qcow2 passou na verificação estrutural, mas a partição EFI estava vazia. Uma
+cópia VHD de inspeção foi criada sem modificar o disco original. O usuário
+autorizou explicitamente refazer a instalação e continuar sem novas consultas.
+
+O primeiro ensaio de snapshot com firmware UEFI em qcow2 travou. A configuração
+BIOS, com um CPU emulado e disco qcow2, gravou o snapshot `bios-boot` (439 MiB de
+memória). O QEMU foi encerrado normalmente e reaberto com `-loadvm bios-boot`;
+o estado voltou a `running` e a tela de carregamento do Windows reapareceu.
+Isso prova a persistência de disco e memória, não a instalação do Windows.
+Registro em `artifacts/fechamento-1.0.4-20261020/checkpoint.json`.
+
+O roteiro de instalação está também numa imagem FAT removível independente.
+No modo BIOS, a variante do XML usa uma partição NTFS primária ativa. A mídia
+de QA foi ejetada temporariamente para evitar conflito entre dois arquivos
+Autounattend; será reinserida com o instalador e manifesto atualizados.
+
+O ensaio de interface do candidato congelado revelou um bloqueador: clicar na
+terceira miniatura mudava o contador, mas mantinha a primeira página na tela.
+O controle conectava a navegação somente em Loaded, antes de existir documento.
+Foi corrigida a conexão em DataContextChanged e a desconexão da sessão anterior.
+O teste com janela WPF real falhou antes da correção e passou depois, incluindo
+a troca de documento. Logs `viewer-before-fix.log`, `viewer-after-fix.log` e TRX.
+
+Foram adicionadas ações de mover uma página para cima/baixo no menu das
+miniaturas, reutilizando MovePageCommand e Undo. Quatro testes direcionados de
+interface passaram (navegação, troca, movimento nos dois sentidos e menu
+existente). O arraste pela ferramenta de UI não foi considerado aprovado.
+
+Está sendo gerado um novo candidato 1.0.4 em diretório `package/...-revisao2`.
+Os hashes e binários registrados acima continuam identificando o candidato
+anterior; não representam a revisão com a correção de navegação.
+
+### Revisão 3 — validação e empacotamento
+
+O candidato atual está em `package/PDFStudioLocal-1.0.4-win-x64-revisao3`,
+separado dos candidatos anteriores preservados. Além da conexão do viewer,
+restaura a página inicial após o layout terminar: abrir outro PDF não pode
+deixá-lo rolado até o meio da primeira página. O teste WPF cobre posição
+inicial, navegação, troca e eventos atrasados do documento anterior.
+
+`verify.ps1 -IncludePublish` concluiu com **1.498 testes unitários e 88 testes
+de aplicação aprovados**, sem falhas, pulos, avisos ou erros de compilação.
+O LibreOffice isolado foi fornecido para executar também os testes de Office.
+Registro: `artifacts/fechamento-1.0.4-20261020/verify-publish-revisao3.log`.
+
+A auditoria de imports PE encontrou dependências do ONNX Runtime que não
+estavam na raiz do aplicativo: `msvcp140.dll`, `msvcp140_1.dll`,
+`vcruntime140.dll` e `vcruntime140_1.dll`. O publish agora copia os mesmos
+redistribuíveis Microsoft já presentes no bundle qpdf, sem modificar os
+arquivos. Hashes iguais, versão 14.51.36247.0 e assinaturas válidas constam
+em `tests/app-local-runtime-audit.json`. A mídia final inclui teste de carga
+das bibliotecas nativas no Windows sem SDK; esse teste ainda precisa rodar.
+
+Instalador da revisão 3: `installer-revisao3/PDFStudioLocal-Setup.exe`.
+SHA-256: `D6F26F9D75EB0977709707DBBFE9713229F1F1B3F4B36D605501C0343E4E394F`.
+ZIP portátil: `PDFStudioLocal-1.0.4-win-x64-revisao3.zip`, excluindo PDB e LIB
+como no instalador. SHA-256:
+`37702327582BC12E54BD8CEF22F4B6573A19D4BDCC3C1B08B038E2C9D5C70F4B`.
+Mídia de QA `seed-final-r3.iso`, com manifesto de **493 arquivos** e sem
+Autounattend duplicado, reinserida na VM existente.
+
+Ensaios visuais executados na revisão 2, sobre os mesmos fluxos de edição:
+
+- Mover página pelo menu: ordem 1,3,2; Ctrl+Z restaura; Ctrl+Y reaplica.
+  Salvar como gerou PDF estruturalmente válido (`qpdf --check`), com ordem
+  1,3,2 confirmada por conteúdo, preservando o hash do original.
+  Evidência: `tests/manual-ui-move.json`.
+- Buscar `agulha` durante indexação: resultado e destaques apareceram sem
+  esperar terminar a classificação. Limite de 5.000 resultados respeitado.
+- Trocar documento durante indexação de 5.000 páginas: o PDF de uma página
+  assumiu o viewer, sem progresso antigo reaparecer. Evidência:
+  `tests/manual-ui-search-switch.json`.
+- Fechar durante indexação: processo terminou no prazo e registrou parada
+  normal do host. O observador não disponibilizou código de saída; não
+  inferir zero. Evidência: `tests/manual-ui-close.json`.
+
+O Windows 11 permanece no carregamento do Setup em TCG. Foi iniciado outro
+laboratório isolado para Windows 10 Enterprise LTSC 2021, sistema suportado
+pelo aplicativo, com dois CPUs emulados e QMP na porta 44442. A VM Windows 11
+continua preservada na porta 44441. A imagem do Windows 10 veio do CDN oficial
+Microsoft; SHA-256 `E4AB2E3535BE5748252A8D5D57539A6E59BE8D6726345EE10E7AFD2CB89FEFB5`,
+igual ao valor EN-US x64 do documento oficial
+[Windows 10 Evaluation Hash Values](https://download.microsoft.com/download/c/1/1/c11d2ca5-967c-45c0-bc7d-2d9ca3f1fe07/Windows10Enterprise22H2HashValues.pdf).
+Imagem e documento de hashes estão em `downloads/`; configuração e resultados
+da segunda VM ficam em `windows10-lab/`.
+
+A aprovação da entrega continua pendente do ensaio real no Windows limpo e
+da senha do PDF protegido. Não iniciar as melhorias de sessão antes de fechar
+esses critérios. Os registros acima de tentativas anteriores são históricos;
+esta seção identifica o candidato e os testes atuais.
+
+Na conferência visual da revisão 3, a primeira página abriu no topo e clicar
+na terceira miniatura exibiu de fato “Página 3 de 3”. Cancelar a abertura
+protegida preservou o documento anterior. A ferramenta também perde o foco
+ao enviar uma tecla ao PasswordBox modal; a senha continua pendente na VM,
+sem atribuir a limitação de automação a um defeito do aplicativo.

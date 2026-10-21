@@ -6,8 +6,10 @@ import socket
 parser = argparse.ArgumentParser()
 parser.add_argument("command")
 parser.add_argument("--arguments", default="{}")
+parser.add_argument("--timeout", type=int, default=30)
+parser.add_argument("--port", type=int, default=44441)
 args = parser.parse_args()
-with socket.create_connection(("127.0.0.1", 44441), timeout=30) as connection:
+with socket.create_connection(("127.0.0.1", args.port), timeout=args.timeout) as connection:
     stream = connection.makefile("rwb", buffering=0)
     stream.readline()
     for request_id, (command, arguments) in enumerate([
