@@ -63,6 +63,7 @@
              ScrollViewer.VerticalScrollBarVisibility="Auto"
              ScrollViewer.ScrollChanged="OnScrollChanged"
              HorizontalContentAlignment="Center"
+             Padding="0,14"
              Background="Transparent"
              BorderThickness="0"
              Focusable="True"

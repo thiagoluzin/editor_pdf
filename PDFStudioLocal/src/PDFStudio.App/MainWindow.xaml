@@ -29,45 +29,174 @@
     </Window.InputBindings>
 
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
         <Style x:Key="AcrobatHeaderButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="#EAEAEA" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="12,6" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#3D3E44" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ModernToolButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ShellForegroundBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#201473E6" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.42" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ModernModeToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ShellForegroundBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="Margin" Value="2,0" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#201473E6" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1473E6" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0D66D0" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.42" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CompactInspectorTabStyle" TargetType="TabItem">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ShellSecondaryTextBrush}" />
+            <Setter Property="Padding" Value="7,6" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderThickness="0,0,0,2" BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#1473E6" />
+                                <Setter Property="Foreground" Value="#1473E6" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#12000000" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="AcrobatRailButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource ShellForegroundBrush}" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Height" Value="42" />
+            <Setter Property="Height" Value="40" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style x:Key="AcrobatRightToolButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource ShellSurfaceBrush}" />
+            <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource ShellForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ShellBorderBrush}" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,9" />
+            <Setter Property="Padding" Value="12,9" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#181473E6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="AcrobatCardButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="{DynamicResource ShellSurfaceBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource ShellForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ShellBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="Padding" Value="16,14" />
             <Setter Property="Margin" Value="6" />
-            <Setter Property="Width" Value="210" />
-            <Setter Property="Height" Value="88" />
+            <Setter Property="Width" Value="228" />
+            <Setter Property="Height" Value="92" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#1473E6" />
+                                <Setter TargetName="Bd" Property="Background" Value="#0A1473E6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
@@ -257,74 +386,91 @@
             <TextBlock Text="{Binding FaixaAssinatura}" FontWeight="SemiBold" Foreground="#6B5200" HorizontalAlignment="Center" />
         </Border>
 
-        <!-- Barra Contextual Secundária Acrobat Pro DC (Ações Rápidas, Navegação, Zoom, Edição, Comentários e Busca) -->
+        <!-- Barra Contextual Secundária Moderna (Acrobat Pro DC + PDFCraft) -->
         <Border DockPanel.Dock="Top"
-                Background="{DynamicResource ShellBackgroundBrush}"
+                Background="{DynamicResource ShellSurfaceBrush}"
                 BorderBrush="{DynamicResource ShellBorderBrush}"
-                BorderThickness="0,0,0,1">
-            <ToolBarTray IsLocked="True" Background="{DynamicResource ShellBackgroundBrush}">
-                <ToolBar Background="{DynamicResource ShellBackgroundBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
-                    <Button Content="Abrir" Command="{Binding OpenCommand}" Padding="7,3" ToolTip="Abrir PDF (Ctrl+O)" />
-                    <Button Content="Salvar" Command="{Binding SaveCommand}" Padding="7,3" FontWeight="SemiBold" ToolTip="Salvar alterações (Ctrl+S)" />
-                    <Button Content="Imprimir" Command="{Binding PrintCommand}" Padding="7,3" ToolTip="Imprimir (Ctrl+P)" />
-                    <Button Content="↶" Command="{Binding UndoCommand}" Padding="6,3" ToolTip="Desfazer (Ctrl+Z)" />
-                    <Button Content="↷" Command="{Binding RedoCommand}" Padding="6,3" ToolTip="Refazer (Ctrl+Y)" />
-                    <Separator />
-                    <Button Content="◀" Command="{Binding PreviousPageCommand}" IsEnabled="{Binding HasDocument}" Padding="5,3" ToolTip="Página anterior" />
-                    <TextBox Width="44" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Margin="2,0"
+                BorderThickness="0,0,0,1"
+                Padding="10,5">
+            <DockPanel LastChildFill="True">
+                <!-- Busca à direita (nunca espremida) -->
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <Border Background="{DynamicResource ShellBackgroundBrush}"
+                            BorderBrush="{DynamicResource ShellBorderBrush}"
+                            BorderThickness="1" CornerRadius="5" Padding="6,2">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="🔎" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" Opacity="0.65" />
+                            <TextBox x:Name="SearchBox" Width="135" BorderThickness="0" Background="Transparent"
+                                     VerticalContentAlignment="Center" FontSize="12"
+                                     IsEnabled="{Binding HasDocument}"
+                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
+                                    <KeyBinding Key="Enter" Modifiers="Shift" Command="{Binding PreviousMatchCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <Button Content="‹" Style="{StaticResource ModernToolButtonStyle}" Padding="5,1" Command="{Binding PreviousMatchCommand}" ToolTip="Ocorrência anterior" />
+                            <Button Content="›" Style="{StaticResource ModernToolButtonStyle}" Padding="5,1" Command="{Binding NextMatchCommand}" ToolTip="Próxima ocorrência" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{Binding MatchSummary}" MinWidth="64" Margin="6,0,0,0" VerticalAlignment="Center"
+                               FontSize="11" Foreground="{DynamicResource ShellSecondaryTextBrush}" />
+                </StackPanel>
+
+                <!-- Ações principais + Navegação + Ferramentas de Edição -->
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Abrir" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OpenCommand}" ToolTip="Abrir PDF (Ctrl+O)" />
+                    <Button Content="Salvar" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding SaveCommand}" FontWeight="SemiBold" ToolTip="Salvar alterações (Ctrl+S)" />
+                    <Button Content="Imprimir" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding PrintCommand}" ToolTip="Imprimir (Ctrl+P)" />
+                    <Button Content="↶" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding UndoCommand}" ToolTip="Desfazer (Ctrl+Z)" FontSize="14" Padding="6,2" />
+                    <Button Content="↷" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding RedoCommand}" ToolTip="Refazer (Ctrl+Y)" FontSize="14" Padding="6,2" />
+                    <Rectangle Width="1" Height="20" Fill="{DynamicResource ShellBorderBrush}" Margin="6,0" />
+
+                    <Button Content="◀" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding PreviousPageCommand}" IsEnabled="{Binding HasDocument}" Padding="5,3" ToolTip="Página anterior" />
+                    <TextBox Width="38" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Margin="2,0" Padding="2,3"
                              IsEnabled="{Binding HasDocument}"
                              Text="{Binding TargetPage, UpdateSourceTrigger=PropertyChanged}">
                         <TextBox.InputBindings>
                             <KeyBinding Key="Enter" Command="{Binding GoToPageCommand}" />
                         </TextBox.InputBindings>
                     </TextBox>
-                    <Button Content="▶" Command="{Binding NextPageCommand}" IsEnabled="{Binding HasDocument}" Padding="5,3" ToolTip="Próxima página" />
-                    <Separator />
-                    <Button Content="-" Command="{Binding ZoomOutCommand}" Width="24" IsEnabled="{Binding HasDocument}" />
-                    <ComboBox Width="70" Margin="2,0" IsEditable="False"
+                    <Button Content="▶" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding NextPageCommand}" IsEnabled="{Binding HasDocument}" Padding="5,3" ToolTip="Próxima página" />
+                    <Rectangle Width="1" Height="20" Fill="{DynamicResource ShellBorderBrush}" Margin="6,0" />
+
+                    <Button Content="−" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding ZoomOutCommand}" Width="24" IsEnabled="{Binding HasDocument}" FontWeight="Bold" />
+                    <Border Background="{DynamicResource ShellBackgroundBrush}" BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="7,3" Margin="2,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ZoomDisplayText}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </Border>
+                    <ComboBox Width="58" Margin="2,0" IsEditable="False" FontSize="11"
                               ItemsSource="{Binding ZoomPresets}"
                               SelectedItem="{Binding SelectedZoomPreset, Mode=TwoWay}"
-                              IsEnabled="{Binding HasDocument}" />
-                    <Button Content="+" Command="{Binding ZoomInCommand}" Width="24" IsEnabled="{Binding HasDocument}" />
-                    <Button Content="Largura" Command="{Binding FitWidthCommand}" IsEnabled="{Binding HasDocument}" Padding="6,3" />
-                    <Button Content="Página" Command="{Binding FitPageCommand}" IsEnabled="{Binding HasDocument}" Padding="6,3" />
-                    <ToggleButton Content="Split" Padding="6,3" IsEnabled="{Binding HasDocument}"
+                              IsEnabled="{Binding HasDocument}" ToolTip="Escolher zoom predefinido" />
+                    <Button Content="+" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding ZoomInCommand}" Width="24" IsEnabled="{Binding HasDocument}" FontWeight="Bold" />
+                    <Button Content="Largura" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding FitWidthCommand}" IsEnabled="{Binding HasDocument}" />
+                    <Button Content="Página" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding FitPageCommand}" IsEnabled="{Binding HasDocument}" />
+                    <ToggleButton Content="Split" Style="{StaticResource ModernModeToggleStyle}" IsEnabled="{Binding HasDocument}"
                                   IsChecked="{Binding IsSplitViewActive, Mode=OneWay}"
                                   Command="{Binding ToggleSplitViewCommand}" ToolTip="Visualização dividida lado a lado" />
-                    <Separator />
-                    <!-- Ferramentas Acrobat Pro DC rápidas (mantendo nomes EditModeToggle, InsertModeToggle, InsertImageModeToggle) -->
-                    <ToggleButton x:Name="EditModeToggle" Content="Editar PDF" Padding="7,3" FontWeight="SemiBold"
+                    <Rectangle Width="1" Height="20" Fill="{DynamicResource ShellBorderBrush}" Margin="6,0" />
+
+                    <!-- Ferramentas primárias de edição (destacadas em azul quando ativas) -->
+                    <ToggleButton x:Name="EditModeToggle" Content="✏ Editar PDF" Style="{StaticResource ModernModeToggleStyle}"
                                   IsEnabled="{Binding HasDocument}"
-                                  IsChecked="{Binding Viewer.IsEditMode, Mode=TwoWay}" />
-                    <ToggleButton x:Name="InsertModeToggle" Content="Inserir texto" Padding="7,3"
+                                  IsChecked="{Binding Viewer.IsEditMode, Mode=TwoWay}"
+                                  ToolTip="Ativar modo de edição de texto e imagens (clique para selecionar, duplo clique ou clique novamente para digitar)" />
+                    <ToggleButton x:Name="InsertModeToggle" Content="T+ Inserir texto" Style="{StaticResource ModernModeToggleStyle}"
                                   IsEnabled="{Binding HasDocument}"
                                   IsChecked="{Binding Viewer.IsInsertMode, Mode=TwoWay}" />
-                    <ToggleButton x:Name="InsertImageModeToggle" Content="Inserir imagem" Padding="7,3"
+                    <ToggleButton x:Name="InsertImageModeToggle" Content="🖼 Imagem" Style="{StaticResource ModernModeToggleStyle}"
                                   IsEnabled="{Binding HasDocument}"
                                   IsChecked="{Binding Viewer.IsImageInsertMode, Mode=TwoWay}" />
-                    <Separator />
-                    <Button Content="🖍 Destacar" Command="{Binding AddHighlightCommand}" Padding="6,3" ToolTip="Destacar seleção / página" />
-                    <Button Content="📝 Nota" Command="{Binding AddStickyNoteCommand}" Padding="6,3" ToolTip="Adicionar Nota Adesiva" />
-                    <Button Content="🔖 Carimbo" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar" Padding="6,3" ToolTip="Abrir painel Comentar, Carimbo, Marca d'Água &amp; Bates" />
-                    <Button Content="📋 Assinar / Form" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" Padding="6,3" ToolTip="Preencher e Assinar / Preparar Formulário (Fase 5)" />
-                    <Button Content="OCR" Command="{Binding OcrPageCommand}" ToolTip="{Binding OcrTooltip}" Padding="6,3" />
-                    <Separator />
-                    <!-- Busca (mantendo SearchBox) -->
-                    <TextBlock Text="Localizar:" Margin="4,0,4,0" VerticalAlignment="Center" />
-                    <TextBox x:Name="SearchBox" Width="150" VerticalContentAlignment="Center"
-                             IsEnabled="{Binding HasDocument}"
-                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
-                        <TextBox.InputBindings>
-                            <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
-                            <KeyBinding Key="Enter" Modifiers="Shift" Command="{Binding PreviousMatchCommand}" />
-                        </TextBox.InputBindings>
-                    </TextBox>
-                    <Button Content="&lt;" Width="22" Command="{Binding PreviousMatchCommand}" />
-                    <Button Content="&gt;" Width="22" Command="{Binding NextMatchCommand}" />
-                    <TextBlock Text="{Binding MatchSummary}" MinWidth="90" Margin="6,0,0,0" VerticalAlignment="Center"
-                               Foreground="{DynamicResource ShellForegroundBrush}" />
-                </ToolBar>
-            </ToolBarTray>
+                    <Button Content="🖍 Destacar" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding AddHighlightCommand}" ToolTip="Destacar seleção / página" />
+                    <Button Content="📝 Nota" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding AddStickyNoteCommand}" ToolTip="Adicionar Nota Adesiva" />
+                    <Button Content="🔖 Carimbo" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar" ToolTip="Comentar, Carimbo, Marca d'Água e Bates" />
+                    <Button Content="✍ Assinar" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" ToolTip="Preencher e Assinar / Formulários" />
+                    <Button Content="OCR" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OcrPageCommand}" ToolTip="{Binding OcrTooltip}" FontWeight="SemiBold" />
+                </WrapPanel>
+            </DockPanel>
         </Border>
 
         <!-- Barra de Status Inferior -->
@@ -464,26 +610,51 @@
                     <viewing:PdfViewerControl DataContext="{Binding SecondaryViewer}" />
                 </Border>
 
-                <!-- Col 5: Right Inspector Unificado (Objeto, Inserir, Diagnóstico, OCR, Comentar & Página) -->
-                <Border Grid.Column="5" Width="320"
+                <!-- Col 5: Right Inspector Unificado (única faixa lateral quando um modo/ferramenta está aberto) -->
+                <Border Grid.Column="5" Width="318"
                         Background="{DynamicResource ShellBackgroundBrush}"
                         BorderBrush="{DynamicResource ShellBorderBrush}"
                         BorderThickness="1,0,0,0"
                         Visibility="{Binding IsRightInspectorVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <TabControl SelectedIndex="{Binding ActiveInspectorTabIndex, Mode=TwoWay}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="{DynamicResource ShellSurfaceBrush}"
+                                BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="0,0,0,1" Padding="10,7">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="✕" Command="{Binding CloseRightInspectorCommand}"
+                                        Style="{StaticResource ModernToolButtonStyle}" Padding="6,2" ToolTip="Fechar painel lateral" />
+                                <TextBlock Text="PROPRIEDADES &amp; FERRAMENTAS" FontWeight="Bold" FontSize="11"
+                                           Foreground="{DynamicResource ShellSecondaryTextBrush}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <TabControl SelectedIndex="{Binding ActiveInspectorTabIndex, Mode=TwoWay}"
+                                    BorderThickness="0" Background="Transparent"
+                                    ItemContainerStyle="{StaticResource CompactInspectorTabStyle}">
+                            <TabControl.Template>
+                                <ControlTemplate TargetType="TabControl">
+                                    <DockPanel>
+                                        <ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                                      Background="{DynamicResource ShellSurfaceBrush}">
+                                            <TabPanel IsItemsHost="True" />
+                                        </ScrollViewer>
+                                        <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="0,1,0,0">
+                                            <ContentPresenter ContentSource="SelectedContent" />
+                                        </Border>
+                                    </DockPanel>
+                                </ControlTemplate>
+                            </TabControl.Template>
                         <TabItem Header="Objeto">
                             <viewing:ObjectInspectorPanel DataContext="{Binding Viewer}" />
                         </TabItem>
                         <TabItem Header="Inserir">
                             <viewing:InsertTextPanel DataContext="{Binding Viewer.Insertion}" />
                         </TabItem>
-                        <TabItem Header="Diagnóstico">
+                        <TabItem Header="Diag.">
                             <viewing:PageDiagnosticsPanel DataContext="{Binding Diagnostics}" />
                         </TabItem>
                         <TabItem Header="OCR">
                             <viewing:ScannedRegionPanel DataContext="{Binding PainelRegioes}" />
                         </TabItem>
-                        <TabItem Header="Comentar &amp; Página">
+                        <TabItem Header="Comentar">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                                 <StackPanel>
                                     <TextBlock Text="ANOTAÇÕES E MARCAÇÕES" FontWeight="Bold" FontSize="11"
@@ -726,15 +897,16 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
-                    </TabControl>
+                        </TabControl>
+                    </DockPanel>
                 </Border>
 
-                <!-- Col 6: Painel Direito Fixo estilo Adobe Acrobat Pro DC (Right-Hand Tools Pane) -->
-                <Border Grid.Column="6" Width="178"
+                <!-- Col 6: Painel Direito Fixo estilo Adobe Acrobat Pro DC (só quando nenhum inspetor está aberto) -->
+                <Border Grid.Column="6" Width="174"
                         Background="{DynamicResource ShellBackgroundBrush}"
                         BorderBrush="{DynamicResource ShellBorderBrush}"
                         BorderThickness="1,0,0,0"
-                        Visibility="{Binding IsDocumentViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        Visibility="{Binding IsRightToolsPaneVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Padding="10,8" BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="0,0,0,1">
                             <DockPanel>
@@ -787,17 +959,26 @@
                     Visibility="{Binding IsHomeViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="36,28">
                     <StackPanel MaxWidth="980">
-                        <DockPanel Margin="0,0,0,18">
-                            <Button DockPanel.Dock="Right" Content="Voltar ao documento"
-                                    Command="{Binding ShowDocumentViewCommand}"
-                                    Visibility="{Binding HasDocument, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                    Background="#1473E6" Foreground="White" BorderThickness="0" Padding="14,7" FontWeight="SemiBold" />
-                            <StackPanel>
-                                <TextBlock Text="Bem-vindo ao PDF Studio Local" FontSize="24" FontWeight="SemiBold" />
-                                <TextBlock Text="Experiência completa estilo Adobe Acrobat Pro DC — 100% local e privada."
-                                           FontSize="13" Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </DockPanel>
+                        <Border Background="{DynamicResource ShellSurfaceBrush}"
+                                BorderBrush="{DynamicResource ShellBorderBrush}"
+                                BorderThickness="1" CornerRadius="10" Padding="24,20" Margin="6,0,6,20">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="📂  Abrir PDF (Ctrl+O)" Command="{Binding OpenCommand}"
+                                            Background="#1473E6" Foreground="White" BorderThickness="0"
+                                            Padding="18,10" FontWeight="Bold" FontSize="13" Cursor="Hand" />
+                                    <Button Content="Voltar ao documento"
+                                            Command="{Binding ShowDocumentViewCommand}"
+                                            Visibility="{Binding HasDocument, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                            Margin="8,0,0,0" Padding="14,10" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="PDF Studio Local" FontSize="24" FontWeight="Bold" />
+                                    <TextBlock Text="Edição nativa de texto e imagens, OCR offline, formulários, assinatura digital e organização completa."
+                                               FontSize="13" Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
 
                         <TextBlock Text="AÇÕES RÁPIDAS" FontWeight="Bold" FontSize="11.5"
                                    Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="6,8,0,6" />
@@ -864,7 +1045,7 @@
                                         <TextBox Text="{Binding CustomIconBadgeText, UpdateSourceTrigger=PropertyChanged}"
                                                  Width="64" MaxLength="4" Padding="6,3" VerticalContentAlignment="Center" Margin="0,0,8,0" />
                                         <TextBox Text="{Binding InstallerTargetDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                                 Width="320" Padding="6,3" VerticalContentAlignment="Center"
+                                                 Width="420" Padding="6,3" VerticalContentAlignment="Center"
                                                  ToolTip="Pasta de instalação local (%LOCALAPPDATA%\Programs\PDFStudioLocal)" />
                                     </WrapPanel>
                                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding InstallerProgressPercent, Mode=OneWay}" Height="7" Margin="0,2,0,4" />

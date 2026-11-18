@@ -211,19 +211,19 @@ public sealed class ObjectOverlay : ObservableObject
 /// </summary>
 internal static class OverlayBrushes
 {
-    public static Brush Stroke { get; } = Frozen(Color.FromArgb(0xB0, 0x22, 0x22, 0x22));
+    public static Brush Stroke { get; } = Frozen(Color.FromArgb(0x38, 0x14, 0x73, 0xE6));
 
-    public static Brush HoverStroke { get; } = Frozen(Color.FromArgb(0xFF, 0x00, 0x78, 0xD4));
+    public static Brush HoverStroke { get; } = Frozen(Color.FromArgb(0xFF, 0x14, 0x73, 0xE6));
 
-    public static Brush SelectedStroke { get; } = Frozen(Color.FromArgb(0xFF, 0xE0, 0x3A, 0x00));
+    public static Brush SelectedStroke { get; } = Frozen(Color.FromArgb(0xFF, 0xE1, 0x25, 0x1B));
 
-    public static Brush NonEditableStroke { get; } = Frozen(Color.FromArgb(0xE0, 0x77, 0x77, 0x77));
+    public static Brush NonEditableStroke { get; } = Frozen(Color.FromArgb(0x70, 0x88, 0x88, 0x88));
 
     public static Brush NoFill { get; } = Frozen(Color.FromArgb(0x00, 0x00, 0x00, 0x00));
 
-    public static Brush HoverFill { get; } = Frozen(Color.FromArgb(0x22, 0x00, 0x78, 0xD4));
+    public static Brush HoverFill { get; } = Frozen(Color.FromArgb(0x18, 0x14, 0x73, 0xE6));
 
-    public static Brush SelectedFill { get; } = Frozen(Color.FromArgb(0x22, 0xE0, 0x3A, 0x00));
+    public static Brush SelectedFill { get; } = Frozen(Color.FromArgb(0x1C, 0xE1, 0x25, 0x1B));
 
     /// <summary>Hachura cinza: marca "isto nao da para editar" sem tapar o texto.</summary>
     public static Brush HatchFill { get; } = CreateHatch();

@@ -172,13 +172,11 @@ public partial class PdfViewerControl : UserControl
         // texto. Sem objeto sob o cursor, limpa a selecao (armadilha nº 12).
         if (ViewModel.IsEditMode && ViewModel.CanInspectObjects)
         {
-            // Duplo clique abre a caixa de edicao no lugar (S11). O primeiro
-            // clique ja selecionou; aqui so troca selecao por edicao.
-            //
-            // Numa imagem nao ha texto para editar: BeginInlineEdit devolve null
-            // e o clique segue para o caminho de selecao normal (S14c), em vez de
-            // ser engolido com e.Handled.
-            if (e.ClickCount >= 2 &&
+            // Duplo clique ou clique no objeto de texto ja selecionado abre a edicao no lugar.
+            var hitObj = ViewModel.HitTestPageObject(hit.Value.Page.PageIndex, hit.Value.Position.X, hit.Value.Position.Y);
+            var alreadySelectedText = hitObj.Text is not null &&
+                string.Equals(hitObj.Text.Id, ViewModel.SelectedObjectId, StringComparison.Ordinal);
+            if ((e.ClickCount >= 2 || alreadySelectedText) &&
                 ViewModel.BeginInlineEdit(
                     hit.Value.Page.PageIndex, hit.Value.Position.X, hit.Value.Position.Y) is not null)
             {

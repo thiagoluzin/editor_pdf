@@ -45,33 +45,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private readonly IUserDialogs _dialogs;
 
     /// <summary>
-    /// DiÃ¡logos de imagem (S14d). O viewer opera a imagem; o App Ã© quem sabe
-    /// abrir a caixa de diÃ¡logo â€” a mesma divisÃ£o de <see cref="_fileDialog"/>.
+    /// Diálogos de imagem (S14d). O viewer opera a imagem; o App é quem sabe
+    /// abrir a caixa de diálogo — a mesma divisão de <see cref="_fileDialog"/>.
     /// </summary>
     private readonly IImageFileDialogs _imageDialogs;
 
     /// <summary>
-    /// S25: quem pede a senha ao usuÃ¡rio. SÃ³ Ã© usado quando o arquivo exige.
+    /// S25: quem pede a senha ao usuário. Só é usado quando o arquivo exige.
     /// </summary>
     private readonly IPasswordPrompt _passwordPrompt;
 
     /// <summary>
-    /// Fase 6: quem transforma o PDF em DOCX/XLSX/PPTX. A composiÃ§Ã£o inteira
-    /// (analisar, montar o layout, gravar) vive no motor â€” aqui sÃ³ se escolhe o
+    /// Fase 6: quem transforma o PDF em DOCX/XLSX/PPTX. A composição inteira
+    /// (analisar, montar o layout, gravar) vive no motor — aqui só se escolhe o
     /// destino e se conta o que aconteceu.
     /// </summary>
     private readonly IOfficeExportPipeline _officeExport;
     private readonly IPdfPrintService _printService;
 
     /// <summary>
-    /// S25: o que a detecÃ§Ã£o disse sobre o documento aberto. Nulo atÃ© abrir algo.
+    /// S25: o que a detecção disse sobre o documento aberto. Nulo até abrir algo.
     /// </summary>
     private SignatureInfo? _assinatura;
 
     /// <summary>
-    /// S25: o usuÃ¡rio jÃ¡ viu o aviso e confirmou que aceita invalidar a
-    /// assinatura. Vale para <b>este</b> documento â€” Ã© zerado a cada abertura,
-    /// porque confirmar uma vez nÃ£o Ã© confirmar para sempre.
+    /// S25: o usuário já viu o aviso e confirmou que aceita invalidar a
+    /// assinatura. Vale para <b>este</b> documento — é zerado a cada abertura,
+    /// porque confirmar uma vez não é confirmar para sempre.
     /// </summary>
     private bool _assinaturaConfirmada;
 
@@ -104,7 +104,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     // S10: pilha de undo/redo. Criada a cada documento aberto; a S11
     // empilha comandos conforme o usuario edita. Por enquanto a pilha existe
-    // vazia e Ctrl+Z/Ctrl+Y sao no-ops â€” o binding e a condicao CanExecute
+    // vazia e Ctrl+Z/Ctrl+Y sao no-ops — o binding e a condicao CanExecute
     // ja estao certos para quando a S11 comecar a empilhar.
     private CommandStack? _stack;
     private PdfDocumentSession? _session;
@@ -176,21 +176,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     // ------------------------------------------ S20c: edicao de regiao ----
 
     /// <summary>
-    /// S20c: o armazÃ©m unificado (tarefa 1 da spec) â€” o Ãºnico dono do par
-    /// (OcrPage, camada) que a revisÃ£o da S20b achou separado (R2), e a fonte
-    /// Ãºnica do Save. O OCR registra; o painel de regiÃµes lÃª e decide; o Save
+    /// S20c: o armazém unificado (tarefa 1 da spec) — o único dono do par
+    /// (OcrPage, camada) que a revisão da S20b achou separado (R2), e a fonte
+    /// única do Save. O OCR registra; o painel de regiões lê e decide; o Save
     /// consulta camadas e patches daqui.
     /// </summary>
     private readonly ScannedEditStore _armazemS20c = new();
 
-    /// <summary>O armazÃ©m para a UI (painel de regiÃµes). Sem setter: o dono Ã© a VM.</summary>
+    /// <summary>O armazém para a UI (painel de regiões). Sem setter: o dono é a VM.</summary>
     internal ScannedEditStore ArmazemS20c => _armazemS20c;
 
     // ---------------------------------------------- S27: triagem da pagina ----
 
     /// <summary>
     /// S27: triagem da recomendacao de OCR. Heuristica da S08 SEMPRE; Jev
-    /// (System One Model, TypeSafe) opcional â€” so na pagina ambigua e apenas
+    /// (System One Model, TypeSafe) opcional — so na pagina ambigua e apenas
     /// com TYPESAFE_API_KEY no ambiente (sem ela, comportamento identico ao
     /// de hoje: zero rede).
     /// </summary>
@@ -203,8 +203,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>
     /// O motor, UM por documento e criado FORA da thread de UI (armadilha 4 da
-    /// S20b: o construtor carrega tres .onnx â€” 10 instancias somaram ~400 MB
-    /// de alocaÃ§Ã£o nativa na S19). <c>LazyThreadSafetyMode.ExecutionAndPublication</c>:
+    /// S20b: o construtor carrega tres .onnx — 10 instancias somaram ~400 MB
+    /// de alocação nativa na S19). <c>LazyThreadSafetyMode.ExecutionAndPublication</c>:
     /// duas paginas pedidas em sequencia nao constroem dois motores.
     /// </summary>
     private Lazy<IOcrEngine>? _ocrMotor;
@@ -212,7 +212,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <summary>
     /// Pre-processamento amarrado ao Recognize (T7). O padrao e <c>null</c>:
     /// deskew e perspectiva corrigem a imagem e DESLOCAM as caixas do OCR em
-    /// relacao a imagem gravada â€” e o "fantasma" que a S20 proibe. A escolha
+    /// relacao a imagem gravada — e o "fantasma" que a S20 proibe. A escolha
     /// so muda este campo pela janela do painel da S18 (T7), e a recusa de
     /// grade do servico e o portao quando o usuario escolhe um perfil agressivo.
     /// </summary>
@@ -227,7 +227,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <summary>
     /// O documento aberto, para o render do OCR (S20b). O <c>IPdfDocument</c>
     /// e dono do PDFium; o <see cref="PdfViewerViewModel"/> guarda o dele e
-    /// nao o expoe â€” e o App, que abriu o documento, quem empresta.
+    /// nao o expoe — e o App, que abriu o documento, quem empresta.
     /// </summary>
     private IPdfDocument? _ocrDocumento;
 
@@ -247,7 +247,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// </summary>
     /// <remarks>
     /// A <b>medida</b> e a mesma do gravador (<c>SuporteDeGravacao</c>); este
-    /// campo existe para o preparo, que e um subprocesso â€” nao pode rodar na
+    /// campo existe para o preparo, que e um subprocesso — nao pode rodar na
     /// thread de UI, e nao pode ser escondido dentro do <c>OpenFileAsync</c>
     /// como um efeito colateral invisivel. Injetado pela mesma razao que o
     /// qpdf do merge: nos testes entra um falso, e nada de I/O acontece.
@@ -255,7 +255,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private readonly IEditableCopyPreparer _copiaEditavel;
 
     /// <summary>
-    /// S26b: o que a abertura tem a dizer sobre a copia editavel â€” qual arquivo
+    /// S26b: o que a abertura tem a dizer sobre a copia editavel — qual arquivo
     /// foi aberto no lugar do original, ou por que o Salvar vai recusar.
     /// </summary>
     /// <remarks>
@@ -318,17 +318,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         FocusSearchCommand = new RelayCommand(() => FocusSearchRequested?.Invoke(this, EventArgs.Empty));
 
         // CRIAR PDF (S16): abre a janela de merge em uma janela a parte. Nao
-        // depende de um documento aberto â€” e uma operacao de producao.
+        // depende de um documento aberto — e uma operacao de producao.
         CreatePdfCommand = new RelayCommand(OpenCreatePdf);
         SplitCommand = new RelayCommand(OpenSplit);
         ProtectPdfCommand = new RelayCommand(() => OpenProtectPdf(protectMode: true));
         UnprotectPdfCommand = new RelayCommand(() => OpenProtectPdf(protectMode: false));
 
-        // LOTE (S26): mesma razao â€” nao depende de documento aberto. O lote
+        // LOTE (S26): mesma razao — nao depende de documento aberto. O lote
         // existe justamente para os arquivos que o usuario nao quer abrir um a um.
         BatchCommand = new RelayCommand(OpenBatch);
 
-        // COMPRIMIR (S24): ao contrario do lote, depende do documento aberto â€”
+        // COMPRIMIR (S24): ao contrario do lote, depende do documento aberto —
         // e o PDF que esta na tela que vai ser comprimido. E depende tambem da
         // ANALISE ter chegado: a estimativa e feita sobre o modelo, e um dialogo
         // sem ele nao teria o que mostrar. O portao e `AlvoDeCompressao`, que so
@@ -339,8 +339,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         Diagnostics = new PageDiagnosticsViewModel();
         ToggleDiagnosticsCommand = new RelayCommand(ToggleDiagnostics, () => HasDocument);
 
-        // S20c: o painel de regiÃµes da pÃ¡gina escaneada. O render vem do
-        // documento aberto (a sessÃ£o recusa resoluÃ§Ã£o fora da grade do OCR â€”
+        // S20c: o painel de regiões da página escaneada. O render vem do
+        // documento aberto (a sessão recusa resolução fora da grade do OCR —
         // armadilha 2) e o conversor congela o BitmapSource para a UI.
         _painelRegioes = new ScannedRegionPanelViewModel(
             _armazemS20c,
@@ -368,8 +368,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         // Overlay de objetos e inspetor (S09). Esc limpa a selecao de objeto.
         // Fica aqui (e nao no controle do viewer) porque precisa funcionar
-        // tambem com o foco no painel de propriedades â€” ao contrario do Tab, que
-        // e do viewer de proposito (armadilha nÂº 4).
+        // tambem com o foco no painel de propriedades — ao contrario do Tab, que
+        // e do viewer de proposito (armadilha nº 4).
         ClearObjectSelectionCommand = new RelayCommand(
             Escape,
             () => _viewer?.CanInspectObjects == true);
@@ -389,18 +389,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         // esta na tela e o que vai ser lido do disco), e nao da analise ter
         // chegado: o pipeline analisa o arquivo por conta propria, entao o item
         // de menu nao tem por que esperar a classificacao.
-        // Modos de exportaÃ§Ã£o Office (editÃ¡vel / alta fidelidade).
+        // Modos de exportação Office (editável / alta fidelidade).
         ExportWordCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.Word, PDFStudio.Layout.ExportMode.Editable), CanExportOffice);
         ExportWordFidelityCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.Word, PDFStudio.Layout.ExportMode.Fidelity), CanExportOffice);
         ExportExcelCommand = new AsyncRelayCommand(
             () => ExportarOfficeAsync(OfficeExportFormat.Excel), CanExportOffice);
-        // PowerPoint com opÃ§Ãµes de fidelidade ou editÃ¡vel.
+        // PowerPoint com opções de fidelidade ou editável.
         ExportPowerPointCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.PowerPoint, PDFStudio.Layout.ExportMode.Fidelity), CanExportOffice);
         ExportPowerPointEditableCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.PowerPoint, PDFStudio.Layout.ExportMode.Editable), CanExportOffice);
 
         // S20b: o OCR da pagina. CanExecute consulta o QUE FOI MEDIDO na
         // abertura (armadilha 2): sem modelos, o item fica desabilitado e o
-        // tooltip diz onde se procurou â€” o item nÃ£o some.
+        // tooltip diz onde se procurou — o item não some.
         OcrPageCommand = new AsyncRelayCommand(
             () => OcrPaginaAtualAsync(),
             () => _ocrDisponibilidade is { Disponivel: true }
@@ -477,6 +477,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         ApplyCustomIconCommand = new RelayCommand(ApplyCustomIcon);
         ExportCustomIconCommand = new RelayCommand(ExportCustomIcon);
         RunQuickInstallerCommand = new AsyncRelayCommand(RunQuickInstallerAsync, () => !IsBusy);
+        CloseRightInspectorCommand = new RelayCommand(CloseRightInspector);
 
         _allPaletteItems = BuildCommandPaletteItems();
         _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
@@ -494,16 +495,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public event EventHandler? OpenCreatePdfRequested;
 
     /// <summary>
-    /// S26: pede a janela para abrir a tela LOTE. Mesmo padrÃ£o do Criar PDF â€” o
-    /// view-model nÃ£o conhece o DI; quem resolve o <c>BatchWindow</c> Ã© a
+    /// S26: pede a janela para abrir a tela LOTE. Mesmo padrão do Criar PDF — o
+    /// view-model não conhece o DI; quem resolve o <c>BatchWindow</c> é a
     /// <see cref="MainWindow"/>.
     /// </summary>
     public event EventHandler? OpenBatchRequested;
 
     /// <summary>
-    /// S24: pede a janela para abrir o diÃ¡logo de compressÃ£o. Mesmo padrÃ£o do
-    /// Criar PDF e do Lote â€” o view-model nÃ£o conhece o DI; quem resolve o
-    /// <c>CompressionWindow</c> Ã© a <see cref="MainWindow"/>.
+    /// S24: pede a janela para abrir o diálogo de compressão. Mesmo padrão do
+    /// Criar PDF e do Lote — o view-model não conhece o DI; quem resolve o
+    /// <c>CompressionWindow</c> é a <see cref="MainWindow"/>.
     /// </summary>
     public event EventHandler? OpenCompressionRequested;
     public event EventHandler? OpenSplitRequested;
@@ -515,7 +516,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// Grava as edicoes no proprio arquivo (sobrescrita incremental) e reabre o
     /// documento. A reabertura reanalisa o arquivo gravado: os offsets do
     /// content stream mudam a cada gravacao, e so com o modelo novo o proximo
-    /// Save usaria os <see cref="TextObject.OperatorRange"/> certos â€” sem isso,
+    /// Save usaria os <see cref="TextObject.OperatorRange"/> certos — sem isso,
     /// um segundo Save corromperia o arquivo (armadilha do save encadeado).
     /// </summary>
     private async Task<bool> SaveAsync()
@@ -543,7 +544,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             return false;
         }
 
-        // S25: assinatura primeiro â€” o aviso precisa aparecer ANTES de gravar.
+        // S25: assinatura primeiro — o aviso precisa aparecer ANTES de gravar.
         if (!ConfirmarPerdaDeAssinatura())
         {
             return false;
@@ -709,7 +710,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <summary>
     /// T3..T6: roda o OCR da pagina atual e guarda a camada pesquisavel. As
     /// decisoes sao do servico (<see cref="PageOcrService"/>); a tela so mostra
-    /// progresso, recusa e sucesso â€” e cancela quando o usuario pede.
+    /// progresso, recusa e sucesso — e cancela quando o usuario pede.
     /// </summary>
     private async Task OcrPaginaAtualAsync()
     {
@@ -741,7 +742,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         // T7: o perfil corrente do painel da S18 e o pre-processamento do
         // reconhecimento. A entrada propria (menu/atalho) abre o painel para
-        // escolher o perfil â€” aqui o OCR roda com o que ja esta escolhido.
+        // escolher o perfil — aqui o OCR roda com o que ja esta escolhido.
         var documento = _ocrDocumento;
         var disponibilidade = _ocrDisponibilidade!;
         var motor = _ocrMotor;
@@ -755,7 +756,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         // T4 (armadilha 5): progresso SINCRONO. Progress<T> posta pela thread
         // pool e chega fora de ordem (medido na S19); este IProgress roda na
-        // thread que chama â€” dentro do Task.Run â€” e a barra nunca anda para tras.
+        // thread que chama — dentro do Task.Run — e a barra nunca anda para tras.
         var progresso = new ProgressoSincono(fase => OcrProgresso = fase);
 
         try
@@ -789,14 +790,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
             if (!resultado.Ok)
             {
-                // T6: recusa com motivo na tela â€” o mesmo Motivo que os testes
+                // T6: recusa com motivo na tela — o mesmo Motivo que os testes
                 // assertam no motor. Nada foi gravado; o arquivo nao e tocado.
                 StatusText = $"OCR: {resultado.Motivo}";
                 return;
             }
 
             // T5: a camada vai para o armazem do viewer; e o PROXIMO Salvar que
-            // a grava â€” na mesma janela de gravacao do texto e das paginas.
+            // a grava — na mesma janela de gravacao do texto e das paginas.
             _viewer.SetPendingScannedLayer(resultado.Camada!);
 
             // S20c (tarefa 1): o armazem unificado registra o par INTEIRO - o
@@ -837,9 +838,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 alturaPt,
                 sharedCountS20c);
 
-            // S20c: o painel de regiÃµes lÃª o armazÃ©m â€” se estiver aberto sobre
-            // esta pÃ¡gina, reabre com o plano novo (o re-OCR substitui: as
-            // decisÃµes antigas foram descartadas com o registro novo).
+            // S20c: o painel de regiões lê o armazém — se estiver aberto sobre
+            // esta página, reabre com o plano novo (o re-OCR substitui: as
+            // decisões antigas foram descartadas com o registro novo).
             _painelRegioes.Abrir(pagina);
 
             OnPropertyChanged(nameof(HasUnsavedEdits));
@@ -859,7 +860,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         catch (Exception ex)
         {
             Log.Error(ex, "Falha no OCR da pagina {Pagina}.", pagina);
-            StatusText = $"OCR: falhou â€” {ex.Message}";
+            StatusText = $"OCR: falhou — {ex.Message}";
         }
         finally
         {
@@ -902,7 +903,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// </summary>
     /// <summary>
     /// S20c: dimensoes pt da pagina (a mesma fonte que a S20b usou para a
-    /// camada: PageModel.WidthPt/HeightPt). Pagina ausente devolve zero â€” o
+    /// camada: PageModel.WidthPt/HeightPt). Pagina ausente devolve zero — o
     /// registro do armazem recusa.
     /// </summary>
     private static (double largura, double altura) S20cDimensoes(PageModel? pagina) =>
@@ -926,37 +927,37 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             var pages = _pages;
 
             // S20b (T5): a camada pesquisavel do OCR entra no MESMO salvamento,
-            // num update proprio e encadeado DEPOIS do principal â€” via
+            // num update proprio e encadeado DEPOIS do principal — via
             // ApplyScannedEdit com patch SO-DE-CAMADA (Images vazio), o caminho
             // que SUBSTITUI a camada anterior pela marca LayerMarker. O
             // ApplySearchableLayer (S19) so ANEXA: re-OCR gravaria o texto
-            // duplicado â€” medido na evidencia da S20b (131 -> 262 chars).
+            // duplicado — medido na evidencia da S20b (131 -> 262 chars).
             var camadas = _viewer?.GetPendingScannedLayers() ?? [];
 
             // O Apply exige AO MENOS um plano de texto ou operacao de pagina
-            // (lanca caso contrario) â€” um save so de camada OCR pula direto
+            // (lanca caso contrario) — um save so de camada OCR pula direto
             // para o ApplyScannedEdit so-de-camada.
 
-            // S20c (tarefa 4): patches de imagem+camada, montados ANTES de fechar o viewer â€” o render
+            // S20c (tarefa 4): patches de imagem+camada, montados ANTES de fechar o viewer — o render
             // precisa do documento aberto (armadilha 8: mesmo fluxo de gravacao da S20b, sem segundo caminho).
             var patchesS20c = _ocrDocumento is not null
                 ? _armazemS20c.MontarPatches((indice, escala) => _ocrDocumento.RenderPage(indice, escala, CancellationToken.None))
                 : [];
 
-            // S20c (pendÃªncia 2): a contagem de desenhos Ã© medida no registro e
-            // propagada no patch (AllowShared falso por padrÃ£o) â€” se alguma
-            // regiÃ£o editada cai num XObject desenhado mais de uma vez, gravar
-            // mudaria TODAS as pÃ¡ginas que o compartilham. Mesma invariante do
-            // portÃ£o do writer (IncrementalPatchWriter, confirmaÃ§Ã£o S14b):
-            // recusar primeiro, prosseguir sÃ³ com confirmaÃ§Ã£o explÃ­cita.
+            // S20c (pendência 2): a contagem de desenhos é medida no registro e
+            // propagada no patch (AllowShared falso por padrão) — se alguma
+            // região editada cai num XObject desenhado mais de uma vez, gravar
+            // mudaria TODAS as páginas que o compartilham. Mesma invariante do
+            // portão do writer (IncrementalPatchWriter, confirmação S14b):
+            // recusar primeiro, prosseguir só com confirmação explícita.
             if (patchesS20c.Any(p => p.SharedReferenceCount > 1 && !p.AllowShared))
             {
                 if (!ConfirmarTrocaDeImagemCompartilhada(patchesS20c))
                 {
                     return false;
                 }
-                // Confirmou: remonta com allowShared â€” a pergunta aconteceu ANTES
-                // de fechar o viewer e de qualquer gravaÃ§Ã£o.
+                // Confirmou: remonta com allowShared — a pergunta aconteceu ANTES
+                // de fechar o viewer e de qualquer gravação.
                 patchesS20c = _armazemS20c.MontarPatches(
                     (indice, escala) => _ocrDocumento!.RenderPage(indice, escala, CancellationToken.None),
                     allowShared: true);
@@ -993,11 +994,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
             // Reabre o arquivo gravado: reanalisa (OperatorRange fresco) e o
             // bitmap passa a mostrar o texto editado. A pilha de undo e
-            // reiniciada â€” coerente com "salvar cristaliza as edicoes".
+            // reiniciada — coerente com "salvar cristaliza as edicoes".
             // S20c: salvar cristaliza - decisoes viraram bytes no arquivo.
             if (!await RetryPublishedOpenAsync())
             {
-                StatusText = "Arquivo salvo. Reabertura pendente: clique Salvar para recuperar a visualizaÃ§Ã£o sem reaplicar ediÃ§Ãµes.";
+                StatusText = "Arquivo salvo. Reabertura pendente: clique Salvar para recuperar a visualização sem reaplicar edições.";
                 return true;
             }
 
@@ -1006,9 +1007,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             // incremental nunca reescreve o que nao foi editado (prefixo
             // byte-identico, provado nos testes da S12), e o reflow e recusado
             // quando a solucao invadiria um objeto vizinho. Ou seja, "resto
-            // inalterado" e consequencia do metodo de gravacao â€” nao um selo
+            // inalterado" e consequencia do metodo de gravacao — nao um selo
             // decorativo. A verificacao por pixels existe como teste
-            // (ReflowPixelDiffTests) e roda na suÃ­te, nao a cada salvamento.
+            // (ReflowPixelDiffTests) e roda na suíte, nao a cada salvamento.
             var reflowBlocks = 0;
             foreach (var p in plans)
             {
@@ -1022,12 +1023,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 ? $"{reflowBlocks} bloco(s) recomposto(s)"
                 : "gravacao concluida";
 
-            StatusText = $"Salvo: {Path.GetFileName(outputPath)} â€” {seal}";
+            StatusText = $"Salvo: {Path.GetFileName(outputPath)} — {seal}";
             return true;
         }
         catch (DocumentConflictException ex)
         {
-            StatusText = "Conflito de gravaÃ§Ã£o; ediÃ§Ãµes preservadas. Use Salvar como em outro arquivo ou reabra o PDF.";
+            StatusText = "Conflito de gravação; edições preservadas. Use Salvar como em outro arquivo ou reabra o PDF.";
             _dialogs.Show(ex.Message, "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (NotSupportedException ex)
@@ -1162,6 +1163,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public IRelayCommand ApplyCustomIconCommand { get; }
     public IRelayCommand ExportCustomIconCommand { get; }
     public IAsyncRelayCommand RunQuickInstallerCommand { get; }
+    public IRelayCommand CloseRightInspectorCommand { get; }
 
     public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
     public ObservableCollection<PdfBookmarkNode> Bookmarks { get; } = [];
@@ -1256,6 +1258,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 OnPropertyChanged(nameof(IsDocumentViewActive));
                 OnPropertyChanged(nameof(IsLeftRailVisible));
                 OnPropertyChanged(nameof(IsRightInspectorVisible));
+                OnPropertyChanged(nameof(ZoomDisplayText));
             }
         }
     }
@@ -1597,6 +1600,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             || _isSecurityPaneOpen
             || _isAutomationPaneOpen);
 
+    public bool IsRightToolsPaneVisible => IsDocumentViewActive && !IsRightInspectorVisible;
+
+    public string ZoomDisplayText => _viewer is null ? "100%" : $"{_viewer.ZoomPercent}%";
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(IsRightInspectorVisible) or nameof(IsDocumentViewActive))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(IsRightToolsPaneVisible)));
+        }
+    }
+
+    private void CloseRightInspector()
+    {
+        if (_viewer is not null)
+        {
+            _viewer.IsEditMode = false;
+            _viewer.IsInsertMode = false;
+            _viewer.IsImageInsertMode = false;
+        }
+        IsDiagnosticsVisible = false;
+        _painelRegioes.Fechar();
+        IsCommentsPaneOpen = false;
+        IsFormsPaneOpen = false;
+        IsSecurityPaneOpen = false;
+        IsAutomationPaneOpen = false;
+    }
+
     public bool IsDarkMode
     {
         get => _isDarkMode;
@@ -1659,12 +1691,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <remarks>
     /// <b>A analise nao entra no portao, de proposito.</b> O pipeline analisa o
     /// arquivo em disco por conta propria (ver <see cref="IOfficeExportPipeline"/>),
-    /// entao esperar a classificacao da tela so atrasaria o item â€” que era o
+    /// entao esperar a classificacao da tela so atrasaria o item — que era o
     /// defeito do portao do "Comprimir...", onde a estimativa depende do modelo.
     /// </remarks>
     private bool CanExportOffice() => _viewer is not null && !IsBusy;
 
-    /// <summary>Ctrl+R? Nao: a S20b nao pede atalho â€” item de menu com tooltip.</summary>
+    /// <summary>Ctrl+R? Nao: a S20b nao pede atalho — item de menu com tooltip.</summary>
     public IAsyncRelayCommand OcrPageCommand { get; }
 
     /// <summary>Cancela o OCR em andamento (T4: o botao que vira Cancelar).</summary>
@@ -1790,18 +1822,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <summary>S26: abre a janela de processamento em lote.</summary>
     public IRelayCommand BatchCommand { get; }
 
-    /// <summary>S24: abre o diÃ¡logo de perfil de compressÃ£o do documento aberto.</summary>
+    /// <summary>S24: abre o diálogo de perfil de compressão do documento aberto.</summary>
     public IRelayCommand CompressCommand { get; }
 
     /// <summary>
-    /// O que o diÃ¡logo de compressÃ£o precisa: a revisÃ£o imutÃ¡vel para leitura,
-    /// a identidade apresentada ao usuÃ¡rio e o modelo dessa revisÃ£o.
+    /// O que o diálogo de compressão precisa: a revisão imutável para leitura,
+    /// a identidade apresentada ao usuário e o modelo dessa revisão.
     /// </summary>
     /// <remarks>
-    /// Nulo enquanto a anÃ¡lise nÃ£o terminou, e nulo sem documento aberto. Ã‰ a
+    /// Nulo enquanto a análise não terminou, e nulo sem documento aberto. É a
     /// fonte do <c>CanExecute</c> do <see cref="CompressCommand"/>: oferecer
-    /// "Comprimir..." sobre um documento que ainda estÃ¡ sendo analisado abriria
-    /// um diÃ¡logo sem estimativa e sem saber o que comprimir.
+    /// "Comprimir..." sobre um documento que ainda está sendo analisado abriria
+    /// um diálogo sem estimativa e sem saber o que comprimir.
     /// </remarks>
     public (string SourcePath, string FilePath, PdfDocumentModel Modelo)? AlvoDeCompressao =>
         _viewer is null || _openReport?.Model is not { } modelo
@@ -1813,20 +1845,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>
     /// S16: pede a janela para abrir a tela CRIAR PDF. O view-model nao conhece
-    /// o DI â€” quem resolve o <c>CreatePdfWindow</c> e a <see cref="MainWindow"/>.
+    /// o DI — quem resolve o <c>CreatePdfWindow</c> e a <see cref="MainWindow"/>.
     /// </summary>
     private void OpenCreatePdf() => OpenCreatePdfRequested?.Invoke(this, EventArgs.Empty);
 
     /// <summary>
-    /// S26: pede a janela para abrir a tela LOTE. O view-model nÃ£o conhece o
-    /// DI â€” quem resolve o <c>BatchWindow</c> Ã© a <see cref="MainWindow"/>.
+    /// S26: pede a janela para abrir a tela LOTE. O view-model não conhece o
+    /// DI — quem resolve o <c>BatchWindow</c> é a <see cref="MainWindow"/>.
     /// </summary>
     private void OpenBatch() => OpenBatchRequested?.Invoke(this, EventArgs.Empty);
     private void OpenSplit() => OpenSplitRequested?.Invoke(this, EventArgs.Empty);
     private void OpenProtectPdf(bool protectMode) => OpenProtectPdfRequested?.Invoke(this, protectMode);
 
     /// <summary>
-    /// S24: pede a janela para abrir o diÃ¡logo de compressÃ£o do documento aberto.
+    /// S24: pede a janela para abrir o diálogo de compressão do documento aberto.
     /// </summary>
     private async Task OpenCompressionAsync()
     {
@@ -1929,13 +1961,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>
     /// <c>Esc</c>: desfaz o que estiver em curso, do mais recente para o mais
-    /// antigo (S09, armadilha nÂº 12; S11d).
+    /// antigo (S09, armadilha nº 12; S11d).
     /// </summary>
     /// <remarks>
     /// <para>
     /// <b>A ordem importa.</b> Um <c>Esc</c> tem de fechar a caixa de digitacao
     /// <i>antes</i> de limpar a selecao, senao o usuario perde a selecao e
-    /// continua com a caixa aberta â€” dois <c>Esc</c> para uma coisa so. Mesma
+    /// continua com a caixa aberta — dois <c>Esc</c> para uma coisa so. Mesma
     /// logica para o arrasto em andamento no modo de insercao.
     /// </para>
     /// <para>
@@ -1946,7 +1978,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <para>
     /// O <c>Tab</c> que navega entre objetos fica no controle do viewer, para o
     /// <c>Tab</c> do painel de propriedades continuar funcionando (armadilha
-    /// nÂº 4). <c>Esc</c> nao conflita com campo nenhum, entao e global.
+    /// nº 4). <c>Esc</c> nao conflita com campo nenhum, entao e global.
     /// </para>
     /// </remarks>
     public IRelayCommand ClearObjectSelectionCommand { get; }
@@ -1975,7 +2007,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         // S14c: um gesto de imagem interrompido volta a caixa para onde estava.
         // Sem isto o Esc so limparia a selecao e a imagem ficaria na posicao do
-        // meio do arrasto, sem comando nenhum na pilha para desfazer â€” ela teria
+        // meio do arrasto, sem comando nenhum na pilha para desfazer — ela teria
         // "andado sozinha" (mesma regra da caixa de texto da S11d).
         if (_viewer.IsImageDragging)
         {
@@ -1993,13 +2025,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     private readonly ScannedRegionPanelViewModel _painelRegioes;
 
-    /// <summary>O painel de regiÃµes da pÃ¡gina escaneada (F9).</summary>
+    /// <summary>O painel de regiões da página escaneada (F9).</summary>
     public ScannedRegionPanelViewModel PainelRegioes => _painelRegioes;
 
-    /// <summary>Abre o painel sobre a pÃ¡gina que estÃ¡ na tela (menu Documento).</summary>
+    /// <summary>Abre o painel sobre a página que está na tela (menu Documento).</summary>
     public IRelayCommand AbrirPainelRegioesCommand { get; }
 
-    /// <summary>Verdadeiro quando o painel de regiÃµes estÃ¡ aberto (a coluna aparece).</summary>
+    /// <summary>Verdadeiro quando o painel de regiões está aberto (a coluna aparece).</summary>
     public bool IsPainelRegioesVisivel => _painelRegioes.Visivel;
 
     public IEnumerable<int> ZoomPresets { get; } = new[] { 25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800 };
@@ -2051,7 +2083,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             if (_viewer is null || _viewer.MatchCount == 0)
             {
                 // So mostra "nenhuma" depois de o usuario ter buscado algo.
-                return string.IsNullOrWhiteSpace(_searchText) ? string.Empty : "nenhuma ocorrÃªncia";
+                return string.IsNullOrWhiteSpace(_searchText) ? string.Empty : "nenhuma ocorrência";
             }
 
             return $"{_viewer.CurrentMatchNumber} de {_viewer.MatchCount}";
@@ -2075,6 +2107,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 OnPropertyChanged(nameof(IsToolsViewActive));
                 OnPropertyChanged(nameof(IsLeftRailVisible));
                 OnPropertyChanged(nameof(IsRightInspectorVisible));
+                OnPropertyChanged(nameof(ZoomDisplayText));
                 ToggleDiagnosticsCommand.NotifyCanExecuteChanged();
                 PrintCommand.NotifyCanExecuteChanged();
                 ToggleSplitViewCommand.NotifyCanExecuteChanged();
@@ -2115,8 +2148,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// </summary>
     /// <remarks>
     /// A faixa vem do motor (<see cref="SignatureInfo.Faixa"/>), nunca de uma
-    /// string solta na View â€” se a detecÃ§Ã£o nÃ£o rodou, a faixa nÃ£o existe, em vez
-    /// de existir vazia e ocupar espaÃ§o na tela.
+    /// string solta na View — se a detecção não rodou, a faixa não existe, em vez
+    /// de existir vazia e ocupar espaço na tela.
     /// </remarks>
     public string? FaixaAssinatura => _assinatura?.Faixa;
 
@@ -2365,7 +2398,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// </para>
     /// <para>
     /// <b>Recusar tambem e resposta valida.</b> Quem diz "nao" continua lendo,
-    /// exportando e imprimindo o original â€” mas a barra de status diz desde ja
+    /// exportando e imprimindo o original — mas a barra de status diz desde ja
     /// que o Salvar vai recusar, em vez de deixar a descoberta para o fim.
     /// </para>
     /// </remarks>
@@ -2386,18 +2419,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 return (path, null);
             }
 
-            var pergunta = suporte.PerguntaDeCopiaEditavel(Path.GetFileName(path)) ?? string.Empty;
-            if (_dialogs.Show(
-                    pergunta,
-                    "PDF Studio Local",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question,
-                    MessageBoxResult.Yes) != MessageBoxResult.Yes)
-            {
-                return (path,
-                    $"salvar indisponivel: {suporte.Rotulo} â€” abra o arquivo de novo para preparar a copia editavel");
-            }
-
+            // Como no Acrobat: o usuário abre e edita, sem pergunta técnica no meio.
+            // A cópia editável é preparada automaticamente; o original não é tocado.
             StatusText = $"Preparando a copia editavel de {Path.GetFileName(path)}...";
             var resultado = await Task.Run(() => _copiaEditavel.Preparar(path)).ConfigureAwait(true);
             if (!resultado.Preparada)
@@ -2414,7 +2437,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             }
 
             return (resultado.Caminho,
-                $"copia editavel: {Path.GetFileName(resultado.Caminho)} â€” o original nao foi alterado");
+                $"copia editavel: {Path.GetFileName(resultado.Caminho)} — o original nao foi alterado");
         }
         catch (Exception ex)
         {
@@ -2428,23 +2451,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     // ------------------------------------------------------ S25: seguranca ----
 
     /// <summary>
-    /// Pede a senha, descriptografa para um arquivo temporÃ¡rio da sessÃ£o e abre
+    /// Pede a senha, descriptografa para um arquivo temporário da sessão e abre
     /// o resultado.
     /// </summary>
     /// <param name="path">PDF protegido.</param>
     /// <remarks>
     /// <para>
-    /// <b>Por que abrir uma cÃ³pia e nÃ£o o original.</b> Descriptografar Ã©
-    /// produzir outro arquivo â€” o conflito resolvido na S15. O protegido fica
-    /// intacto no disco; o que o editor abre Ã© uma versÃ£o sem senha numa pasta
-    /// temporÃ¡ria. Salvar grava no temporÃ¡rio, e "Salvar como" Ã© o caminho para
-    /// o usuÃ¡rio escolher onde quer a versÃ£o definitiva.
+    /// <b>Por que abrir uma cópia e não o original.</b> Descriptografar é
+    /// produzir outro arquivo — o conflito resolvido na S15. O protegido fica
+    /// intacto no disco; o que o editor abre é uma versão sem senha numa pasta
+    /// temporária. Salvar grava no temporário, e "Salvar como" é o caminho para
+    /// o usuário escolher onde quer a versão definitiva.
     /// </para>
     /// <para>
-    /// <b>TrÃªs tentativas, nÃ£o um loop.</b> Pedir senha para sempre tranca o
-    /// usuÃ¡rio num diÃ¡logo modal; errar trÃªs vezes encerra com mensagem. O
-    /// motivo da recusa volta para o diÃ¡logo, para a segunda tentativa nÃ£o
-    /// parecer que o programa "nÃ£o aceitou sem motivo".
+    /// <b>Três tentativas, não um loop.</b> Pedir senha para sempre tranca o
+    /// usuário num diálogo modal; errar três vezes encerra com mensagem. O
+    /// motivo da recusa volta para o diálogo, para a segunda tentativa não
+    /// parecer que o programa "não aceitou sem motivo".
     /// </para>
     /// </remarks>
     private async Task<bool> AbrirProtegidoAsync(string path)
@@ -2470,7 +2493,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             if (resultado.Sucesso)
             {
                 var opened = await OpenDocumentAsync(temporario);
-                if (opened) StatusText = "Aberto com senha (cÃ³pia temporÃ¡ria sem proteÃ§Ã£o)";
+                if (opened) StatusText = "Aberto com senha (cópia temporária sem proteção)";
                 return opened;
             }
 
@@ -2478,9 +2501,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
 
         _dialogs.Show(
-            $"NÃ£o foi possÃ­vel abrir '{Path.GetFileName(path)}'.\n\n" +
-            "A senha nÃ£o foi aceita. Nenhuma senha foi registrada e o arquivo " +
-            "original nÃ£o foi alterado.",
+            $"Não foi possível abrir '{Path.GetFileName(path)}'.\n\n" +
+            "A senha não foi aceita. Nenhuma senha foi registrada e o arquivo " +
+            "original não foi alterado.",
             "PDF Studio Local",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
@@ -2511,16 +2534,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     }
 
     /// <summary>
-    /// Antes de gravar: se o documento Ã© assinado, exige confirmaÃ§Ã£o explÃ­cita
-    /// de que a assinatura serÃ¡ invalidada.
+    /// Antes de gravar: se o documento é assinado, exige confirmação explícita
+    /// de que a assinatura será invalidada.
     /// </summary>
-    /// <returns>Verdadeiro quando a gravaÃ§Ã£o pode seguir.</returns>
+    /// <returns>Verdadeiro quando a gravação pode seguir.</returns>
     /// <remarks>
-    /// Este Ã© o ponto em que o <c>SignatureGate</c> do motor Ã© consultado pela
-    /// interface. O portÃ£o decide; a ViewModel sÃ³ mostra o texto e devolve a
-    /// escolha â€” a ordem "aviso antes de salvar" estÃ¡ no motor, nÃ£o aqui, e por
-    /// isso continua valendo para qualquer outro caminho de gravaÃ§Ã£o que
-    /// apareÃ§a.
+    /// Este é o ponto em que o <c>SignatureGate</c> do motor é consultado pela
+    /// interface. O portão decide; a ViewModel só mostra o texto e devolve a
+    /// escolha — a ordem "aviso antes de salvar" está no motor, não aqui, e por
+    /// isso continua valendo para qualquer outro caminho de gravação que
+    /// apareça.
     /// </remarks>
     private bool ConfirmarPerdaDeAssinatura()
     {
@@ -2531,7 +2554,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
 
         var resposta = _dialogs.Show(
-            (decisao.Aviso ?? "Este documento Ã© assinado.") +
+            (decisao.Aviso ?? "Este documento é assinado.") +
             "\n\nDeseja continuar e invalidar a assinatura?",
             "Documento assinado",
             MessageBoxButton.YesNo,
@@ -2540,52 +2563,52 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         if (resposta != MessageBoxResult.Yes)
         {
-            StatusText = "GravaÃ§Ã£o cancelada: a assinatura seria invalidada";
+            StatusText = "Gravação cancelada: a assinatura seria invalidada";
             return false;
         }
 
         // Confirmou uma vez para ESTE documento. Reabrir zera (ver
-        // OpenFileAsync), entÃ£o confirmar aqui nÃ£o vira licenÃ§a permanente.
+        // OpenFileAsync), então confirmar aqui não vira licença permanente.
         _assinaturaConfirmada = true;
         return true;
     }
 
     /// <summary>
-    /// S20c (pendÃªncia 2): confirmaÃ§Ã£o para regiÃ£o editada sobre XObject
-    /// compartilhado â€” a mesma invariante do portÃ£o do
+    /// S20c (pendência 2): confirmação para região editada sobre XObject
+    /// compartilhado — a mesma invariante do portão do
     /// <see cref="PDFStudio.Core.Editing.IncrementalPatchWriter"/>, mas na
     /// interface: antes de fechar o viewer e gravar, pergunta se a troca deve
-    /// valer para todas as pÃ¡ginas que desenham a mesma imagem.
+    /// valer para todas as páginas que desenham a mesma imagem.
     /// </summary>
-    /// <param name="patchesS20c">Patches jÃ¡ montados a partir do armazÃ©m (com
-    /// <c>AllowShared</c> falso) â€” usados aqui sÃ³ para medir o maior fator de
-    /// compartilhamento; a remontagem com a confirmaÃ§Ã£o fica no chamador.</param>
-    /// <returns>Verdadeiro quando a gravaÃ§Ã£o pode seguir (com os patches
+    /// <param name="patchesS20c">Patches já montados a partir do armazém (com
+    /// <c>AllowShared</c> falso) — usados aqui só para medir o maior fator de
+    /// compartilhamento; a remontagem com a confirmação fica no chamador.</param>
+    /// <returns>Verdadeiro quando a gravação pode seguir (com os patches
     /// possivelmente remontados).</returns>
     private bool ConfirmarTrocaDeImagemCompartilhada(IReadOnlyList<ScannedEditPatch> patchesS20c)
     {
         var quantas = patchesS20c.Where(p => p.SharedReferenceCount > 1).Max(p => p.SharedReferenceCount);
         var resposta = _dialogs.Show(
-            $"Uma regiÃ£o editada cai numa imagem desenhada {quantas} vezes no documento (pÃ¡gina duplicada): " +
-            "gravar a regiÃ£o aqui mudaria tambÃ©m a outra pÃ¡gina.\n\nAplicar em todas as pÃ¡ginas?",
-            "Imagem compartilhada entre pÃ¡ginas",
+            $"Uma região editada cai numa imagem desenhada {quantas} vezes no documento (página duplicada): " +
+            "gravar a região aqui mudaria também a outra página.\n\nAplicar em todas as páginas?",
+            "Imagem compartilhada entre páginas",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
             MessageBoxResult.No);
         if (resposta != MessageBoxResult.Yes)
         {
-            StatusText = "GravaÃ§Ã£o cancelada: imagem compartilhada entre pÃ¡ginas";
+            StatusText = "Gravação cancelada: imagem compartilhada entre páginas";
             return false;
         }
         return true;
     }
 
     /// <summary>
-    /// Onde vai a cÃ³pia sem senha: numa pasta do prÃ³prio aplicativo dentro do
-    /// temporÃ¡rio do usuÃ¡rio.
+    /// Onde vai a cópia sem senha: numa pasta do próprio aplicativo dentro do
+    /// temporário do usuário.
     /// </summary>
-    /// <param name="path">Caminho do protegido (sÃ³ o nome importa).</param>
-    /// <returns>Caminho do arquivo temporÃ¡rio.</returns>
+    /// <param name="path">Caminho do protegido (só o nome importa).</param>
+    /// <returns>Caminho do arquivo temporário.</returns>
     private static string CaminhoTemporarioDesprotegido(string path)
     {
         var pasta = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "sem-senha");
@@ -2601,13 +2624,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     // ------------------------------------------------- S08: classificacao ----
 
     /// <summary>
-    /// Roda o pipeline de abertura (<b>integridade â†’ seguranÃ§a â†’ varredura â†’
-    /// classificaÃ§Ã£o</b>) em background.
+    /// Roda o pipeline de abertura (<b>integridade → segurança → varredura →
+    /// classificação</b>) em background.
     /// </summary>
     /// <remarks>
     /// Em background porque o usuario ja pode rolar o documento enquanto a
     /// classificacao acontece. Falha aqui <b>nao</b> derruba o viewer: o
-    /// documento continua navegavel e so o "OCR: ..." fica indefinido â€” que e o
+    /// documento continua navegavel e so o "OCR: ..." fica indefinido — que e o
     /// que o item 3 da S08 exige ("falha em uma etapa nao derruba as outras").
     /// </remarks>
     private void StartClassification(string path)
@@ -2677,7 +2700,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
             // S09: o overlay de objetos precisa do modelo da analise. Ele chega
             // depois do documento ja estar na tela (a classificacao roda em
-            // segundo plano), entao o provider e publicado aqui â€” ligar o modo
+            // segundo plano), entao o provider e publicado aqui — ligar o modo
             // "Editar PDF" antes disso simplesmente nao desenha nada, e passa a
             // desenhar assim que o modelo fica pronto.
             if (_viewer is not null && report.Model is { } model)
@@ -2695,7 +2718,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             foreach (var stage in report.Stages)
             {
                 Log.Information(
-                    "Abertura de {Arquivo} â€” {Etapa}: {Status} ({Detalhe}).",
+                    "Abertura de {Arquivo} — {Etapa}: {Status} ({Detalhe}).",
                     Path.GetFileName(path), stage.Stage, stage.Status, stage.Detail);
             }
         }
@@ -2740,9 +2763,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             ? _openReport.Classifications[index]
             : null;
 
-        // S27: a pÃ¡gina corrente mudou (ou a classificaÃ§Ã£o dela chegou). Se for
-        // ambÃ­gua e o Jev estiver ativo, consulta em background; sem Jev Ã©
-        // no-op. A decisÃ£o chega depois e reescreve o trecho de OCR da barra.
+        // S27: a página corrente mudou (ou a classificação dela chegou). Se for
+        // ambígua e o Jev estiver ativo, consulta em background; sem Jev é
+        // no-op. A decisão chega depois e reescreve o trecho de OCR da barra.
         DespacharTriagemDaPaginaCorrente();
     }
 
@@ -2751,7 +2774,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     {
         if (IsClassifying)
         {
-            return "OCR: analisandoâ€¦";
+            return "OCR: analisando…";
         }
 
         var classification = _currentPageClassification;
@@ -2762,29 +2785,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         // A confianca e uma razao medida (0..1) e sai como "92%". Nao usar ":P0":
         // a cultura invariante do .NET escreve "92 %" com espaco antes do sinal, e
-        // o zoom logo ao lado e escrito "107%" â€” os dois lado a lado ficavam
+        // o zoom logo ao lado e escrito "107%" — os dois lado a lado ficavam
         // inconsistentes. Medido com probe de cultura: invariant -> "92 %",
-        // pt-BR -> "92%". O DoD da S08 pede literalmente "confianÃ§a 91%".
-        // S27: quando o Jev afinou a decisÃ£o, o status diz â€” e mostra a
-        // probabilidade calibrada dele, nÃ£o a da heurÃ­stica.
+        // pt-BR -> "92%". O DoD da S08 pede literalmente "confiança 91%".
+        // S27: quando o Jev afinou a decisão, o status diz — e mostra a
+        // probabilidade calibrada dele, não a da heurística.
         if (_triagemAtual is { JevConsultado: true, Source: "jev" } decisao &&
             decisao.PageIndex == classification.PageIndex)
         {
             return decisao.RequiresOcr
                 ? $"OCR recomendado (Jev, {decisao.Confidence * 100:0}%)"
-                : $"OCR: nÃ£o necessÃ¡rio (Jev, {decisao.Confidence * 100:0}%)";
+                : $"OCR: não necessário (Jev, {decisao.Confidence * 100:0}%)";
         }
 
         return classification.RequiresOcr
-            ? $"OCR recomendado (confianÃ§a {classification.Confidence * 100:0}%)"
-            : "OCR: nÃ£o necessÃ¡rio";
+            ? $"OCR recomendado (confiança {classification.Confidence * 100:0}%)"
+            : "OCR: não necessário";
     }
 
     /// <summary>
-    /// S27: consulta a triagem da pÃ¡gina corrente em segundo plano. O resultado
-    /// sÃ³ sobrescreve a barra se a pÃ¡gina ainda for a mesma (o usuÃ¡rio pode ter
-    /// rolado enquanto o Jev respondia). Sem Jev configurado isto Ã© um no-op
-    /// barato â€” a decisÃ£o sai sincronamente da heurÃ­stica.
+    /// S27: consulta a triagem da página corrente em segundo plano. O resultado
+    /// só sobrescreve a barra se a página ainda for a mesma (o usuário pode ter
+    /// rolado enquanto o Jev respondia). Sem Jev configurado isto é um no-op
+    /// barato — a decisão sai sincronamente da heurística.
     /// </summary>
     private async void DespacharTriagemDaPaginaCorrente()
     {
@@ -2813,7 +2836,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
         catch (OperationCanceledException)
         {
-            // PÃ¡gina trocou ou documento fechou: caminho normal.
+            // Página trocou ou documento fechou: caminho normal.
         }
     }
 
@@ -2839,6 +2862,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         {
             StatusText = BuildStatus();
             SyncZoomPreset();
+            OnPropertyChanged(nameof(ZoomDisplayText));
 
             if (e.PropertyName == nameof(PdfViewerViewModel.CurrentPage) && _viewer is not null)
             {
@@ -2849,8 +2873,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 // A barra de status e o painel F8 seguem a pagina que esta na tela.
                 UpdateCurrentPageClassification();
 
-                // S20c: as regiÃµes sÃ£o da pÃ¡gina que o OCR leu â€” o painel
-                // fecha (armadilha 6: pendÃªncia de uma pÃ¡gina nÃ£o pode ser
+                // S20c: as regiões são da página que o OCR leu — o painel
+                // fecha (armadilha 6: pendência de uma página não pode ser
                 // editada como se fosse da outra).
                 _painelRegioes.Fechar();
                 RefreshPageAnnotationsList();
@@ -2880,7 +2904,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         // <b>reexibe o valor antigo</b>: quem compoe a mensagem e `BuildStatus`,
         // e ela so era chamada na abertura, na busca e no zoom. Medido na
         // evidencia visual: depois de "Aplicar estilo" a barra continuava sem
-        // mensagem nenhuma â€” e a pagina tambem nao muda (a gravacao e a S12),
+        // mensagem nenhuma — e a pagina tambem nao muda (a gravacao e a S12),
         // entao o usuario aplicava uma cor e nao via nada acontecer em lugar
         // algum. Recalcular e o que faz o aviso aparecer.
         if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage)
@@ -3131,24 +3155,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             return "Pronto";
         }
 
-        // Formato do item 4 da S08: pagina, zoom e a decisao de OCR â€” o arquivo
+        // Formato do item 4 da S08: pagina, zoom e a decisao de OCR — o arquivo
         // vai no fim porque com varias janelas abertas ele ainda ajuda.
-        var status = $"PÃ¡gina {_viewer.CurrentPage}/{_viewer.PageCount}" +
-                     $"  Â·  {_viewer.ZoomPercent}%" +
-                     $"  Â·  {DescribeOcr()}" +
-                     $"  Â·  {Path.GetFileName(_viewer.FilePath)}";
+        var status = $"Página {_viewer.CurrentPage}/{_viewer.PageCount}" +
+                     $"  ·  {_viewer.ZoomPercent}%" +
+                     $"  ·  {DescribeOcr()}" +
+                     $"  ·  {Path.GetFileName(_viewer.FilePath)}";
 
         // S11: a mensagem de edicao vem no fim, onde ha espaco. E ela que diz
-        // se o commit foi aceito e, quando nao foi, por que â€” sem isso o
+        // se o commit foi aceito e, quando nao foi, por que — sem isso o
         // usuario digita, a pagina nao muda (a gravacao e a S12) e parece
         // que nada aconteceu.
         status = string.IsNullOrEmpty(_viewer.EditMessage)
             ? status
-            : $"{status}  Â·  {_viewer.EditMessage}";
+            : $"{status}  ·  {_viewer.EditMessage}";
 
         // S28 (orientacao de pagina escaneada, laudo do usuario 2026-09-22): o
         // modo "Editar PDF" nao tem objeto nenhum para oferecer numa pagina que
-        // e uma fotografia â€” e o usuario conclui "o programa nao consegue ler".
+        // e uma fotografia — e o usuario conclui "o programa nao consegue ler".
         // A orientacao fica na barra, sempre que a pagina pede OCR, e diz os DOIS
         // caminhos: o OCR para editar o texto que existe (S20b/c) e o "Inserir
         // texto" para escrever num espaco livre (S11d, que funciona em qualquer
@@ -3157,17 +3181,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         if (_currentPageClassification?.RequiresOcr == true)
         {
             status +=
-                "  Â·  PÃ¡gina escaneada/foto: rode o OCR para editar o texto existente, " +
-                "ou arme \"Inserir texto\" e arraste a caixa num espaÃ§o livre";
+                "  ·  Página escaneada/foto: rode o OCR para editar o texto existente, " +
+                "ou arme \"Inserir texto\" e arraste a caixa num espaço livre";
         }
 
         // S26b: o aviso da copia editavel e do documento aberto, nao de um
-        // evento. Ele precisa sobreviver ao proximo BuildStatus â€” que roda no
-        // zoom, na rolagem e no fim da classificacao â€”, senao a informacao de
+        // evento. Ele precisa sobreviver ao proximo BuildStatus — que roda no
+        // zoom, na rolagem e no fim da classificacao —, senao a informacao de
         // que o Salvar vai recusar apareceria por dois segundos e sumiria.
         return string.IsNullOrEmpty(_avisoCopiaEditavel)
             ? status
-            : $"{status}  Â·  {_avisoCopiaEditavel}";
+            : $"{status}  ·  {_avisoCopiaEditavel}";
     }
 
     private async Task CloseViewerAsync()
@@ -3189,7 +3213,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         IsIndexing = false;
         IndexProgress = string.Empty;
 
-        // S20b: o OCR renderiza pelo documento antigo â€” cancela e solta a
+        // S20b: o OCR renderiza pelo documento antigo — cancela e solta a
         // referencia antes de o viewer ser descartado.
         if (_ocrCancellation is not null)
         {
@@ -3201,11 +3225,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         _ocrDocumento = null;
         OcrProgresso = string.Empty;
 
-        // S20c: o painel mantÃ©m uma sessÃ£o com bitmap da pÃ¡gina renderizada
-        // pelo documento que acabou de fechar â€” descarta antes de soltar.
+        // S20c: o painel mantém uma sessão com bitmap da página renderizada
+        // pelo documento que acabou de fechar — descarta antes de soltar.
         _painelRegioes.Fechar();
 
-        // S27: a triagem da pÃ¡gina antiga nÃ£o pode reescrever a barra do novo.
+        // S27: a triagem da página antiga não pode reescrever a barra do novo.
         if (_triagemCancellation is not null)
         {
             _triagemCancellation.Cancel();
@@ -3298,7 +3322,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             await DisposeParkedTabAsync(parked);
         }
 
-        // S20b: o motor carregou tres .onnx e ocupa memoria nativa â€” solta
+        // S20b: o motor carregou tres .onnx e ocupa memoria nativa — solta
         // quando a janela fecha (armadilha 4: "Lazy, unica, descartada com a
         // janela").
         if (_ocrMotor is not null && _ocrMotor.IsValueCreated)
@@ -3534,7 +3558,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
         catch (OperationCanceledException)
         {
-            // PrÃ©via cancelada por nova ediÃ§Ã£o ou salvamento â€” comportamento esperado.
+            // Prévia cancelada por nova edição ou salvamento — comportamento esperado.
         }
         catch (Exception ex)
         {
