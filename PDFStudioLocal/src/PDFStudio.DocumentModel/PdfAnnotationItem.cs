@@ -13,6 +13,7 @@ public enum PdfAnnotationKind
     Watermark = 7,
     HeaderFooter = 8,
     BatesNumber = 9,
+    Redaction = 10,
 }
 
 /// <summary>

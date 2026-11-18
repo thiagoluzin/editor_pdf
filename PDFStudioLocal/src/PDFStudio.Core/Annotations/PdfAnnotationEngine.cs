@@ -303,6 +303,12 @@ public static class PdfAnnotationEngine
                 sb.Append("1 0 0 1 ").Append(N(b.Left)).Append(' ').Append(N(b.Bottom)).Append(" Tm\n");
                 sb.Append('(').Append(EscapePdfString(item.Text)).Append(") Tj ET\n");
                 break;
+
+            case PdfAnnotationKind.Redaction:
+                sb.Append("0 0 0 rg\n");
+                sb.Append(N(b.Left)).Append(' ').Append(N(b.Bottom)).Append(' ')
+                  .Append(N(b.Width)).Append(' ').Append(N(b.Height)).Append(" re f\n");
+                break;
         }
         sb.Append("Q\n");
     }

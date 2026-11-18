@@ -7,12 +7,16 @@ using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Analysis;
 using PDFStudio.App.Services;
 using PDFStudio.Core.Annotations;
+using PDFStudio.Core.Compare;
+using PDFStudio.Core.Compliance;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
 using PDFStudio.Core.Forms;
 using PDFStudio.Core.Outlines;
 using PDFStudio.Core.PageStamping;
 using PDFStudio.Core.Pdf;
+using PDFStudio.Core.Redaction;
+using PDFStudio.Core.Signatures;
 using PDFStudio.DocumentModel;
 using PDFStudio.Imaging;
 using PDFStudio.OCR;
@@ -131,6 +135,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private bool _formFieldEditChecked;
     private string _newFormFieldName = "campo_novo";
     private string _signerNameText = "Assinado Digitalmente";
+    private bool _isSecurityPaneOpen;
+    private RedactionPreset _selectedRedactionPreset = RedactionPreset.AllSensitiveBrazil;
+    private string _redactionSearchText = string.Empty;
+    private string _redactionSummaryText = string.Empty;
+    private string _pfxCertificatePath = string.Empty;
+    private string _pfxPassword = string.Empty;
+    private string _signatureReason = "Aprovado e assinado digitalmente";
+    private string _signatureStatusText = string.Empty;
+    private string _compareSummaryText = string.Empty;
+    private string _pdfAStatusText = string.Empty;
     private IReadOnlyList<CommandPaletteItem> _allPaletteItems = Array.Empty<CommandPaletteItem>();
     private IReadOnlyList<CommandPaletteItem> _filteredPaletteItems = Array.Empty<CommandPaletteItem>();
     private System.Windows.Threading.DispatcherTimer? _livePreviewTimer;
@@ -432,6 +446,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         FillSignSignatureCommand = new RelayCommand(AddFillSignSignature, () => HasDocument);
         FillSignCheckCommand = new RelayCommand(AddFillSignCheck, () => HasDocument);
         FillSignCrossCommand = new RelayCommand(AddFillSignCross, () => HasDocument);
+
+        RedactSensitiveDataCommand = new RelayCommand(ApplyTrueRedactionOnDocument, () => HasDocument);
+        SignWithPfxCommand = new AsyncRelayCommand(SignWithPfxAsync, () => HasDocument && !IsBusy);
+        VerifyDigitalSignaturesCommand = new RelayCommand(VerifyDigitalSignaturesOnDocument, () => HasDocument);
+        CompareWithAnotherPdfCommand = new AsyncRelayCommand(CompareWithAnotherPdfAsync, () => HasDocument && !IsBusy);
+        ValidatePdfAComplianceCommand = new RelayCommand(ValidatePdfAOnDocument, () => HasDocument);
+        ConvertToPdfAComplianceCommand = new AsyncRelayCommand(ConvertToPdfA2bAsync, () => HasDocument && !IsBusy);
 
         _allPaletteItems = BuildCommandPaletteItems();
         _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
@@ -1103,6 +1124,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public IRelayCommand FillSignCheckCommand { get; }
     public IRelayCommand FillSignCrossCommand { get; }
 
+    public IRelayCommand RedactSensitiveDataCommand { get; }
+    public IAsyncRelayCommand SignWithPfxCommand { get; }
+    public IRelayCommand VerifyDigitalSignaturesCommand { get; }
+    public IAsyncRelayCommand CompareWithAnotherPdfCommand { get; }
+    public IRelayCommand ValidatePdfAComplianceCommand { get; }
+    public IAsyncRelayCommand ConvertToPdfAComplianceCommand { get; }
+
     public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
     public ObservableCollection<PdfBookmarkNode> Bookmarks { get; } = [];
     public ObservableCollection<PdfAnnotationItem> PageAnnotations { get; } = [];
@@ -1347,6 +1375,78 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         set => SetProperty(ref _signerNameText, value);
     }
 
+    public bool IsSecurityPaneOpen
+    {
+        get => _isSecurityPaneOpen;
+        set
+        {
+            if (SetProperty(ref _isSecurityPaneOpen, value))
+            {
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+                if (value)
+                {
+                    ActiveInspectorTabIndex = 6;
+                }
+            }
+        }
+    }
+
+    public IReadOnlyList<RedactionPreset> RedactionPresets { get; } = Enum.GetValues<RedactionPreset>();
+
+    public RedactionPreset SelectedRedactionPreset
+    {
+        get => _selectedRedactionPreset;
+        set => SetProperty(ref _selectedRedactionPreset, value);
+    }
+
+    public string RedactionSearchText
+    {
+        get => _redactionSearchText;
+        set => SetProperty(ref _redactionSearchText, value);
+    }
+
+    public string RedactionSummaryText
+    {
+        get => _redactionSummaryText;
+        private set => SetProperty(ref _redactionSummaryText, value);
+    }
+
+    public string PfxCertificatePath
+    {
+        get => _pfxCertificatePath;
+        set => SetProperty(ref _pfxCertificatePath, value);
+    }
+
+    public string PfxPassword
+    {
+        get => _pfxPassword;
+        set => SetProperty(ref _pfxPassword, value);
+    }
+
+    public string SignatureReason
+    {
+        get => _signatureReason;
+        set => SetProperty(ref _signatureReason, value);
+    }
+
+    public string SignatureStatusText
+    {
+        get => _signatureStatusText;
+        private set => SetProperty(ref _signatureStatusText, value);
+    }
+
+    public string CompareSummaryText
+    {
+        get => _compareSummaryText;
+        private set => SetProperty(ref _compareSummaryText, value);
+    }
+
+    public string PdfAStatusText
+    {
+        get => _pdfAStatusText;
+        private set => SetProperty(ref _pdfAStatusText, value);
+    }
+
     public int ActiveInspectorTabIndex
     {
         get => _activeInspectorTabIndex;
@@ -1359,7 +1459,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             || IsDiagnosticsVisible
             || IsPainelRegioesVisivel
             || _isCommentsPaneOpen
-            || _isFormsPaneOpen);
+            || _isFormsPaneOpen
+            || _isSecurityPaneOpen);
 
     public bool IsDarkMode
     {
@@ -1671,6 +1772,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         FillSignSignatureCommand.NotifyCanExecuteChanged();
         FillSignCheckCommand.NotifyCanExecuteChanged();
         FillSignCrossCommand.NotifyCanExecuteChanged();
+        RedactSensitiveDataCommand.NotifyCanExecuteChanged();
+        SignWithPfxCommand.NotifyCanExecuteChanged();
+        VerifyDigitalSignaturesCommand.NotifyCanExecuteChanged();
+        CompareWithAnotherPdfCommand.NotifyCanExecuteChanged();
+        ValidatePdfAComplianceCommand.NotifyCanExecuteChanged();
+        ConvertToPdfAComplianceCommand.NotifyCanExecuteChanged();
         _activeTab?.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
         if (_isCommandPaletteOpen)
         {
@@ -1841,10 +1948,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                     IsDiagnosticsVisible = false;
                     IsCommentsPaneOpen = false;
                     IsFormsPaneOpen = false;
+                    IsSecurityPaneOpen = false;
                     Bookmarks.Clear();
                     PageAnnotations.Clear();
                     FormFields.Clear();
                     SelectedFormField = null;
+                    RedactionSummaryText = string.Empty;
+                    SignatureStatusText = string.Empty;
+                    CompareSummaryText = string.Empty;
+                    PdfAStatusText = string.Empty;
                     _outlinesDirty = false;
                 }
             }
@@ -3364,6 +3476,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         new("form-flatten", "Achatar formulário (Flatten)", "Formulários", string.Empty, FlattenFormsCommand),
         new("fillsign-sig", "Preencher e Assinar: Inserir Rubrica", "Formulários", string.Empty, FillSignSignatureCommand),
         new("fillsign-check", "Preencher e Assinar: Marca ✓", "Formulários", string.Empty, FillSignCheckCommand),
+        new("sec-redact", "Redação Real: Redigir dados sensíveis (CPF/CNPJ/E-mail)", "Segurança", string.Empty, RedactSensitiveDataCommand),
+        new("sec-sign-pfx", "Assinar Digitalmente com Certificado A1 (.pfx)", "Segurança", string.Empty, SignWithPfxCommand),
+        new("sec-verify-sig", "Verificar Assinaturas Digitais (PAdES)", "Segurança", string.Empty, VerifyDigitalSignaturesCommand),
+        new("sec-compare", "Comparar Documento com outro PDF...", "Ferramentas", string.Empty, CompareWithAnotherPdfCommand),
+        new("sec-pdfa-check", "Validar conformidade PDF/A-2b", "Conformidade", string.Empty, ValidatePdfAComplianceCommand),
+        new("sec-pdfa-convert", "Aplicar metadados PDF/A-2b", "Conformidade", string.Empty, ConvertToPdfAComplianceCommand),
     ];
 
     private void ToggleCommandPalette()
@@ -3898,6 +4016,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 IsFormsPaneOpen = true;
                 ActiveInspectorTabIndex = 5;
                 RefreshFormFieldsList();
+                break;
+            case "Seguranca":
+                IsSecurityPaneOpen = true;
+                ActiveInspectorTabIndex = 6;
                 break;
         }
     }
@@ -4434,6 +4556,179 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         {
             RefreshPageAnnotationsList();
             StatusText = $"Marca ✕ inserida na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    // ----------------------------------------- Fase 6: Redação Real, Assinatura PAdES, Comparar & PDF/A ----
+
+    private void ApplyTrueRedactionOnDocument()
+    {
+        if (_viewer is null) return;
+        var pages = CollectAllPageModels();
+        if (pages.Count == 0) return;
+
+        var matches = PdfRedactionEngine.FindCandidates(
+            pages,
+            _selectedRedactionPreset,
+            _redactionSearchText,
+            isRegex: false);
+        if (matches.Count == 0)
+        {
+            RedactionSummaryText = "Nenhuma ocorrência encontrada.";
+            StatusText = RedactionSummaryText;
+            return;
+        }
+
+        if (_viewer.ApplyTrueRedaction(matches))
+        {
+            RefreshPageAnnotationsList();
+            RedactionSummaryText = $"{matches.Count} ocorrência(s) redigida(s). Salve (Ctrl+S) para tornar permanente.";
+            StatusText = RedactionSummaryText;
+        }
+    }
+
+    private async Task SignWithPfxAsync()
+    {
+        if (_viewer is null || IsBusy) return;
+        if (string.IsNullOrWhiteSpace(_pfxCertificatePath) || !File.Exists(_pfxCertificatePath))
+        {
+            SignatureStatusText = "Informe o caminho de um certificado .pfx válido.";
+            StatusText = SignatureStatusText;
+            return;
+        }
+
+        if (!await ConfirmPendingEditsAsync()) return;
+
+        var targetPath = _viewer.FilePath;
+        var sourcePath = _viewer.SourcePath;
+        var staged = Path.Combine(Path.GetTempPath(), $"pdfstudio-sign-{Guid.NewGuid():N}.pdf");
+
+        IsBusy = true;
+        StatusText = "Assinando documento digitalmente (PAdES / PKCS#7)...";
+        try
+        {
+            using var cert = PdfDigitalSigner.LoadPfx(_pfxCertificatePath, _pfxPassword);
+            var pageIdx = Math.Max(0, _viewer.CurrentPage - 1);
+            await Task.Run(() => PdfDigitalSigner.SignPdf(
+                sourcePath,
+                staged,
+                cert,
+                reason: string.IsNullOrWhiteSpace(_signatureReason) ? "Aprovado digitalmente" : _signatureReason,
+                pageIndex: pageIdx)).ConfigureAwait(true);
+
+            await CloseViewerAsync().ConfigureAwait(true);
+            File.Move(staged, targetPath, overwrite: true);
+            await OpenDocumentAsync(targetPath).ConfigureAwait(true);
+            VerifyDigitalSignaturesOnDocument();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao assinar PDF digitalmente.");
+            SignatureStatusText = $"Falha ao assinar: {ex.Message}";
+            StatusText = SignatureStatusText;
+        }
+        finally
+        {
+            try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+            IsBusy = false;
+        }
+    }
+
+    private void VerifyDigitalSignaturesOnDocument()
+    {
+        if (_viewer is null) return;
+        try
+        {
+            var path = _viewer.SourcePath;
+            var results = PdfDigitalSigner.VerifyPdfSignatures(path);
+            if (results.Count == 0)
+            {
+                SignatureStatusText = "Nenhuma assinatura criptográfica (/Type /Sig) encontrada.";
+            }
+            else
+            {
+                SignatureStatusText = string.Join(
+                    " | ",
+                    results.Select(r => r.StatusSummary));
+            }
+            StatusText = SignatureStatusText;
+        }
+        catch (Exception ex)
+        {
+            SignatureStatusText = $"Erro ao verificar assinatura: {ex.Message}";
+            StatusText = SignatureStatusText;
+        }
+    }
+
+    private async Task CompareWithAnotherPdfAsync()
+    {
+        if (_viewer is null || IsBusy) return;
+        var secondPath = _fileDialog.OpenPdf();
+        if (string.IsNullOrWhiteSpace(secondPath) || !File.Exists(secondPath))
+        {
+            return;
+        }
+
+        await CompareAgainstPathAsync(secondPath);
+    }
+
+    /// <summary>Compara o documento atual contra um segundo PDF informado.</summary>
+    public Task CompareAgainstPathAsync(string secondPdfPath)
+    {
+        if (_viewer is null || string.IsNullOrWhiteSpace(secondPdfPath))
+        {
+            return Task.CompletedTask;
+        }
+
+        var report = DocumentCompareEngine.CompareRawFiles(_viewer.SourcePath, secondPdfPath);
+        CompareSummaryText = report.Summary;
+        StatusText = report.Summary;
+        return Task.CompletedTask;
+    }
+
+    private void ValidatePdfAOnDocument()
+    {
+        if (_viewer is null) return;
+        var report = PdfAEngine.Validate(_viewer.SourcePath);
+        PdfAStatusText = report.IsCompliant
+            ? $"{report.Profile}: Conformidade estrutural VÁLIDA."
+            : $"{report.Profile}: {report.Issues.Count} pendência(s) — {report.Issues[0].Message}";
+        StatusText = PdfAStatusText;
+    }
+
+    private async Task ConvertToPdfA2bAsync()
+    {
+        if (_viewer is null || IsBusy) return;
+        if (!await ConfirmPendingEditsAsync()) return;
+
+        var targetPath = _viewer.FilePath;
+        var sourcePath = _viewer.SourcePath;
+        var staged = Path.Combine(Path.GetTempPath(), $"pdfstudio-pdfa-{Guid.NewGuid():N}.pdf");
+
+        IsBusy = true;
+        StatusText = "Aplicando metadados XMP e OutputIntent PDF/A-2b...";
+        try
+        {
+            await Task.Run(() => PdfAEngine.ApplyPdfA2bComplianceMetadata(
+                sourcePath,
+                staged,
+                Path.GetFileNameWithoutExtension(targetPath))).ConfigureAwait(true);
+
+            await CloseViewerAsync().ConfigureAwait(true);
+            File.Move(staged, targetPath, overwrite: true);
+            await OpenDocumentAsync(targetPath).ConfigureAwait(true);
+            ValidatePdfAOnDocument();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao converter metadados para PDF/A-2b.");
+            PdfAStatusText = $"Falha PDF/A: {ex.Message}";
+            StatusText = PdfAStatusText;
+        }
+        finally
+        {
+            try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+            IsBusy = false;
         }
     }
 }

@@ -609,6 +609,57 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
+                        <TabItem Header="Segurança">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                                <StackPanel>
+                                    <TextBlock Text="REDAÇÃO REAL (TRUE REDACTION)" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
+                                    <ComboBox ItemsSource="{Binding RedactionPresets}"
+                                              SelectedItem="{Binding SelectedRedactionPreset, Mode=TwoWay}"
+                                              Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button DockPanel.Dock="Right" Content="🕵 Redigir" Command="{Binding RedactSensitiveDataCommand}"
+                                                Padding="8,4" Margin="4,0,0,0" Background="#1F1F1F" Foreground="White" BorderThickness="0" />
+                                        <TextBox Text="{Binding RedactionSearchText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3"
+                                                 ToolTip="Termo/regex customizado (quando Preset = Custom)" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding RedactionSummaryText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.85" />
+
+                                    <Separator Margin="0,2,0,8" />
+
+                                    <TextBlock Text="ASSINATURA DIGITAL PAdES (.PFX / ICP-BRASIL)" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
+                                    <TextBox Text="{Binding PfxCertificatePath, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" Margin="0,0,0,4"
+                                             ToolTip="Caminho completo do certificado A1 (.pfx)" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <TextBox Width="110" DockPanel.Dock="Left" Text="{Binding PfxPassword, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" Margin="0,0,4,0" ToolTip="Senha do PFX" />
+                                        <TextBox Text="{Binding SignatureReason, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" ToolTip="Motivo da assinatura" />
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <Button Content="✍ Assinar PAdES" Command="{Binding SignWithPfxCommand}" Padding="8,4" Margin="0,0,4,4" Background="#1473E6" Foreground="White" BorderThickness="0" />
+                                        <Button Content="✓ Verificar Assinaturas" Command="{Binding VerifyDigitalSignaturesCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding SignatureStatusText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.85" />
+
+                                    <Separator Margin="0,2,0,8" />
+
+                                    <TextBlock Text="COMPARAR DOCUMENTOS" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,4" />
+                                    <Button Content="⚖ Comparar com outro PDF..." Command="{Binding CompareWithAnotherPdfCommand}" Padding="8,4" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding CompareSummaryText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.85" />
+
+                                    <Separator Margin="0,2,0,8" />
+
+                                    <TextBlock Text="CONFORMIDADE PDF/A-2b" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,4" />
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <Button Content="Validar PDF/A" Command="{Binding ValidatePdfAComplianceCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="Aplicar PDF/A-2b" Command="{Binding ConvertToPdfAComplianceCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding PdfAStatusText}" FontSize="11" TextWrapping="Wrap" Opacity="0.85" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
                     </TabControl>
                 </Border>
 
@@ -639,6 +690,10 @@
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" />
                                 <Button Content="📝  Preparar Formulário" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding PrepareFormCommand}" />
+                                <Button Content="🕵  Redigir / PAdES / PDF-A" Style="{StaticResource AcrobatRightToolButtonStyle}"
+                                        Command="{Binding OpenInspectorTabCommand}" CommandParameter="Seguranca" />
+                                <Button Content="⚖  Comparar PDFs" Style="{StaticResource AcrobatRightToolButtonStyle}"
+                                        Command="{Binding CompareWithAnotherPdfCommand}" />
                                 <Button Content="🔎  Digitalizar e OCR" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="OCR" />
                                 <Button Content="✂  Dividir PDF" Style="{StaticResource AcrobatRightToolButtonStyle}"
@@ -832,6 +887,18 @@
                                 <StackPanel>
                                     <TextBlock Text="🩺 Diagnóstico (F8)" FontWeight="Bold" FontSize="13" Foreground="#4F46E5" />
                                     <TextBlock Text="Classificação digital/scan e integridade do PDF" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Seguranca">
+                                <StackPanel>
+                                    <TextBlock Text="🕵 Redigir e Assinar PAdES" FontWeight="Bold" FontSize="13" Foreground="#B91C1C" />
+                                    <TextBlock Text="Tarja definitiva por Regex (CPF/CNPJ/E-mail), certificado .pfx e PDF/A" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding CompareWithAnotherPdfCommand}">
+                                <StackPanel>
+                                    <TextBlock Text="⚖ Comparar Arquivos" FontWeight="Bold" FontSize="13" Foreground="#0284C7" />
+                                    <TextBlock Text="Comparar texto e diferenças estruturais entre dois PDFs" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
                         </WrapPanel>

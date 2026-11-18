@@ -12,6 +12,7 @@ using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
 using PDFStudio.Core.Forms;
 using PDFStudio.Core.Pdf;
+using PDFStudio.Core.Redaction;
 using PDFStudio.DocumentModel;
 using PDFStudio.Rendering;
 using PDFStudio.Storage;
@@ -2664,6 +2665,20 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         _stack.Push(new FlattenFormFieldsCommand(fields));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    /// <summary>Fase 6: aplica Redação Real (sanitiza texto subjacente + tarja preta opaca) com Undo/Redo.</summary>
+    public bool ApplyTrueRedaction(IReadOnlyList<RedactionMatch> matches)
+    {
+        ArgumentNullException.ThrowIfNull(matches);
+        if (_stack is null || matches.Count == 0)
+        {
+            return false;
+        }
+
+        _stack.Push(new ApplyRedactionCommand(matches));
         OnPropertyChanged(nameof(HasUnsavedEdits));
         return true;
     }
