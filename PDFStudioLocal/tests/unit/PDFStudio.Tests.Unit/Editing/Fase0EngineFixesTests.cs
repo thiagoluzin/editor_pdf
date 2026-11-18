@@ -156,7 +156,7 @@ public sealed class Fase0EngineFixesTests
             }
 
             // Converte para PDF 1.5+ com /ObjStm e /Type /XRef via qpdf.
-            var gen = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            using var gen = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = qpdf.ExecutablePath!,
                 ArgumentList = { "--object-streams=generate", rawPdf, objStmPdf },
@@ -177,7 +177,14 @@ public sealed class Fase0EngineFixesTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch
+            {
+                // Melhor esforço de limpeza em diretório temporário de teste no Windows.
+            }
         }
     }
 

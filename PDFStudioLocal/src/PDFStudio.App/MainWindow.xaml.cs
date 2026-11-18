@@ -48,12 +48,13 @@ public partial class MainWindow : Window
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
     private void OnCapabilitiesClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "PDF Studio Local — versão 2.0 (Estilo Adobe Acrobat Pro DC + Fase 4)\n\n" +
-        "• Interface estilo Adobe Acrobat Pro DC: Barra superior PDF | Início | Ferramentas | Abas, Central de Ferramentas categorizada, Barra Contextual, Painel Esquerdo (Miniaturas/Marcadores/Comentários) e Painel Direito de Ferramentas.\n" +
-        "• Sessão viva com prévia imediata no canvas, Desfazer/Refazer contínuo após Ctrl+S e crash recovery SQLite WAL.\n" +
-        "• Anotações (/Annots): Destacar, Sublinhar, Tachado, Nota Adesiva, Carimbos (APROVADO/CONFIDENCIAL/RASCUNHO), Retângulos, Marcadores (/Outlines), Cabeçalho/Rodapé, Marca d'Água, Numeração Bates e Recortar Página (/CropBox).\n" +
-        "• Edição avançada: parágrafos multi-linha (Unir/Dividir), subsetting TrueType, clique direto em regiões escaneadas (ClearScan), Split View, Paleta de Comandos (Ctrl+K), Modo Escuro Inteligente, Impressão (Ctrl+P) e Zoom até 800%.\n" +
-        "• Ferramentas completas: Dividir, Criar/Juntar, Proteger AES-256, Remover senha, Comprimir (PDF 1.5+ /ObjStm), Exportar Word/Excel/PPTX e Lote.",
+        "PDF Studio Local — versão 2.0 Completa (Estilo Adobe Acrobat Pro DC)\n\n" +
+        "• Interface estilo Adobe Acrobat Pro DC: Barra superior PDF | Início | Ferramentas | Abas, Central de Ferramentas categorizada, Barra Contextual, Painel Esquerdo (Miniaturas/Marcadores/Comentários) e Painel Direito com Inspetor Unificado.\n" +
+        "• Sessão viva com prévia imediata no canvas, Desfazer/Refazer contínuo após Ctrl+S, Multi-Abas, Split View, Command Palette (Ctrl+K), Modo Escuro Inteligente, Impressão (Ctrl+P) e Zoom até 800%.\n" +
+        "• Edição & OCR: parágrafos multi-linha (Unir/Dividir), subsetting TrueType, clique direto em regiões escaneadas (ClearScan), estilos, cores, inserção de blocos e manipulação completa de imagens e páginas.\n" +
+        "• Anotações & Organização (Fase 4): Destacar, Sublinhar, Tachado, Nota Adesiva, Carimbos, Marcadores (/Outlines), Cabeçalho/Rodapé, Marca d'Água, Numeração Bates e Recortar Página (/CropBox).\n" +
+        "• Formulários Interativos (Fase 5): Preparar Formulário automático, Fill & Sign (Rubrica/✓/✕), edição e gravação de campos AcroForm + Flatten.\n" +
+        "• Segurança Jurídica, Conformidade & Automação Pro (Fases 6–7): Redação Real (CPF/CNPJ/E-mail), Assinatura Digital PAdES (.pfx / PKCS#7) + verificador local, Comparar PDFs, PDF/A-2b, Action Wizard e Assistente Local Offline com citações clicáveis.",
         "Capacidades e limitações", MessageBoxButton.OK, MessageBoxImage.Information);
 
     private void OnExitClick(object sender, RoutedEventArgs e)

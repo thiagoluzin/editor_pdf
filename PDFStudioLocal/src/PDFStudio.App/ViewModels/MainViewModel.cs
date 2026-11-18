@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Analysis;
 using PDFStudio.App.Services;
 using PDFStudio.Core.Annotations;
+using PDFStudio.Core.Automation;
 using PDFStudio.Core.Compare;
 using PDFStudio.Core.Compliance;
 using PDFStudio.Core.Editing;
@@ -145,6 +146,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private string _signatureStatusText = string.Empty;
     private string _compareSummaryText = string.Empty;
     private string _pdfAStatusText = string.Empty;
+    private bool _isAutomationPaneOpen;
+    private ActionWizardPreset _selectedActionWizardPreset = ActionWizardEngine.BuiltInPresets[0];
+    private string _actionWizardStatusText = string.Empty;
+    private string _assistantQuestionText = string.Empty;
+    private string _localSummaryText = string.Empty;
     private IReadOnlyList<CommandPaletteItem> _allPaletteItems = Array.Empty<CommandPaletteItem>();
     private IReadOnlyList<CommandPaletteItem> _filteredPaletteItems = Array.Empty<CommandPaletteItem>();
     private System.Windows.Threading.DispatcherTimer? _livePreviewTimer;
@@ -453,6 +459,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         CompareWithAnotherPdfCommand = new AsyncRelayCommand(CompareWithAnotherPdfAsync, () => HasDocument && !IsBusy);
         ValidatePdfAComplianceCommand = new RelayCommand(ValidatePdfAOnDocument, () => HasDocument);
         ConvertToPdfAComplianceCommand = new AsyncRelayCommand(ConvertToPdfA2bAsync, () => HasDocument && !IsBusy);
+
+        RunActionWizardCommand = new AsyncRelayCommand(RunSelectedActionWizardAsync, () => HasDocument && !IsBusy);
+        GenerateLocalSummaryCommand = new RelayCommand(GenerateLocalSummary, () => HasDocument);
+        NavigateToCitationCommand = new RelayCommand<DocumentCitation?>(NavigateToCitation, c => c is not null && HasDocument);
 
         _allPaletteItems = BuildCommandPaletteItems();
         _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
@@ -1131,10 +1141,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public IRelayCommand ValidatePdfAComplianceCommand { get; }
     public IAsyncRelayCommand ConvertToPdfAComplianceCommand { get; }
 
+    public IAsyncRelayCommand RunActionWizardCommand { get; }
+    public IRelayCommand GenerateLocalSummaryCommand { get; }
+    public IRelayCommand<DocumentCitation?> NavigateToCitationCommand { get; }
+
     public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
     public ObservableCollection<PdfBookmarkNode> Bookmarks { get; } = [];
     public ObservableCollection<PdfAnnotationItem> PageAnnotations { get; } = [];
     public ObservableCollection<PdfFormField> FormFields { get; } = [];
+    public ObservableCollection<DocumentCitation> SummaryCitations { get; } = [];
 
     public DocumentTabItem? ActiveTab
     {
@@ -1447,6 +1462,48 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         private set => SetProperty(ref _pdfAStatusText, value);
     }
 
+    public bool IsAutomationPaneOpen
+    {
+        get => _isAutomationPaneOpen;
+        set
+        {
+            if (SetProperty(ref _isAutomationPaneOpen, value))
+            {
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+                if (value)
+                {
+                    ActiveInspectorTabIndex = 7;
+                }
+            }
+        }
+    }
+
+    public IReadOnlyList<ActionWizardPreset> ActionWizardPresets => ActionWizardEngine.BuiltInPresets;
+
+    public ActionWizardPreset SelectedActionWizardPreset
+    {
+        get => _selectedActionWizardPreset;
+        set => SetProperty(ref _selectedActionWizardPreset, value);
+    }
+
+    public string ActionWizardStatusText
+    {
+        get => _actionWizardStatusText;
+        private set => SetProperty(ref _actionWizardStatusText, value);
+    }
+
+    public string AssistantQuestionText
+    {
+        get => _assistantQuestionText;
+        set => SetProperty(ref _assistantQuestionText, value);
+    }
+
+    public string LocalSummaryText
+    {
+        get => _localSummaryText;
+        private set => SetProperty(ref _localSummaryText, value);
+    }
+
     public int ActiveInspectorTabIndex
     {
         get => _activeInspectorTabIndex;
@@ -1460,7 +1517,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             || IsPainelRegioesVisivel
             || _isCommentsPaneOpen
             || _isFormsPaneOpen
-            || _isSecurityPaneOpen);
+            || _isSecurityPaneOpen
+            || _isAutomationPaneOpen);
 
     public bool IsDarkMode
     {
@@ -1778,6 +1836,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         CompareWithAnotherPdfCommand.NotifyCanExecuteChanged();
         ValidatePdfAComplianceCommand.NotifyCanExecuteChanged();
         ConvertToPdfAComplianceCommand.NotifyCanExecuteChanged();
+        RunActionWizardCommand.NotifyCanExecuteChanged();
+        GenerateLocalSummaryCommand.NotifyCanExecuteChanged();
+        NavigateToCitationCommand.NotifyCanExecuteChanged();
         _activeTab?.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
         if (_isCommandPaletteOpen)
         {
@@ -1949,14 +2010,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                     IsCommentsPaneOpen = false;
                     IsFormsPaneOpen = false;
                     IsSecurityPaneOpen = false;
+                    IsAutomationPaneOpen = false;
                     Bookmarks.Clear();
                     PageAnnotations.Clear();
                     FormFields.Clear();
+                    SummaryCitations.Clear();
                     SelectedFormField = null;
                     RedactionSummaryText = string.Empty;
                     SignatureStatusText = string.Empty;
                     CompareSummaryText = string.Empty;
                     PdfAStatusText = string.Empty;
+                    ActionWizardStatusText = string.Empty;
+                    LocalSummaryText = string.Empty;
                     _outlinesDirty = false;
                 }
             }
@@ -3482,6 +3547,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         new("sec-compare", "Comparar Documento com outro PDF...", "Ferramentas", string.Empty, CompareWithAnotherPdfCommand),
         new("sec-pdfa-check", "Validar conformidade PDF/A-2b", "Conformidade", string.Empty, ValidatePdfAComplianceCommand),
         new("sec-pdfa-convert", "Aplicar metadados PDF/A-2b", "Conformidade", string.Empty, ConvertToPdfAComplianceCommand),
+        new("auto-wizard", "Executar Action Wizard (Fluxo Automatizado)", "Automação", string.Empty, RunActionWizardCommand),
+        new("auto-summary", "Resumo & Assistente Local Offline (IA)", "Automação", string.Empty, GenerateLocalSummaryCommand),
     ];
 
     private void ToggleCommandPalette()
@@ -4020,6 +4087,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             case "Seguranca":
                 IsSecurityPaneOpen = true;
                 ActiveInspectorTabIndex = 6;
+                break;
+            case "Automacao":
+                IsAutomationPaneOpen = true;
+                ActiveInspectorTabIndex = 7;
                 break;
         }
     }
@@ -4730,5 +4801,71 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             try { if (File.Exists(staged)) File.Delete(staged); } catch { }
             IsBusy = false;
         }
+    }
+
+    // ----------------------------------------- Fase 7: Action Wizard & Assistente Local Offline ----
+
+    private async Task RunSelectedActionWizardAsync()
+    {
+        if (_viewer is null || IsBusy) return;
+        var targetPath = _viewer.FilePath;
+        var sourcePath = _viewer.SourcePath;
+        var pages = CollectAllPageModels();
+        var preset = _selectedActionWizardPreset;
+        var staged = Path.Combine(Path.GetTempPath(), $"pdfstudio-aw-ui-{Guid.NewGuid():N}.pdf");
+
+        IsBusy = true;
+        StatusText = $"Executando Action Wizard '{preset.Name}'...";
+        try
+        {
+            var report = await Task.Run(() =>
+                ActionWizardEngine.Execute(sourcePath, staged, pages, preset)).ConfigureAwait(true);
+
+            await CloseViewerAsync().ConfigureAwait(true);
+            File.Move(staged, targetPath, overwrite: true);
+            await OpenDocumentAsync(targetPath).ConfigureAwait(true);
+
+            ActionWizardStatusText = report.Summary;
+            StatusText = report.Summary;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao executar Action Wizard.");
+            ActionWizardStatusText = $"Falha no Action Wizard: {ex.Message}";
+            StatusText = ActionWizardStatusText;
+        }
+        finally
+        {
+            try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+            IsBusy = false;
+        }
+    }
+
+    private void GenerateLocalSummary()
+    {
+        if (_viewer is null) return;
+        var pages = CollectAllPageModels();
+        var result = string.IsNullOrWhiteSpace(_assistantQuestionText)
+            ? LocalDocumentSummarizer.Summarize(pages, Path.GetFileName(_viewer.FilePath))
+            : LocalDocumentSummarizer.AnswerQuestion(pages, _assistantQuestionText);
+
+        LocalSummaryText = result.SummaryText;
+        SummaryCitations.Clear();
+        foreach (var c in result.Citations)
+        {
+            SummaryCitations.Add(c);
+        }
+
+        StatusText = string.IsNullOrWhiteSpace(_assistantQuestionText)
+            ? $"Resumo local gerado ({result.Citations.Count} citação(ões))"
+            : $"Pesquisa local concluída ({result.Citations.Count} citação(ões))";
+    }
+
+    private void NavigateToCitation(DocumentCitation? citation)
+    {
+        if (citation is null || _viewer is null) return;
+        ActiveShellView = "Documento";
+        _viewer.GoToPage(citation.OneBasedPageNumber);
+        StatusText = $"Citação aberta: Página {citation.OneBasedPageNumber}";
     }
 }

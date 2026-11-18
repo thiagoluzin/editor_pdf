@@ -660,6 +660,51 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
+                        <TabItem Header="Automação">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                                <StackPanel>
+                                    <TextBlock Text="ACTION WIZARD (AUTOMAÇÃO PRO)" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
+                                    <ComboBox ItemsSource="{Binding ActionWizardPresets}"
+                                              SelectedItem="{Binding SelectedActionWizardPreset, Mode=TwoWay}"
+                                              DisplayMemberPath="Name"
+                                              Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding SelectedActionWizardPreset.Description}" FontSize="11" TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6" />
+                                    <Button Content="▶ Executar Fluxo Automatizado" Command="{Binding RunActionWizardCommand}"
+                                            Padding="8,5" Margin="0,0,0,4" Background="#1473E6" Foreground="White" BorderThickness="0" />
+                                    <TextBlock Text="{Binding ActionWizardStatusText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" Opacity="0.85" />
+
+                                    <Separator Margin="0,2,0,8" />
+
+                                    <TextBlock Text="ASSISTENTE LOCAL 100% OFFLINE" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,6">
+                                        <Button DockPanel.Dock="Right" Content="Analisar" Command="{Binding GenerateLocalSummaryCommand}" Padding="8,3" Margin="4,0,0,0" />
+                                        <TextBox Text="{Binding AssistantQuestionText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3"
+                                                 ToolTip="Deixe vazio para resumo geral ou pergunte algo sobre o PDF" />
+                                    </DockPanel>
+                                    <TextBox Text="{Binding LocalSummaryText, Mode=OneWay}"
+                                             IsReadOnly="True" TextWrapping="Wrap" Height="130"
+                                             VerticalScrollBarVisibility="Auto" Padding="6" Margin="0,0,0,6"
+                                             Background="{DynamicResource ShellSurfaceBrush}"
+                                             BorderBrush="{DynamicResource ShellBorderBrush}" />
+                                    <TextBlock Text="CITAÇÕES CLICÁVEIS:" FontWeight="Bold" FontSize="10.5" Opacity="0.7" Margin="0,0,0,4" />
+                                    <ListBox ItemsSource="{Binding SummaryCitations}" Height="110"
+                                             Background="{DynamicResource ShellSurfaceBrush}"
+                                             BorderBrush="{DynamicResource ShellBorderBrush}">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Left"
+                                                        Command="{Binding DataContext.NavigateToCitationCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                        CommandParameter="{Binding}">
+                                                    <TextBlock Text="{Binding DisplayLabel}" TextWrapping="Wrap" FontSize="11" Foreground="#1473E6" />
+                                                </Button>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
                     </TabControl>
                 </Border>
 
@@ -692,6 +737,8 @@
                                         Command="{Binding PrepareFormCommand}" />
                                 <Button Content="🕵  Redigir / PAdES / PDF-A" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="Seguranca" />
+                                <Button Content="🤖  Action Wizard e IA Local" Style="{StaticResource AcrobatRightToolButtonStyle}"
+                                        Command="{Binding OpenInspectorTabCommand}" CommandParameter="Automacao" />
                                 <Button Content="⚖  Comparar PDFs" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding CompareWithAnotherPdfCommand}" />
                                 <Button Content="🔎  Digitalizar e OCR" Style="{StaticResource AcrobatRightToolButtonStyle}"
@@ -899,6 +946,12 @@
                                 <StackPanel>
                                     <TextBlock Text="⚖ Comparar Arquivos" FontWeight="Bold" FontSize="13" Foreground="#0284C7" />
                                     <TextBlock Text="Comparar texto e diferenças estruturais entre dois PDFs" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Automacao">
+                                <StackPanel>
+                                    <TextBlock Text="🤖 Action Wizard e IA Local" FontWeight="Bold" FontSize="13" Foreground="#7C3AED" />
+                                    <TextBlock Text="Fluxos automatizados e resumo offline com citações clicáveis" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
