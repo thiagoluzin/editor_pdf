@@ -10,6 +10,7 @@ using PDFStudio.Analysis;
 using PDFStudio.Core.Annotations;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
+using PDFStudio.Core.Forms;
 using PDFStudio.Core.Pdf;
 using PDFStudio.DocumentModel;
 using PDFStudio.Rendering;
@@ -2607,9 +2608,65 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         return EditPlanBuilder.CollectDirtyPlans(pages, _textEngine);
     }
 
-    /// <summary>Fase 4: devolve as páginas com anotações/marcações acumuladas na sessão.</summary>
+    /// <summary>Fase 4/5: devolve as páginas com anotações, marcações ou formulários modificados.</summary>
     public IReadOnlyList<PageModel> GetOverlayPages() =>
-        EnumeratePageModels().Where(p => p.Annotations.Count > 0).ToList();
+        EnumeratePageModels().Where(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified)).ToList();
+
+    /// <summary>Fase 5: adiciona um campo de formulário AcroForm empilhado na <see cref="CommandStack"/>.</summary>
+    public bool AddFormField(PdfFormField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (_stack is null || _objectProvider?.GetPageModel(field.PageIndex) is not { } page)
+        {
+            return false;
+        }
+
+        _stack.Push(new AddFormFieldCommand(page, field));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    /// <summary>Fase 5: adiciona campos detectados pelo Prepare Form em 1 passo de Undo.</summary>
+    public bool AddFormFieldsBatch(IReadOnlyList<(PageModel Page, PdfFormField Field)> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (_stack is null || entries.Count == 0)
+        {
+            return false;
+        }
+
+        _stack.Push(new AddFormFieldsBatchCommand(entries));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    /// <summary>Fase 5: preenche ou marca um campo de formulário existente com Undo/Redo.</summary>
+    public bool UpdateFormField(PdfFormField field, string newValue, bool newChecked)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (_stack is null)
+        {
+            return false;
+        }
+
+        _stack.Push(new UpdateFormFieldCommand(field, newValue, newChecked));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    /// <summary>Fase 5: achata campos selecionados no conteúdo estático da página com Undo/Redo.</summary>
+    public bool FlattenFormFields(IReadOnlyList<PdfFormField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (_stack is null || fields.Count == 0)
+        {
+            return false;
+        }
+
+        _stack.Push(new FlattenFormFieldsCommand(fields));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
 
     /// <summary>Fase 4: obtém o <see cref="PageModel"/> da página informada (0-based).</summary>
     public PageModel? GetPageModel(int pageIndex) => _objectProvider?.GetPageModel(pageIndex);

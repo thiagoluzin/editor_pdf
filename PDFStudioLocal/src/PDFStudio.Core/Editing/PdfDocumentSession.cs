@@ -122,7 +122,7 @@ public sealed class PdfDocumentSession : IDisposable
         ArgumentNullException.ThrowIfNull(plans);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var hasOverlays = overlayPages is { Count: > 0 } && overlayPages.Any(p => p.Annotations.Count > 0);
+        var hasOverlays = overlayPages is { Count: > 0 } && overlayPages.Any(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified));
         var hasPageChanges = pageSequence is { HasChanges: true };
 
         lock (_revisionLock)

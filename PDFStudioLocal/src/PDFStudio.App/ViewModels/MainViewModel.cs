@@ -9,6 +9,7 @@ using PDFStudio.App.Services;
 using PDFStudio.Core.Annotations;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
+using PDFStudio.Core.Forms;
 using PDFStudio.Core.Outlines;
 using PDFStudio.Core.PageStamping;
 using PDFStudio.Core.Pdf;
@@ -124,6 +125,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private string _batesPrefix = "DOC-";
     private int _batesStartNumber = 1;
     private double _cropMarginPt = 36.0;
+    private bool _isFormsPaneOpen;
+    private PdfFormField? _selectedFormField;
+    private string _formFieldEditValue = string.Empty;
+    private bool _formFieldEditChecked;
+    private string _newFormFieldName = "campo_novo";
+    private string _signerNameText = "Assinado Digitalmente";
     private IReadOnlyList<CommandPaletteItem> _allPaletteItems = Array.Empty<CommandPaletteItem>();
     private IReadOnlyList<CommandPaletteItem> _filteredPaletteItems = Array.Empty<CommandPaletteItem>();
     private System.Windows.Threading.DispatcherTimer? _livePreviewTimer;
@@ -416,6 +423,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         ApplyBatesNumberingCommand = new RelayCommand(ApplyBatesNumbering, () => HasDocument);
         ApplyCropCurrentPageCommand = new RelayCommand(ApplyCropCurrentPage, () => HasDocument);
         ResetCropCurrentPageCommand = new RelayCommand(ResetCropCurrentPage, () => HasDocument);
+
+        PrepareFormCommand = new RelayCommand(PrepareFormOnDocument, () => HasDocument);
+        AddTextFormFieldCommand = new RelayCommand(AddTextFormField, () => HasDocument);
+        AddCheckBoxFormFieldCommand = new RelayCommand(AddCheckBoxFormField, () => HasDocument);
+        UpdateSelectedFormFieldCommand = new RelayCommand(UpdateSelectedFormField, () => SelectedFormField is not null && HasDocument);
+        FlattenFormsCommand = new RelayCommand(FlattenAllForms, () => FormFields.Any(f => !f.IsFlattened) && HasDocument);
+        FillSignSignatureCommand = new RelayCommand(AddFillSignSignature, () => HasDocument);
+        FillSignCheckCommand = new RelayCommand(AddFillSignCheck, () => HasDocument);
+        FillSignCrossCommand = new RelayCommand(AddFillSignCross, () => HasDocument);
 
         _allPaletteItems = BuildCommandPaletteItems();
         _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
@@ -1078,9 +1094,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public IRelayCommand ApplyCropCurrentPageCommand { get; }
     public IRelayCommand ResetCropCurrentPageCommand { get; }
 
+    public IRelayCommand PrepareFormCommand { get; }
+    public IRelayCommand AddTextFormFieldCommand { get; }
+    public IRelayCommand AddCheckBoxFormFieldCommand { get; }
+    public IRelayCommand UpdateSelectedFormFieldCommand { get; }
+    public IRelayCommand FlattenFormsCommand { get; }
+    public IRelayCommand FillSignSignatureCommand { get; }
+    public IRelayCommand FillSignCheckCommand { get; }
+    public IRelayCommand FillSignCrossCommand { get; }
+
     public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
     public ObservableCollection<PdfBookmarkNode> Bookmarks { get; } = [];
     public ObservableCollection<PdfAnnotationItem> PageAnnotations { get; } = [];
+    public ObservableCollection<PdfFormField> FormFields { get; } = [];
 
     public DocumentTabItem? ActiveTab
     {
@@ -1267,6 +1293,60 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         set => SetProperty(ref _cropMarginPt, value);
     }
 
+    public bool IsFormsPaneOpen
+    {
+        get => _isFormsPaneOpen;
+        set
+        {
+            if (SetProperty(ref _isFormsPaneOpen, value))
+            {
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+                if (value)
+                {
+                    ActiveInspectorTabIndex = 5;
+                }
+            }
+        }
+    }
+
+    public PdfFormField? SelectedFormField
+    {
+        get => _selectedFormField;
+        set
+        {
+            if (SetProperty(ref _selectedFormField, value))
+            {
+                FormFieldEditValue = value?.Value ?? string.Empty;
+                FormFieldEditChecked = value?.IsChecked ?? false;
+                UpdateSelectedFormFieldCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public string FormFieldEditValue
+    {
+        get => _formFieldEditValue;
+        set => SetProperty(ref _formFieldEditValue, value);
+    }
+
+    public bool FormFieldEditChecked
+    {
+        get => _formFieldEditChecked;
+        set => SetProperty(ref _formFieldEditChecked, value);
+    }
+
+    public string NewFormFieldName
+    {
+        get => _newFormFieldName;
+        set => SetProperty(ref _newFormFieldName, value);
+    }
+
+    public string SignerNameText
+    {
+        get => _signerNameText;
+        set => SetProperty(ref _signerNameText, value);
+    }
+
     public int ActiveInspectorTabIndex
     {
         get => _activeInspectorTabIndex;
@@ -1278,7 +1358,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             || _viewer?.IsInsertMode == true
             || IsDiagnosticsVisible
             || IsPainelRegioesVisivel
-            || _isCommentsPaneOpen);
+            || _isCommentsPaneOpen
+            || _isFormsPaneOpen);
 
     public bool IsDarkMode
     {
@@ -1535,6 +1616,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
         _thumbnails?.RefreshPageSequence();
         RefreshPageAnnotationsList();
+        RefreshFormFieldsList();
         if (!_suppressSessionChange)
         {
             ScheduleLivePreview();
@@ -1581,6 +1663,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         ApplyBatesNumberingCommand.NotifyCanExecuteChanged();
         ApplyCropCurrentPageCommand.NotifyCanExecuteChanged();
         ResetCropCurrentPageCommand.NotifyCanExecuteChanged();
+        PrepareFormCommand.NotifyCanExecuteChanged();
+        AddTextFormFieldCommand.NotifyCanExecuteChanged();
+        AddCheckBoxFormFieldCommand.NotifyCanExecuteChanged();
+        UpdateSelectedFormFieldCommand.NotifyCanExecuteChanged();
+        FlattenFormsCommand.NotifyCanExecuteChanged();
+        FillSignSignatureCommand.NotifyCanExecuteChanged();
+        FillSignCheckCommand.NotifyCanExecuteChanged();
+        FillSignCrossCommand.NotifyCanExecuteChanged();
         _activeTab?.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
         if (_isCommandPaletteOpen)
         {
@@ -1750,8 +1840,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                     // Sem documento nao ha diagnostico: fecha o painel.
                     IsDiagnosticsVisible = false;
                     IsCommentsPaneOpen = false;
+                    IsFormsPaneOpen = false;
                     Bookmarks.Clear();
                     PageAnnotations.Clear();
+                    FormFields.Clear();
+                    SelectedFormField = null;
                     _outlinesDirty = false;
                 }
             }
@@ -1963,6 +2056,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             OnPropertyChanged(nameof(OcrTooltip));
             ActiveShellView = "Documento";
             LoadDocumentBookmarks(_viewer!.SourcePath);
+            LoadDocumentFormFields(_viewer!.SourcePath);
             RefreshPageAnnotationsList();
             StartSearchIndex(_viewer!.SourcePath, _viewer.PageCount, _viewer);
             StartClassification(_viewer.SourcePath);
@@ -2332,11 +2426,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             if (_viewer is not null && report.Model is { } model)
             {
                 _viewer.ObjectProvider = new PdfDocumentObjectProvider(model);
+                LoadDocumentFormFields(_viewer.SourcePath);
                 if (_session is not null)
                 {
                     _session.ActiveSegment.Model = model;
                     _session.ActiveSegment.Pages = _pages;
                 }
+                NotifySessionCommands();
             }
 
             foreach (var stage in report.Stages)
@@ -3262,6 +3358,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         new("stamp-watermark", "Aplicar Marca d'Água...", "Páginas", string.Empty, ApplyWatermarkCommand),
         new("stamp-bates", "Aplicar Numeração Bates...", "Páginas", string.Empty, ApplyBatesNumberingCommand),
         new("page-crop", "Recortar página (CropBox)", "Páginas", string.Empty, ApplyCropCurrentPageCommand),
+        new("form-prepare", "Preparar Formulário (detectar campos)", "Formulários", string.Empty, PrepareFormCommand),
+        new("form-add-text", "Adicionar campo de texto interativo", "Formulários", string.Empty, AddTextFormFieldCommand),
+        new("form-add-check", "Adicionar caixa de seleção (CheckBox)", "Formulários", string.Empty, AddCheckBoxFormFieldCommand),
+        new("form-flatten", "Achatar formulário (Flatten)", "Formulários", string.Empty, FlattenFormsCommand),
+        new("fillsign-sig", "Preencher e Assinar: Inserir Rubrica", "Formulários", string.Empty, FillSignSignatureCommand),
+        new("fillsign-check", "Preencher e Assinar: Marca ✓", "Formulários", string.Empty, FillSignCheckCommand),
     ];
 
     private void ToggleCommandPalette()
@@ -3533,6 +3635,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
         _outlinesDirty = tab.OutlinesDirty;
         RefreshPageAnnotationsList();
+        RefreshFormFieldsList();
         ActiveShellView = "Documento";
 
         if (_stack is not null)
@@ -3790,6 +3893,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 IsCommentsPaneOpen = true;
                 ActiveInspectorTabIndex = 4;
                 RefreshPageAnnotationsList();
+                break;
+            case "Formularios":
+                IsFormsPaneOpen = true;
+                ActiveInspectorTabIndex = 5;
+                RefreshFormFieldsList();
                 break;
         }
     }
@@ -4116,5 +4224,216 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         var entryId = _pages.Visible[pageIndex].Id;
         _stack.Push(new CropPageCommand(_pages, [entryId], null));
         StatusText = $"Recorte da página {_viewer.CurrentPage} restaurado";
+    }
+
+    // ----------------------------------------- Fase 5: Formulários AcroForm, Prepare Form, Fill & Sign e Flatten ----
+
+    private void LoadDocumentFormFields(string sourcePath)
+    {
+        FormFields.Clear();
+        SelectedFormField = null;
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var fields = AcroFormEngine.ReadFields(sourcePath);
+            if (_viewer.ObjectProvider is null)
+            {
+                foreach (var f in fields)
+                {
+                    FormFields.Add(f);
+                }
+                SelectedFormField = FormFields.FirstOrDefault();
+                FlattenFormsCommand.NotifyCanExecuteChanged();
+                return;
+            }
+
+            foreach (var f in fields)
+            {
+                var page = _viewer.GetPageModel(f.PageIndex);
+                if (page is not null && !page.FormFields.Any(existing => existing.WidgetObjectNumber == f.WidgetObjectNumber && existing.WidgetObjectNumber > 0))
+                {
+                    page.FormFields.Add(f);
+                }
+            }
+            RefreshFormFieldsList();
+            FlattenFormsCommand.NotifyCanExecuteChanged();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Falha não crítica ao ler campos de formulário de {Arquivo}.", sourcePath);
+        }
+    }
+
+    private void RefreshFormFieldsList()
+    {
+        var previousId = SelectedFormField?.Id;
+        FormFields.Clear();
+        if (_viewer is null)
+        {
+            SelectedFormField = null;
+            return;
+        }
+
+        foreach (var page in CollectAllPageModels())
+        {
+            foreach (var f in page.FormFields)
+            {
+                FormFields.Add(f);
+            }
+        }
+
+        SelectedFormField = previousId is not null
+            ? FormFields.FirstOrDefault(f => f.Id == previousId)
+            : FormFields.FirstOrDefault();
+    }
+
+    private void PrepareFormOnDocument()
+    {
+        if (_viewer is null) return;
+        var pages = CollectAllPageModels();
+        if (pages.Count == 0) return;
+
+        var candidates = AcroFormEngine.PrepareFormFields(pages);
+        if (candidates.Count == 0)
+        {
+            StatusText = "Nenhum novo campo detectado automaticamente; use '+ Campo Texto' para adicionar.";
+            OpenInspectorTab("Formularios");
+            return;
+        }
+
+        var byPage = pages.ToDictionary(p => p.PageIndex);
+        var entries = candidates
+            .Where(c => byPage.ContainsKey(c.PageIndex))
+            .Select(c => (byPage[c.PageIndex], c))
+            .ToList();
+
+        if (_viewer.AddFormFieldsBatch(entries))
+        {
+            RefreshFormFieldsList();
+            IsFormsPaneOpen = true;
+            ActiveInspectorTabIndex = 5;
+            StatusText = $"Preparar Formulário: {entries.Count} campo(s) interativo(s) detectado(s)";
+        }
+    }
+
+    private void AddTextFormField()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+
+        var name = string.IsNullOrWhiteSpace(_newFormFieldName) ? $"campo_{FormFields.Count + 1}" : _newFormFieldName.Trim();
+        var field = new PdfFormField
+        {
+            PageIndex = page.PageIndex,
+            Name = name,
+            Kind = PdfFormFieldKind.TextField,
+            Bounds = new ModelBounds(bounds.Left, bounds.Bottom, Math.Max(150, bounds.Width), 22),
+            Value = string.Empty,
+        };
+
+        if (_viewer.AddFormField(field))
+        {
+            RefreshFormFieldsList();
+            SelectedFormField = field;
+            IsFormsPaneOpen = true;
+            ActiveInspectorTabIndex = 5;
+            StatusText = $"Campo de texto '{field.Name}' criado na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddCheckBoxFormField()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+
+        var name = string.IsNullOrWhiteSpace(_newFormFieldName) ? $"check_{FormFields.Count + 1}" : $"{_newFormFieldName.Trim()}_cb";
+        var field = new PdfFormField
+        {
+            PageIndex = page.PageIndex,
+            Name = name,
+            Kind = PdfFormFieldKind.CheckBox,
+            Bounds = new ModelBounds(bounds.Left, bounds.Bottom, 16, 16),
+            Value = "Off",
+            IsChecked = false,
+        };
+
+        if (_viewer.AddFormField(field))
+        {
+            RefreshFormFieldsList();
+            SelectedFormField = field;
+            IsFormsPaneOpen = true;
+            ActiveInspectorTabIndex = 5;
+            StatusText = $"Caixa de seleção '{field.Name}' criada na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void UpdateSelectedFormField()
+    {
+        if (_viewer is null || SelectedFormField is null) return;
+        var val = SelectedFormField.Kind == PdfFormFieldKind.CheckBox
+            ? (_formFieldEditChecked ? "Yes" : "Off")
+            : _formFieldEditValue;
+        if (_viewer.UpdateFormField(SelectedFormField, val, _formFieldEditChecked))
+        {
+            RefreshFormFieldsList();
+            StatusText = $"Campo '{SelectedFormField?.Name}' preenchido";
+        }
+    }
+
+    private void FlattenAllForms()
+    {
+        if (_viewer is null) return;
+        var activeFields = FormFields.Where(f => !f.IsFlattened).ToList();
+        if (activeFields.Count == 0)
+        {
+            StatusText = "Nenhum campo ativo para achatar.";
+            return;
+        }
+
+        if (_viewer.FlattenFormFields(activeFields))
+        {
+            RefreshFormFieldsList();
+            StatusText = $"{activeFields.Count} campo(s) achatado(s) no conteúdo da página";
+        }
+    }
+
+    private void AddFillSignSignature()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var sig = FillAndSignEngine.CreateSignatureMark(page.PageIndex, bounds.Left, bounds.Bottom, _signerNameText);
+        if (_viewer.AddAnnotationItem(sig, $"Assinar ({sig.Text})"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Rubrica/assinatura '{sig.Text}' inserida na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddFillSignCheck()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var mark = FillAndSignEngine.CreateCheckMark(page.PageIndex, bounds.Left, bounds.Bottom);
+        if (_viewer.AddAnnotationItem(mark, "Inserir ✓"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Marca ✓ inserida na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddFillSignCross()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var mark = FillAndSignEngine.CreateCrossMark(page.PageIndex, bounds.Left, bounds.Bottom);
+        if (_viewer.AddAnnotationItem(mark, "Inserir ✕"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Marca ✕ inserida na pág. {page.PageIndex + 1}";
+        }
     }
 }

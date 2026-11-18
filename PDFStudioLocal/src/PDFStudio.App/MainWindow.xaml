@@ -306,6 +306,7 @@
                     <Button Content="🖍 Destacar" Command="{Binding AddHighlightCommand}" Padding="6,3" ToolTip="Destacar seleção / página" />
                     <Button Content="📝 Nota" Command="{Binding AddStickyNoteCommand}" Padding="6,3" ToolTip="Adicionar Nota Adesiva" />
                     <Button Content="🔖 Carimbo" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar" Padding="6,3" ToolTip="Abrir painel Comentar, Carimbo, Marca d'Água &amp; Bates" />
+                    <Button Content="📋 Assinar / Form" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" Padding="6,3" ToolTip="Preencher e Assinar / Preparar Formulário (Fase 5)" />
                     <Button Content="OCR" Command="{Binding OcrPageCommand}" ToolTip="{Binding OcrTooltip}" Padding="6,3" />
                     <Separator />
                     <!-- Busca (mantendo SearchBox) -->
@@ -547,6 +548,67 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
+                        <TabItem Header="Formulários">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                                <StackPanel>
+                                    <TextBlock Text="FILL &amp; SIGN (PREENCHER E ASSINAR)" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
+                                    <DockPanel Margin="0,0,0,6">
+                                        <Button DockPanel.Dock="Right" Content="✍ Assinar" Command="{Binding FillSignSignatureCommand}"
+                                                Padding="8,4" Margin="4,0,0,0" Background="#1473E6" Foreground="White" BorderThickness="0" />
+                                        <TextBox Text="{Binding SignerNameText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" />
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,0,0,12">
+                                        <Button Content="✓ Inserir Marca" Command="{Binding FillSignCheckCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="✕ Inserir X" Command="{Binding FillSignCrossCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                    </WrapPanel>
+
+                                    <Separator Margin="0,2,0,8" />
+
+                                    <TextBlock Text="PREPARAR FORMULÁRIO (ACROFORM)" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
+                                    <Button Content="🔎 Detectar Campos Automaticamente" Command="{Binding PrepareFormCommand}"
+                                            Padding="8,5" Margin="0,0,0,8" HorizontalContentAlignment="Center" />
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" Content="+ CheckBox" Command="{Binding AddCheckBoxFormFieldCommand}" Padding="6,3" Margin="4,0,0,0" />
+                                        <Button DockPanel.Dock="Right" Content="+ Texto" Command="{Binding AddTextFormFieldCommand}" Padding="6,3" Margin="4,0,0,0" />
+                                        <TextBox Text="{Binding NewFormFieldName, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" ToolTip="Nome do novo campo" />
+                                    </DockPanel>
+
+                                    <TextBlock Text="CAMPOS DO DOCUMENTO" FontWeight="Bold" FontSize="11"
+                                               Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,4" />
+                                    <ListBox ItemsSource="{Binding FormFields}"
+                                             SelectedItem="{Binding SelectedFormField, Mode=TwoWay}"
+                                             Height="130"
+                                             BorderThickness="1" BorderBrush="{DynamicResource ShellBorderBrush}"
+                                             Background="{DynamicResource ShellSurfaceBrush}"
+                                             Margin="0,0,0,8">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="2">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11.5" />
+                                                    <TextBlock FontSize="10.5" Opacity="0.7">
+                                                        <Run Text="{Binding Kind, Mode=OneWay}" />
+                                                        <Run Text=" — " />
+                                                        <Run Text="{Binding Value, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+
+                                    <DockPanel Margin="0,0,0,6">
+                                        <Button DockPanel.Dock="Right" Content="Preencher" Command="{Binding UpdateSelectedFormFieldCommand}" Padding="8,3" Margin="4,0,0,0" />
+                                        <CheckBox DockPanel.Dock="Left" Content="Marcado" IsChecked="{Binding FormFieldEditChecked, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBox Text="{Binding FormFieldEditValue, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" />
+                                    </DockPanel>
+
+                                    <Button Content="🪨 Achatar Formulário (Flatten)" Command="{Binding FlattenFormsCommand}"
+                                            Padding="8,5" Margin="0,4,0,0"
+                                            ToolTip="Converte valores preenchidos em conteúdo permanente não-editável" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
                     </TabControl>
                 </Border>
 
@@ -573,6 +635,10 @@
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="Inserir" />
                                 <Button Content="💬  Comentar e Carimbar" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar" />
+                                <Button Content="📋  Preencher e Assinar" Style="{StaticResource AcrobatRightToolButtonStyle}"
+                                        Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" />
+                                <Button Content="📝  Preparar Formulário" Style="{StaticResource AcrobatRightToolButtonStyle}"
+                                        Command="{Binding PrepareFormCommand}" />
                                 <Button Content="🔎  Digitalizar e OCR" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="OCR" />
                                 <Button Content="✂  Dividir PDF" Style="{StaticResource AcrobatRightToolButtonStyle}"
@@ -709,6 +775,18 @@
                         <TextBlock Text="REVISAR, APROVAR E PADRONIZAR" FontWeight="Bold" FontSize="11.5"
                                    Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="6,14,0,4" />
                         <WrapPanel>
+                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios">
+                                <StackPanel>
+                                    <TextBlock Text="📋 Preencher e Assinar" FontWeight="Bold" FontSize="13" Foreground="#7A49E5" />
+                                    <TextBlock Text="Inserir rubrica, marcas ✓/✕ e preencher campos AcroForm" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding PrepareFormCommand}">
+                                <StackPanel>
+                                    <TextBlock Text="📝 Preparar Formulário" FontWeight="Bold" FontSize="13" Foreground="#1473E6" />
+                                    <TextBlock Text="Detectar campos automaticamente e gerar caixas interativas" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
                             <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar">
                                 <StackPanel>
                                     <TextBlock Text="💬 Comentar" FontWeight="Bold" FontSize="13" Foreground="#D97706" />

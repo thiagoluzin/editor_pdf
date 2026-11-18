@@ -91,6 +91,11 @@ public sealed class PageModel
     /// </summary>
     public List<PdfAnnotationItem> Annotations { get; } = [];
 
+    /// <summary>
+    /// Campos interativos AcroForm (lidos, detectados por Prepare Form ou preenchidos na Fase 5).
+    /// </summary>
+    public List<PdfFormField> FormFields { get; } = [];
+
     public IReadOnlyList<VectorPath> VectorPaths { get; init; } = [];
 
     /// <summary>Diagnosticos gerados ao analisar esta pagina.</summary>

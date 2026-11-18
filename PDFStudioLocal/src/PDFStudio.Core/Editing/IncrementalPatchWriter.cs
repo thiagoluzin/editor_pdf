@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using PDFStudio.Core.Annotations;
+using PDFStudio.Core.Forms;
 using PDFStudio.Core.Outlines;
 using PDFStudio.DocumentModel;
 
@@ -249,8 +250,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         ArgumentNullException.ThrowIfNull(pages);
 
-        var pagesWithAnnotations = pages.Where(p => p.Annotations.Count > 0).ToList();
-        if (pagesWithAnnotations.Count == 0 && !writeOutlines)
+        var targetPages = pages.Where(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified)).ToList();
+        if (targetPages.Count == 0 && !writeOutlines)
         {
             return;
         }
@@ -268,10 +269,14 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         var allocator = new ObjectNumberAllocator(objectMap.Keys.Max());
         var fonts = new FontPlanSet();
         var appended = new List<AppendedObject>();
+        var newAcroFormFieldObjNumbers = new List<int>();
+        var flattenedWidgetObjNumbers = new HashSet<int>();
+        var helvFontObjForAcroForm = -1;
 
-        if (pagesWithAnnotations.Count > 0)
+        if (targetPages.Count > 0)
         {
             var fontObjectNumber = allocator.Next();
+            helvFontObjForAcroForm = fontObjectNumber;
             var hlGsObjectNumber = allocator.Next();
             var wmGsObjectNumber = allocator.Next();
 
@@ -279,7 +284,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             appended.Add(new AppendedObject(hlGsObjectNumber, BuildDictionaryObject(hlGsObjectNumber, HighlightExtGStateDictionary)));
             appended.Add(new AppendedObject(wmGsObjectNumber, BuildDictionaryObject(wmGsObjectNumber, WatermarkExtGStateDictionary)));
 
-            foreach (var page in pagesWithAnnotations)
+            foreach (var page in targetPages)
             {
                 var pageObjectNumber = ResolvePageObjectNumber(sourceBytes, objectMap, page.PageIndex);
                 if (pageObjectNumber < 0)
@@ -287,50 +292,84 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     continue;
                 }
 
-                var owner = LocateOwnerResources(sourceBytes, objectMap, fonts, pageObjectNumber, pageObjectNumber);
-                var fontName = string.Empty;
-                var hlGsName = string.Empty;
-                var wmGsName = string.Empty;
-
-                var resourcesDict = InsertNamedResourceEntries(
-                    sourceBytes,
-                    objectMap,
-                    fonts,
-                    owner.ResourcesDict,
-                    subKey: "Font",
-                    prefix: "PSF",
-                    [fontObjectNumber],
-                    (_, chosen) => fontName = chosen);
-
-                resourcesDict = InsertNamedResourceEntries(
-                    sourceBytes,
-                    objectMap,
-                    fonts,
-                    resourcesDict,
-                    subKey: "ExtGState",
-                    prefix: "PSGS",
-                    [hlGsObjectNumber, wmGsObjectNumber],
-                    (index, chosen) =>
-                    {
-                        if (index == 0) hlGsName = chosen;
-                        else wmGsName = chosen;
-                    });
-
-                WriteOwnerResources(fonts, owner, pageObjectNumber, resourcesDict);
+                var flattenedFields = page.FormFields.Where(f => f.IsFlattened).ToList();
+                var modifiedInteractive = page.FormFields.Where(f => !f.IsFlattened && f.IsModified).ToList();
+                var needsContentStream = page.Annotations.Count > 0 || flattenedFields.Count > 0;
 
                 var displayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber);
-                var overlayBytes = PdfAnnotationEngine.BuildOverlayContentStream(
-                    page.Annotations,
-                    fontName,
-                    hlGsName,
-                    wmGsName,
-                    displayFrameCm);
+                if (needsContentStream)
+                {
+                    var owner = LocateOwnerResources(sourceBytes, objectMap, fonts, pageObjectNumber, pageObjectNumber);
+                    var fontName = string.Empty;
+                    var hlGsName = string.Empty;
+                    var wmGsName = string.Empty;
 
-                var contentObjectNumber = allocator.Next();
-                appended.Add(new AppendedObject(
-                    contentObjectNumber,
-                    BuildStreamObject(contentObjectNumber, $"<< /Length {LengthPlaceholder} >>", overlayBytes)));
-                AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, contentObjectNumber);
+                    var resourcesDict = InsertNamedResourceEntries(
+                        sourceBytes,
+                        objectMap,
+                        fonts,
+                        owner.ResourcesDict,
+                        subKey: "Font",
+                        prefix: "PSF",
+                        [fontObjectNumber],
+                        (_, chosen) => fontName = chosen);
+
+                    if (page.Annotations.Count > 0)
+                    {
+                        resourcesDict = InsertNamedResourceEntries(
+                            sourceBytes,
+                            objectMap,
+                            fonts,
+                            resourcesDict,
+                            subKey: "ExtGState",
+                            prefix: "PSGS",
+                            [hlGsObjectNumber, wmGsObjectNumber],
+                            (index, chosen) =>
+                            {
+                                if (index == 0) hlGsName = chosen;
+                                else wmGsName = chosen;
+                            });
+                    }
+
+                    WriteOwnerResources(fonts, owner, pageObjectNumber, resourcesDict);
+
+                    if (page.Annotations.Count > 0)
+                    {
+                        var overlayBytes = PdfAnnotationEngine.BuildOverlayContentStream(
+                            page.Annotations,
+                            fontName,
+                            hlGsName,
+                            wmGsName,
+                            displayFrameCm);
+
+                        var contentObjectNumber = allocator.Next();
+                        appended.Add(new AppendedObject(
+                            contentObjectNumber,
+                            BuildStreamObject(contentObjectNumber, $"<< /Length {LengthPlaceholder} >>", overlayBytes)));
+                        AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, contentObjectNumber);
+                    }
+
+                    if (flattenedFields.Count > 0)
+                    {
+                        var flatBytes = AcroFormEngine.BuildFlattenedContentStream(
+                            flattenedFields,
+                            fontName,
+                            displayFrameCm);
+                        var flatContentObj = allocator.Next();
+                        appended.Add(new AppendedObject(
+                            flatContentObj,
+                            BuildStreamObject(flatContentObj, $"<< /Length {LengthPlaceholder} >>", flatBytes)));
+                        AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, flatContentObj);
+
+                        foreach (var ff in flattenedFields)
+                        {
+                            if (ff.WidgetObjectNumber > 0)
+                            {
+                                flattenedWidgetObjNumbers.Add(ff.WidgetObjectNumber);
+                            }
+                        }
+                    }
+                }
 
                 var pageAnnotNumbers = new List<int>();
                 foreach (var ann in page.Annotations)
@@ -346,11 +385,83 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     pageAnnotNumbers.Add(annObjNum);
                 }
 
+                foreach (var field in modifiedInteractive)
+                {
+                    var (apDict, apBytes) = AcroFormEngine.BuildWidgetAppearanceStream(field);
+                    var apObjNum = allocator.Next();
+                    appended.Add(new AppendedObject(apObjNum, BuildStreamObject(apObjNum, apDict, apBytes)));
+
+                    if (field.IsNew)
+                    {
+                        var widgetObjNum = allocator.Next();
+                        var widgetDict = AcroFormEngine.BuildNewWidgetDictionary(field, pageObjectNumber, apObjNum);
+                        appended.Add(new AppendedObject(widgetObjNum, BuildDictionaryObject(widgetObjNum, widgetDict)));
+                        pageAnnotNumbers.Add(widgetObjNum);
+                        newAcroFormFieldObjNumbers.Add(widgetObjNum);
+                    }
+                    else if (objectMap.ContainsKey(field.WidgetObjectNumber))
+                    {
+                        var wDict = PendingDictionary(sourceBytes, objectMap, fonts, field.WidgetObjectNumber);
+                        if (wDict is not null)
+                        {
+                            wDict = SetDictEntryValue(wDict, "AP", $"<< /N {PdfDictionaryText.Reference(apObjNum)} >>");
+                            if (field.Kind == PdfFormFieldKind.CheckBox)
+                            {
+                                var state = field.IsChecked ? "/Yes" : "/Off";
+                                wDict = SetDictEntryValue(wDict, "AS", state);
+                                if (field.ParentFieldObjectNumber <= 0)
+                                {
+                                    wDict = SetDictEntryValue(wDict, "V", state);
+                                }
+                            }
+                            else if (field.ParentFieldObjectNumber <= 0)
+                            {
+                                wDict = SetDictEntryValue(wDict, "V", $"({PdfAnnotationEngine.EscapePdfString(field.Value)})");
+                            }
+
+                            fonts.DictionaryPatches[field.WidgetObjectNumber] = wDict;
+                        }
+
+                        if (field.ParentFieldObjectNumber > 0 && objectMap.ContainsKey(field.ParentFieldObjectNumber))
+                        {
+                            var pDict = PendingDictionary(sourceBytes, objectMap, fonts, field.ParentFieldObjectNumber);
+                            if (pDict is not null)
+                            {
+                                var vTok = field.Kind == PdfFormFieldKind.CheckBox
+                                    ? (field.IsChecked ? "/Yes" : "/Off")
+                                    : $"({PdfAnnotationEngine.EscapePdfString(field.Value)})";
+                                fonts.DictionaryPatches[field.ParentFieldObjectNumber] = SetDictEntryValue(pDict, "V", vTok);
+                            }
+                        }
+                    }
+                }
+
                 if (pageAnnotNumbers.Count > 0)
                 {
                     AddAnnotReferences(sourceBytes, objectMap, fonts, pageObjectNumber, pageAnnotNumbers);
                 }
+
+                if (flattenedFields.Any(f => f.WidgetObjectNumber > 0))
+                {
+                    RemoveAnnotReferences(
+                        sourceBytes,
+                        objectMap,
+                        fonts,
+                        pageObjectNumber,
+                        flattenedFields.Where(f => f.WidgetObjectNumber > 0).Select(f => f.WidgetObjectNumber).ToHashSet());
+                }
             }
+        }
+
+        if (newAcroFormFieldObjNumbers.Count > 0 || flattenedWidgetObjNumbers.Count > 0)
+        {
+            PatchCatalogAcroForm(
+                sourceBytes,
+                objectMap,
+                fonts,
+                newAcroFormFieldObjNumbers,
+                flattenedWidgetObjNumbers,
+                helvFontObjForAcroForm);
         }
 
         if (writeOutlines)
@@ -475,6 +586,150 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         }
 
         fonts.DictionaryPatches[pageObjectNumber] = updated;
+    }
+
+    private static string SetDictEntryValue(string dict, string key, string value)
+    {
+        var at = PdfDictionaryText.FindTopLevelKey(dict, key);
+        if (at < 0)
+        {
+            return PdfDictionaryText.InsertEntry(
+                dict,
+                PdfDictionaryText.EndOfDictionary(dict, 0),
+                key,
+                value);
+        }
+
+        var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
+        var valueEnd = PdfDictionaryText.SkipValue(dict, valueAt);
+        return ReplaceRange(dict, valueAt, valueEnd, value);
+    }
+
+    private static void RemoveAnnotReferences(
+        byte[] sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        FontPlanSet fonts,
+        int pageObjectNumber,
+        HashSet<int> objNumsToRemove)
+    {
+        var dict = PendingDictionary(sourceBytes, objectMap, fonts, pageObjectNumber);
+        if (dict is null) return;
+
+        var at = PdfDictionaryText.FindTopLevelKey(dict, "Annots");
+        if (at < 0) return;
+
+        var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
+        var valueEnd = PdfDictionaryText.SkipValue(dict, valueAt);
+        var existing = dict[valueAt..valueEnd].Trim();
+
+        string arrayText = existing;
+        if (!existing.StartsWith('['))
+        {
+            var indirect = PdfDictionaryText.ReadReference(dict, valueAt);
+            if (indirect.objNum > 0 && objectMap.TryGetValue(indirect.objNum, out var entry))
+            {
+                var raw = Encoding.Latin1.GetString(ReadObjectBytes(sourceBytes, entry.offset));
+                var lb = raw.IndexOf('[');
+                var rb = raw.LastIndexOf(']');
+                if (lb >= 0 && rb > lb)
+                {
+                    arrayText = raw[lb..(rb + 1)];
+                }
+            }
+        }
+
+        var refs = System.Text.RegularExpressions.Regex.Matches(arrayText, @"(\d+)\s+\d+\s+R")
+            .Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
+            .Where(n => !objNumsToRemove.Contains(n))
+            .Select(n => PdfDictionaryText.Reference(n))
+            .ToList();
+
+        var updated = ReplaceRange(dict, valueAt, valueEnd, "[" + string.Join(' ', refs) + "]");
+        fonts.DictionaryPatches[pageObjectNumber] = updated;
+    }
+
+    private static void PatchCatalogAcroForm(
+        byte[] sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        FontPlanSet fonts,
+        IReadOnlyList<int> newFieldObjNumbers,
+        HashSet<int> flattenedObjNumbers,
+        int helvFontObjNumber)
+    {
+        var (rootObjNum, _) = ReadRootAndInfo(sourceBytes);
+        if (rootObjNum <= 0 || !objectMap.ContainsKey(rootObjNum))
+        {
+            return;
+        }
+
+        var catalogDict = PendingDictionary(sourceBytes, objectMap, fonts, rootObjNum);
+        if (catalogDict is null) return;
+
+        var afAt = PdfDictionaryText.FindTopLevelKey(catalogDict, "AcroForm");
+        var acroDict = "<< >>";
+        var acroObjNum = -1;
+
+        if (afAt >= 0)
+        {
+            var valAt = PdfDictionaryText.SkipWhitespace(catalogDict, afAt);
+            if (PdfDictionaryText.IsDirectDictionary(catalogDict, valAt))
+            {
+                acroDict = PdfDictionaryText.ReadBalancedDictionary(catalogDict, valAt) ?? "<< >>";
+            }
+            else
+            {
+                var rf = PdfDictionaryText.ReadReference(catalogDict, valAt);
+                if (rf.objNum > 0 && objectMap.ContainsKey(rf.objNum))
+                {
+                    acroObjNum = rf.objNum;
+                    acroDict = PendingDictionary(sourceBytes, objectMap, fonts, acroObjNum) ?? "<< >>";
+                }
+            }
+        }
+
+        var currentRefs = new List<int>();
+        var fieldsAt = PdfDictionaryText.FindTopLevelKey(acroDict, "Fields");
+        if (fieldsAt >= 0)
+        {
+            var fValAt = PdfDictionaryText.SkipWhitespace(acroDict, fieldsAt);
+            var fValEnd = PdfDictionaryText.SkipValue(acroDict, fValAt);
+            var fText = acroDict[fValAt..fValEnd];
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(fText, @"(\d+)\s+\d+\s+R"))
+            {
+                var n = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (!flattenedObjNumbers.Contains(n))
+                {
+                    currentRefs.Add(n);
+                }
+            }
+        }
+
+        foreach (var n in newFieldObjNumbers)
+        {
+            if (!currentRefs.Contains(n))
+            {
+                currentRefs.Add(n);
+            }
+        }
+
+        acroDict = SetDictEntryValue(
+            acroDict,
+            "Fields",
+            "[" + string.Join(' ', currentRefs.Select(n => PdfDictionaryText.Reference(n))) + "]");
+        acroDict = SetDictEntryValue(acroDict, "NeedAppearances", "true");
+        if (helvFontObjNumber > 0 && PdfDictionaryText.FindTopLevelKey(acroDict, "DR") < 0)
+        {
+            acroDict = SetDictEntryValue(acroDict, "DR", $"<< /Font << /Helv {PdfDictionaryText.Reference(helvFontObjNumber)} >> >>");
+        }
+
+        if (acroObjNum > 0)
+        {
+            fonts.DictionaryPatches[acroObjNum] = acroDict;
+        }
+        else
+        {
+            fonts.DictionaryPatches[rootObjNum] = SetDictEntryValue(catalogDict, "AcroForm", acroDict);
+        }
     }
 
     // ================================================= S19: camada pesquisavel ==

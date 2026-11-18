@@ -348,7 +348,7 @@ public static class EditPlanBuilder
                 }
             }
 
-            if (page.InsertedImageObjects.Count > 0 || page.Annotations.Count > 0)
+            if (page.InsertedImageObjects.Count > 0 || page.Annotations.Count > 0 || page.FormFields.Any(f => f.IsModified))
             {
                 return true;
             }
