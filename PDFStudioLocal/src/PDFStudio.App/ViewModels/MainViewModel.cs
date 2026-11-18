@@ -1,5 +1,7 @@
-﻿using System.IO;
+﻿using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Analysis;
@@ -46,6 +48,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// destino e se conta o que aconteceu.
     /// </summary>
     private readonly IOfficeExportPipeline _officeExport;
+    private readonly IPdfPrintService _printService;
 
     /// <summary>
     /// S25: o que a detecÃ§Ã£o disse sobre o documento aberto. Nulo atÃ© abrir algo.
@@ -62,8 +65,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private PdfViewerViewModel? _viewer;
     public enum SaveOutcome { NotPublished, PublishedAndReopened, PublishedReopenPending }
     public SaveOutcome LastSaveOutcome { get; private set; }
-    private sealed record PublishedRevision(string Destination, string RecoveryPath, FileStream Protection);
-    private PublishedRevision? _publishedRevision;
+    private PublishedRevisionState? _publishedRevision;
     private ThumbnailsViewModel? _thumbnails;
     private DocumentSearchService? _search;
     private CancellationTokenSource? _indexCancellation;
@@ -94,6 +96,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private CommandStack? _stack;
     private PdfDocumentSession? _session;
     private readonly SessionRecoveryStore? _sessionRecovery;
+    private DocumentTabItem? _activeTab;
+    private bool _isCommandPaletteOpen;
+    private string _commandPaletteQuery = string.Empty;
+    private CommandPaletteItem? _selectedCommandPaletteItem;
+    private bool _isSplitViewActive;
+    private PdfViewerViewModel? _secondaryViewer;
+    private bool _ownsSecondaryViewer;
+    private bool _isLeftRailExpanded = true;
+    private int _activeInspectorTabIndex;
+    private bool _isDarkMode;
+    private bool _isSmartPageInvert;
+    private IReadOnlyList<CommandPaletteItem> _allPaletteItems = Array.Empty<CommandPaletteItem>();
+    private IReadOnlyList<CommandPaletteItem> _filteredPaletteItems = Array.Empty<CommandPaletteItem>();
     private System.Windows.Threading.DispatcherTimer? _livePreviewTimer;
     private CancellationTokenSource? _livePreviewCts;
     private string? _lastKnownDiskSha256;
@@ -205,7 +220,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         IEditableCopyPreparer copiaEditavel,
         IPageTriageService? triagem = null,
         IUserDialogs? dialogs = null,
-        SessionRecoveryStore? sessionRecovery = null)
+        SessionRecoveryStore? sessionRecovery = null,
+        IPdfPrintService? printService = null)
     {
         ArgumentNullException.ThrowIfNull(documentService);
         ArgumentNullException.ThrowIfNull(fileDialog);
@@ -220,6 +236,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         _imageDialogs = imageDialogs;
         _passwordPrompt = passwordPrompt;
         _officeExport = officeExport;
+        _printService = printService ?? new PdfPrintService();
         _copiaEditavel = copiaEditavel;
         _sessionRecovery = sessionRecovery;
 
@@ -284,6 +301,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             if (e.PropertyName == nameof(ScannedRegionPanelViewModel.Visivel))
             {
                 OnPropertyChanged(nameof(IsPainelRegioesVisivel));
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+                if (IsPainelRegioesVisivel)
+                {
+                    ActiveInspectorTabIndex = 3;
+                }
             }
         };
         AbrirPainelRegioesCommand = new RelayCommand(
@@ -341,6 +363,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         _ocrMotor = new Lazy<IOcrEngine>(
             CriarMotorOcr,
             System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+
+        PrintCommand = new RelayCommand(PrintCurrentDocument, () => HasDocument && _ocrDocumento is not null && !IsBusy);
+        ToggleCommandPaletteCommand = new RelayCommand(ToggleCommandPalette);
+        CloseCommandPaletteCommand = new RelayCommand(() => IsCommandPaletteOpen = false);
+        ExecuteCommandPaletteItemCommand = new RelayCommand<CommandPaletteItem?>(ExecuteCommandPaletteItem);
+        OpenNewTabCommand = new AsyncRelayCommand(OpenNewTabFromDialogAsync, () => !IsBusy);
+        SelectTabCommand = new RelayCommand<DocumentTabItem?>(SelectTab, tab => tab is not null && !IsBusy);
+        CloseTabCommand = new AsyncRelayCommand<DocumentTabItem?>(CloseTabAsync, tab => tab is not null && !IsBusy);
+        ToggleSplitViewCommand = new AsyncRelayCommand(ToggleSplitViewAsync, () => HasDocument && !IsBusy);
+        ToggleLeftRailCommand = new RelayCommand(() => IsLeftRailExpanded = !IsLeftRailExpanded);
+        ToggleDarkModeCommand = new RelayCommand(ToggleDarkMode);
+        ToggleSmartPageInvertCommand = new RelayCommand(ToggleSmartPageInvert);
+
+        _allPaletteItems = BuildCommandPaletteItems();
+        _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
     }
 
     /// <summary>
@@ -841,7 +878,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 }, expected, _assinaturaConfirmada))
                 .ConfigureAwait(true);
 
-            _publishedRevision = new PublishedRevision(Path.GetFullPath(outputPath), recovery, recoveryProtection!);
+            _publishedRevision = new PublishedRevisionState(Path.GetFullPath(outputPath), recovery, recoveryProtection!);
             recovery = null;
             recoveryProtection = null;
             LastSaveOutcome = SaveOutcome.PublishedReopenPending;
@@ -958,6 +995,131 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>Salva como: grava as edicoes em um novo arquivo (S12b).</summary>
     public IAsyncRelayCommand SaveAsCommand { get; }
+
+    public IRelayCommand PrintCommand { get; }
+    public IRelayCommand ToggleCommandPaletteCommand { get; }
+    public IRelayCommand CloseCommandPaletteCommand { get; }
+    public IRelayCommand<CommandPaletteItem?> ExecuteCommandPaletteItemCommand { get; }
+    public IAsyncRelayCommand OpenNewTabCommand { get; }
+    public IRelayCommand<DocumentTabItem?> SelectTabCommand { get; }
+    public IAsyncRelayCommand<DocumentTabItem?> CloseTabCommand { get; }
+    public IAsyncRelayCommand ToggleSplitViewCommand { get; }
+    public IRelayCommand ToggleLeftRailCommand { get; }
+    public IRelayCommand ToggleDarkModeCommand { get; }
+    public IRelayCommand ToggleSmartPageInvertCommand { get; }
+
+    public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
+
+    public DocumentTabItem? ActiveTab
+    {
+        get => _activeTab;
+        set
+        {
+            if (!ReferenceEquals(value, _activeTab))
+            {
+                SelectTab(value);
+            }
+        }
+    }
+
+    public bool IsCommandPaletteOpen
+    {
+        get => _isCommandPaletteOpen;
+        set
+        {
+            if (SetProperty(ref _isCommandPaletteOpen, value) && value)
+            {
+                CommandPaletteQuery = string.Empty;
+                RefreshCommandPaletteFilter();
+            }
+        }
+    }
+
+    public string CommandPaletteQuery
+    {
+        get => _commandPaletteQuery;
+        set
+        {
+            if (SetProperty(ref _commandPaletteQuery, value))
+            {
+                RefreshCommandPaletteFilter();
+            }
+        }
+    }
+
+    public IReadOnlyList<CommandPaletteItem> FilteredCommandPaletteItems
+    {
+        get => _filteredPaletteItems;
+        private set => SetProperty(ref _filteredPaletteItems, value);
+    }
+
+    public CommandPaletteItem? SelectedCommandPaletteItem
+    {
+        get => _selectedCommandPaletteItem;
+        set => SetProperty(ref _selectedCommandPaletteItem, value);
+    }
+
+    public bool IsSplitViewActive
+    {
+        get => _isSplitViewActive;
+        private set => SetProperty(ref _isSplitViewActive, value);
+    }
+
+    public PdfViewerViewModel? SecondaryViewer
+    {
+        get => _secondaryViewer;
+        private set => SetProperty(ref _secondaryViewer, value);
+    }
+
+    public bool IsLeftRailExpanded
+    {
+        get => _isLeftRailExpanded;
+        set
+        {
+            if (SetProperty(ref _isLeftRailExpanded, value))
+            {
+                OnPropertyChanged(nameof(IsLeftRailVisible));
+            }
+        }
+    }
+
+    public bool IsLeftRailVisible => HasDocument && _isLeftRailExpanded;
+
+    public int ActiveInspectorTabIndex
+    {
+        get => _activeInspectorTabIndex;
+        set => SetProperty(ref _activeInspectorTabIndex, value);
+    }
+
+    public bool IsRightInspectorVisible =>
+        HasDocument && (_viewer?.IsEditMode == true
+            || _viewer?.IsInsertMode == true
+            || IsDiagnosticsVisible
+            || IsPainelRegioesVisivel);
+
+    public bool IsDarkMode
+    {
+        get => _isDarkMode;
+        set
+        {
+            if (SetProperty(ref _isDarkMode, value))
+            {
+                ApplyShellTheme(value);
+            }
+        }
+    }
+
+    public bool IsSmartPageInvert
+    {
+        get => _isSmartPageInvert;
+        set
+        {
+            if (SetProperty(ref _isSmartPageInvert, value) && _viewer is not null)
+            {
+                _viewer.IsSmartDarkMode = value;
+            }
+        }
+    }
 
     /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
     public bool HasUnsavedEdits => _publishedRevision is null && (_viewer?.HasUnsavedEdits == true
@@ -1213,6 +1375,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         ExportPowerPointEditableCommand.NotifyCanExecuteChanged();
         CompressCommand.NotifyCanExecuteChanged();
         OcrPageCommand.NotifyCanExecuteChanged();
+        PrintCommand.NotifyCanExecuteChanged();
+        OpenNewTabCommand.NotifyCanExecuteChanged();
+        SelectTabCommand.NotifyCanExecuteChanged();
+        CloseTabCommand.NotifyCanExecuteChanged();
+        ToggleSplitViewCommand.NotifyCanExecuteChanged();
+        _activeTab?.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
+        if (_isCommandPaletteOpen)
+        {
+            RefreshCommandPaletteFilter();
+        }
         OnPropertyChanged(nameof(CanInteract));
     }
 
@@ -1291,7 +1463,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <summary>Verdadeiro quando o painel de regiÃµes estÃ¡ aberto (a coluna aparece).</summary>
     public bool IsPainelRegioesVisivel => _painelRegioes.Visivel;
 
-    public IEnumerable<int> ZoomPresets { get; } = new[] { 50, 75, 100, 125, 150, 200 };
+    public IEnumerable<int> ZoomPresets { get; } = new[] { 25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800 };
 
     // --------------------------------------------------------- S06: busca ----
 
@@ -1359,7 +1531,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             if (SetProperty(ref _viewer, value))
             {
                 OnPropertyChanged(nameof(HasDocument));
+        OnPropertyChanged(nameof(IsLeftRailVisible));
+                OnPropertyChanged(nameof(IsLeftRailVisible));
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
                 ToggleDiagnosticsCommand.NotifyCanExecuteChanged();
+                PrintCommand.NotifyCanExecuteChanged();
+                ToggleSplitViewCommand.NotifyCanExecuteChanged();
+                if (value is not null)
+                {
+                    value.IsSmartDarkMode = _isSmartPageInvert;
+                }
 
                 if (value is null)
                 {
@@ -1425,7 +1606,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public bool IsDiagnosticsVisible
     {
         get => _isDiagnosticsVisible;
-        private set => SetProperty(ref _isDiagnosticsVisible, value);
+        private set
+        {
+            if (SetProperty(ref _isDiagnosticsVisible, value))
+            {
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+                if (value)
+                {
+                    ActiveInspectorTabIndex = 2;
+                }
+            }
+        }
     }
 
     /// <summary>A classificacao ainda esta rodando (o pipeline abre em background).</summary>
@@ -1546,6 +1737,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             Viewer = candidate;
             Thumbnails = thumbnails;
             _ocrDocumento = document;
+            if (_activeTab is null)
+            {
+                var tab = new DocumentTabItem(candidate.FilePath) { Viewer = candidate };
+                Tabs.Add(tab);
+                SetProperty(ref _activeTab, tab, nameof(ActiveTab));
+            }
+            else
+            {
+                _activeTab.Viewer = candidate;
+                _activeTab.SyncMetadata(candidate.FilePath, HasUnsavedEdits);
+            }
             candidate.PropertyChanged += OnViewerPropertyChanged;
             candidate = null;
             thumbnails = null;
@@ -1858,11 +2060,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         CurrentPageClassification = null;
         Diagnostics.Clear();
         IsClassifying = true;
+        var ownerTab = _activeTab;
+        if (ownerTab is not null)
+        {
+            ownerTab.IsClassifying = true;
+        }
 
-        _ = ClassifyInBackgroundAsync(path, cancellation.Token);
+        _ = ClassifyInBackgroundAsync(path, ownerTab, cancellation.Token);
     }
 
-    private async Task ClassifyInBackgroundAsync(string path, CancellationToken cancellationToken)
+    private async Task ClassifyInBackgroundAsync(string path, DocumentTabItem? ownerTab, CancellationToken cancellationToken)
     {
         try
         {
@@ -1872,6 +2079,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
             if (cancellationToken.IsCancellationRequested)
             {
+                return;
+            }
+
+            if (!ReferenceEquals(ownerTab, _activeTab))
+            {
+                if (ownerTab is not null && Tabs.Contains(ownerTab))
+                {
+                    ownerTab.OpenReport = report;
+                    if (report.Model is { } parkedModel)
+                    {
+                        if (ownerTab.Viewer is not null)
+                        {
+                            ownerTab.Viewer.ObjectProvider = new PdfDocumentObjectProvider(parkedModel);
+                        }
+                        if (ownerTab.Session is not null)
+                        {
+                            ownerTab.Session.ActiveSegment.Model = parkedModel;
+                            ownerTab.Session.ActiveSegment.Pages = ownerTab.Pages;
+                        }
+                    }
+                }
+
                 return;
             }
 
@@ -1918,8 +2147,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         {
             if (!cancellationToken.IsCancellationRequested)
             {
-                IsClassifying = false;
-                StatusText = BuildStatus();
+                if (ownerTab is not null)
+                {
+                    ownerTab.IsClassifying = false;
+                }
+
+                if (ReferenceEquals(ownerTab, _activeTab))
+                {
+                    IsClassifying = false;
+                    StatusText = BuildStatus();
+                }
             }
         }
     }
@@ -2075,6 +2312,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             NotifySessionCommands();
         }
 
+        if (e.PropertyName is nameof(PdfViewerViewModel.IsEditMode)
+            or nameof(PdfViewerViewModel.IsInsertMode))
+        {
+            OnPropertyChanged(nameof(IsRightInspectorVisible));
+            if (_viewer?.IsInsertMode == true)
+            {
+                ActiveInspectorTabIndex = 1;
+            }
+            else if (_viewer?.IsEditMode == true)
+            {
+                ActiveInspectorTabIndex = 0;
+            }
+        }
+
         if (e.PropertyName is nameof(PdfViewerViewModel.EditMessage)
             or nameof(PdfViewerViewModel.IsEditingObject))
         {
@@ -2118,9 +2369,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
             var progress = new Progress<(int Done, int Total)>(report =>
             {
-                if (!ReferenceEquals(_search, search) || cancellation.IsCancellationRequested) return;
-                IndexProgress = $"indexando {report.Done}/{report.Total}";
-                OnPropertyChanged(nameof(MatchSummary));
+                if (cancellation.IsCancellationRequested) return;
+                if (ReferenceEquals(_search, search))
+                {
+                    IndexProgress = $"indexando {report.Done}/{report.Total}";
+                    OnPropertyChanged(nameof(MatchSummary));
+                }
+                else
+                {
+                    var ownerTab = Tabs.FirstOrDefault(t => ReferenceEquals(t.Search, search));
+                    if (ownerTab is not null)
+                    {
+                        ownerTab.IndexProgress = $"indexando {report.Done}/{report.Total}";
+                    }
+                }
             });
 
             IsIndexing = true;
@@ -2173,6 +2435,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 IsIndexing = false;
                 IndexProgress = string.Empty;
                 OnPropertyChanged(nameof(MatchSummary));
+            }
+            else if (!cancellationToken.IsCancellationRequested)
+            {
+                var ownerTab = Tabs.FirstOrDefault(t => ReferenceEquals(t.Search, search));
+                if (ownerTab is not null)
+                {
+                    ownerTab.IsIndexing = false;
+                    ownerTab.IndexProgress = string.Empty;
+                }
             }
         }
     }
@@ -2423,6 +2694,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     private async Task DisposeCoreAsync()
     {
+        await CloseSecondarySplitViewerAsync();
+        if (_activeTab is not null)
+        {
+            Tabs.Remove(_activeTab);
+            SetProperty(ref _activeTab, null, nameof(ActiveTab));
+        }
+
         _publishedRevision?.Protection.Dispose();
         CancelLivePreview();
         if (_session is not null)
@@ -2432,6 +2710,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             _session = null;
         }
         await CloseViewerAsync();
+
+        var remainingTabs = Tabs.ToArray();
+        Tabs.Clear();
+        foreach (var parked in remainingTabs)
+        {
+            await DisposeParkedTabAsync(parked);
+        }
 
         // S20b: o motor carregou tres .onnx e ocupa memoria nativa â€” solta
         // quando a janela fecha (armadilha 4: "Lazy, unica, descartada com a
@@ -2658,7 +2943,519 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "PrÃ©via ao vivo ignorada para {Arquivo}.", filePath);
+            Log.Debug(ex, "Prévia ao vivo ignorada para {Arquivo}.", filePath);
         }
+    }
+
+    // ----------------------------------------- Fase 2: Impressão, Paleta, Abas, Split View & Dark Mode ----
+
+    private void PrintCurrentDocument()
+    {
+        if (_viewer is null || _ocrDocumento is null || IsBusy)
+        {
+            return;
+        }
+
+        try
+        {
+            var title = Path.GetFileName(_viewer.FilePath);
+            var printed = _printService.Print(
+                _ocrDocumento,
+                new PrintRequest(title, PrintPageScope.All, _viewer.CurrentPage));
+            if (printed)
+            {
+                StatusText = $"Impressão enviada: {title}";
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha ao imprimir {Arquivo}.", _viewer.FilePath);
+            _dialogs.Show($"Não foi possível imprimir o documento:\n\n{ex.Message}",
+                "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private IReadOnlyList<CommandPaletteItem> BuildCommandPaletteItems() =>
+    [
+        new("open", "Abrir PDF...", "Arquivo", "Ctrl+O", OpenCommand),
+        new("open-tab", "Abrir em nova aba...", "Arquivo", "Ctrl+T", OpenNewTabCommand),
+        new("save", "Salvar", "Arquivo", "Ctrl+S", SaveCommand),
+        new("save-as", "Salvar como...", "Arquivo", string.Empty, SaveAsCommand),
+        new("print", "Imprimir...", "Arquivo", "Ctrl+P", PrintCommand),
+        new("undo", "Desfazer", "Editar", "Ctrl+Z", UndoCommand),
+        new("redo", "Refazer", "Editar", "Ctrl+Y", RedoCommand),
+        new("search", "Buscar no documento", "Exibir", "Ctrl+F", FocusSearchCommand),
+        new("zoom-in", "Ampliar zoom", "Exibir", "Ctrl++", ZoomInCommand),
+        new("zoom-out", "Reduzir zoom", "Exibir", "Ctrl+-", ZoomOutCommand),
+        new("fit-width", "Ajustar à largura", "Exibir", string.Empty, FitWidthCommand),
+        new("fit-page", "Ajustar à página", "Exibir", string.Empty, FitPageCommand),
+        new("split-view", "Alternar visualização dividida (Split View)", "Exibir", string.Empty, ToggleSplitViewCommand),
+        new("left-rail", "Alternar painel lateral de miniaturas", "Exibir", string.Empty, ToggleLeftRailCommand),
+        new("dark-mode", "Alternar modo escuro da interface", "Exibir", string.Empty, ToggleDarkModeCommand),
+        new("smart-dark", "Alternar modo escuro inteligente nas páginas", "Exibir", string.Empty, ToggleSmartPageInvertCommand),
+        new("diagnostics", "Diagnóstico por página", "Exibir", "F8", ToggleDiagnosticsCommand),
+        new("ocr-page", "Reconhecer texto da página (OCR)", "Documento", string.Empty, OcrPageCommand),
+        new("ocr-regions", "Regiões da página escaneada", "Documento", "F9", AbrirPainelRegioesCommand),
+        new("split-pdf", "Dividir PDF...", "Ferramentas", string.Empty, SplitCommand),
+        new("create-pdf", "Criar / Juntar PDF...", "Ferramentas", string.Empty, CreatePdfCommand),
+        new("compress-pdf", "Comprimir PDF...", "Ferramentas", string.Empty, CompressCommand),
+        new("protect-pdf", "Proteger com senha...", "Ferramentas", string.Empty, ProtectPdfCommand),
+        new("unprotect-pdf", "Remover senha...", "Ferramentas", string.Empty, UnprotectPdfCommand),
+        new("batch", "Processar em lote...", "Ferramentas", string.Empty, BatchCommand),
+        new("export-word-edit", "Exportar para Word (.docx) — Editável", "Exportar", string.Empty, ExportWordCommand),
+        new("export-word-fidelity", "Exportar para Word (.docx) — Alta fidelidade", "Exportar", string.Empty, ExportWordFidelityCommand),
+        new("export-excel", "Exportar tabelas para Excel (.xlsx)", "Exportar", string.Empty, ExportExcelCommand),
+        new("export-ppt-fidelity", "Exportar para PowerPoint (.pptx) — Alta fidelidade", "Exportar", string.Empty, ExportPowerPointCommand),
+        new("export-ppt-edit", "Exportar para PowerPoint (.pptx) — Editável", "Exportar", string.Empty, ExportPowerPointEditableCommand),
+    ];
+
+    private void ToggleCommandPalette()
+    {
+        IsCommandPaletteOpen = !IsCommandPaletteOpen;
+    }
+
+    private void RefreshCommandPaletteFilter()
+    {
+        var items = CommandPaletteFilter.Filter(_allPaletteItems, _commandPaletteQuery);
+        FilteredCommandPaletteItems = items;
+        SelectedCommandPaletteItem = items.Count > 0 ? items[0] : null;
+    }
+
+    private void ExecuteCommandPaletteItem(CommandPaletteItem? item)
+    {
+        var target = item ?? SelectedCommandPaletteItem ?? _filteredPaletteItems.FirstOrDefault();
+        if (target is null || !target.Command.CanExecute(null))
+        {
+            return;
+        }
+
+        IsCommandPaletteOpen = false;
+        target.Command.Execute(null);
+    }
+
+    private async Task OpenNewTabFromDialogAsync()
+    {
+        var path = _fileDialog.OpenPdf();
+        if (!string.IsNullOrEmpty(path))
+        {
+            await OpenInNewTabAsync(path);
+        }
+    }
+
+    /// <summary>Abre um PDF em uma nova aba preservando as abas já abertas e suas sessões vivas.</summary>
+    public async Task<bool> OpenInNewTabAsync(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (_disposed || IsBusy)
+        {
+            return false;
+        }
+
+        var previousTab = _activeTab;
+        if (previousTab is not null)
+        {
+            ParkActiveTab(previousTab);
+        }
+
+        var opened = await OpenDocumentAsync(path);
+        if (!opened && previousTab is not null && Tabs.Contains(previousTab) && _activeTab is null)
+        {
+            ActivateTab(previousTab);
+        }
+
+        return opened;
+    }
+
+    private void SelectTab(DocumentTabItem? target)
+    {
+        if (target is null || _disposed || IsBusy || ReferenceEquals(target, _activeTab) || !Tabs.Contains(target))
+        {
+            return;
+        }
+
+        var previous = _activeTab;
+        if (previous is not null)
+        {
+            ParkActiveTab(previous);
+        }
+
+        if (_isSplitViewActive && !_ownsSecondaryViewer && ReferenceEquals(_secondaryViewer, target.Viewer))
+        {
+            SecondaryViewer = previous?.Viewer;
+            if (_secondaryViewer is null)
+            {
+                IsSplitViewActive = false;
+            }
+        }
+
+        ActivateTab(target);
+    }
+
+    private async Task CloseTabAsync(DocumentTabItem? target)
+    {
+        if (target is null || _disposed || IsBusy || !Tabs.Contains(target))
+        {
+            return;
+        }
+
+        var idx = Tabs.IndexOf(target);
+        if (ReferenceEquals(target, _activeTab))
+        {
+            if (!await ConfirmPendingEditsAsync())
+            {
+                return;
+            }
+
+            if (_isSplitViewActive)
+            {
+                await CloseSecondarySplitViewerAsync();
+            }
+
+            Tabs.RemoveAt(idx);
+            SetProperty(ref _activeTab, null, nameof(ActiveTab));
+
+            if (_session is not null)
+            {
+                _sessionRecovery?.RemoveSession(_session.SessionId);
+                _session.Dispose();
+                _session = null;
+            }
+            if (_stack is not null)
+            {
+                _stack.Changed -= OnSessionChanged;
+                _stack = null;
+            }
+            _pages = null;
+            _publishedRevision?.Protection.Dispose();
+            _publishedRevision = null;
+            await CloseViewerAsync();
+
+            if (Tabs.Count > 0)
+            {
+                var nextIdx = Math.Clamp(idx, 0, Tabs.Count - 1);
+                ActivateTab(Tabs[nextIdx]);
+            }
+            else
+            {
+                StatusText = "Pronto";
+                OnPropertyChanged(nameof(FaixaAssinatura));
+                OnPropertyChanged(nameof(TemAssinatura));
+                NotifySessionCommands();
+            }
+            return;
+        }
+
+        if (target.IsDirty)
+        {
+            var answer = _dialogs.Show(
+                $"A aba '{target.Title}' tem alterações não salvas. Fechar sem salvar?",
+                "PDF Studio Local",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes)
+            {
+                return;
+            }
+        }
+
+        if (!_ownsSecondaryViewer && ReferenceEquals(_secondaryViewer, target.Viewer))
+        {
+            SecondaryViewer = null;
+            IsSplitViewActive = false;
+        }
+
+        Tabs.RemoveAt(idx);
+        await DisposeParkedTabAsync(target);
+    }
+
+    private void ParkActiveTab(DocumentTabItem tab)
+    {
+        CancelLivePreview();
+        tab.Viewer = _viewer;
+        tab.Thumbnails = _thumbnails;
+        tab.OcrDocument = _ocrDocumento;
+        tab.Session = _session;
+        tab.Stack = _stack;
+        tab.Pages = _pages;
+        tab.OpenReport = _openReport;
+        tab.Assinatura = _assinatura;
+        tab.AssinaturaConfirmada = _assinaturaConfirmada;
+        tab.AvisoCopiaEditavel = _avisoCopiaEditavel;
+        tab.LastKnownDiskSha256 = _lastKnownDiskSha256;
+        tab.Search = _search;
+        tab.IndexCancellation = _indexCancellation;
+        tab.IndexTask = _indexTask;
+        tab.ClassificationCancellation = _classificationCancellation;
+        tab.TriagemCancellation = _triagemCancellation;
+        tab.TriagemAtual = _triagemAtual;
+        tab.OcrCancellation = _ocrCancellation;
+        tab.CurrentPageClassification = _currentPageClassification;
+        tab.OcrDisponibilidade = _ocrDisponibilidade;
+        tab.PublishedRevision = _publishedRevision;
+        tab.LastSaveOutcome = LastSaveOutcome;
+        tab.SearchText = _searchText;
+        tab.TargetPage = _targetPage;
+        tab.IsDiagnosticsVisible = _isDiagnosticsVisible;
+        tab.IsClassifying = _isClassifying;
+        tab.IsIndexing = _isIndexing;
+        tab.IndexProgress = _indexProgress;
+        tab.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
+
+        if (_stack is not null)
+        {
+            _stack.Changed -= OnSessionChanged;
+        }
+        if (_viewer is not null)
+        {
+            _viewer.PropertyChanged -= OnViewerPropertyChanged;
+        }
+        _painelRegioes.Fechar();
+
+        _viewer = null;
+        _thumbnails = null;
+        _ocrDocumento = null;
+        _session = null;
+        _stack = null;
+        _pages = null;
+        _openReport = null;
+        _assinatura = null;
+        _assinaturaConfirmada = false;
+        _avisoCopiaEditavel = null;
+        _lastKnownDiskSha256 = null;
+        _search = null;
+        _indexCancellation = null;
+        _indexTask = Task.CompletedTask;
+        _classificationCancellation = null;
+        _triagemCancellation = null;
+        _triagemAtual = null;
+        _ocrCancellation = null;
+        _publishedRevision = null;
+        SetProperty(ref _activeTab, null, nameof(ActiveTab));
+    }
+
+    private void ActivateTab(DocumentTabItem tab)
+    {
+        _armazemS20c.LimparTudo();
+        _viewer = tab.Viewer;
+        _thumbnails = tab.Thumbnails;
+        _ocrDocumento = tab.OcrDocument;
+        _session = tab.Session;
+        _stack = tab.Stack;
+        _pages = tab.Pages;
+        _openReport = tab.OpenReport;
+        _assinatura = tab.Assinatura;
+        _assinaturaConfirmada = tab.AssinaturaConfirmada;
+        _avisoCopiaEditavel = tab.AvisoCopiaEditavel;
+        _lastKnownDiskSha256 = tab.LastKnownDiskSha256;
+        _search = tab.Search;
+        _indexCancellation = tab.IndexCancellation;
+        _indexTask = tab.IndexTask;
+        _classificationCancellation = tab.ClassificationCancellation;
+        _triagemCancellation = tab.TriagemCancellation;
+        _triagemAtual = tab.TriagemAtual;
+        _ocrCancellation = tab.OcrCancellation;
+        _currentPageClassification = tab.CurrentPageClassification;
+        _ocrDisponibilidade = tab.OcrDisponibilidade;
+        _publishedRevision = tab.PublishedRevision;
+        LastSaveOutcome = tab.LastSaveOutcome;
+        _searchText = tab.SearchText;
+        _targetPage = tab.TargetPage;
+        _isDiagnosticsVisible = tab.IsDiagnosticsVisible;
+        _isClassifying = tab.IsClassifying;
+        _isIndexing = tab.IsIndexing;
+        _indexProgress = tab.IndexProgress;
+
+        if (_stack is not null)
+        {
+            _stack.Changed += OnSessionChanged;
+        }
+        if (_viewer is not null)
+        {
+            _viewer.PropertyChanged += OnViewerPropertyChanged;
+            _viewer.IsSmartDarkMode = _isSmartPageInvert;
+        }
+
+        if (_openReport is not null)
+        {
+            Diagnostics.Load(_openReport.Classifications);
+            UpdateCurrentPageClassification();
+        }
+        else
+        {
+            Diagnostics.Clear();
+        }
+
+        SetProperty(ref _activeTab, tab, nameof(ActiveTab));
+        OnPropertyChanged(nameof(Viewer));
+        OnPropertyChanged(nameof(HasDocument));
+        OnPropertyChanged(nameof(IsLeftRailVisible));
+        OnPropertyChanged(nameof(Thumbnails));
+        OnPropertyChanged(nameof(SearchText));
+        OnPropertyChanged(nameof(TargetPage));
+        OnPropertyChanged(nameof(IsDiagnosticsVisible));
+        OnPropertyChanged(nameof(IsClassifying));
+        OnPropertyChanged(nameof(IsIndexing));
+        OnPropertyChanged(nameof(IndexProgress));
+        OnPropertyChanged(nameof(MatchCount));
+        OnPropertyChanged(nameof(CurrentMatchNumber));
+        OnPropertyChanged(nameof(MatchSummary));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(FaixaAssinatura));
+        OnPropertyChanged(nameof(TemAssinatura));
+        OnPropertyChanged(nameof(OcrTooltip));
+        OnPropertyChanged(nameof(IsRightInspectorVisible));
+
+        StatusText = BuildStatus();
+        SyncZoomPreset();
+        SearchCommand.NotifyCanExecuteChanged();
+        ToggleDiagnosticsCommand.NotifyCanExecuteChanged();
+        NotifySessionCommands();
+    }
+
+    private async Task DisposeParkedTabAsync(DocumentTabItem tab)
+    {
+        if (tab.IndexCancellation is not null)
+        {
+            tab.IndexCancellation.Cancel();
+            tab.IndexCancellation.Dispose();
+            tab.IndexCancellation = null;
+        }
+        if (tab.ClassificationCancellation is not null)
+        {
+            tab.ClassificationCancellation.Cancel();
+            tab.ClassificationCancellation.Dispose();
+            tab.ClassificationCancellation = null;
+        }
+        if (tab.TriagemCancellation is not null)
+        {
+            tab.TriagemCancellation.Cancel();
+            tab.TriagemCancellation.Dispose();
+            tab.TriagemCancellation = null;
+        }
+        if (tab.OcrCancellation is not null)
+        {
+            tab.OcrCancellation.Cancel();
+            tab.OcrCancellation.Dispose();
+            tab.OcrCancellation = null;
+        }
+
+        tab.PublishedRevision?.Protection.Dispose();
+        if (tab.Session is not null)
+        {
+            _sessionRecovery?.RemoveSession(tab.Session.SessionId);
+            tab.Session.Dispose();
+            tab.Session = null;
+        }
+        if (tab.Search is not null)
+        {
+            await tab.Search.DisposeAsync();
+            tab.Search = null;
+        }
+        await tab.IndexTask;
+        tab.Thumbnails?.Dispose();
+        tab.Thumbnails = null;
+        tab.Viewer?.Dispose();
+        tab.Viewer = null;
+    }
+
+    private async Task ToggleSplitViewAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_isSplitViewActive)
+        {
+            await CloseSecondarySplitViewerAsync();
+            return;
+        }
+
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        var otherTab = Tabs.FirstOrDefault(t => !ReferenceEquals(t, _activeTab) && t.Viewer is not null);
+        if (otherTab is not null)
+        {
+            _ownsSecondaryViewer = false;
+            SecondaryViewer = otherTab.Viewer;
+            IsSplitViewActive = true;
+            return;
+        }
+
+        IPdfDocument? doc = null;
+        PdfViewerViewModel? secondary = null;
+        try
+        {
+            var source = _viewer.SourcePath;
+            doc = await Task.Run(() => _documentService.OpenSnapshot(source)).ConfigureAwait(true);
+            secondary = new PdfViewerViewModel(doc, new PageRenderService(doc));
+            doc = null; // Propriedade do RenderTarget do secondary a partir daqui.
+            await secondary.OpenAsync().ConfigureAwait(true);
+            if (_disposed)
+            {
+                secondary.Dispose();
+                return;
+            }
+
+            secondary.IsSmartDarkMode = _isSmartPageInvert;
+            _ownsSecondaryViewer = true;
+            SecondaryViewer = secondary;
+            IsSplitViewActive = true;
+        }
+        catch (Exception ex)
+        {
+            secondary?.Dispose();
+            doc?.Dispose();
+            Log.Error(ex, "Falha ao abrir Split View.");
+        }
+    }
+
+    private Task CloseSecondarySplitViewerAsync()
+    {
+        var owned = _ownsSecondaryViewer;
+        var viewer = _secondaryViewer;
+        _ownsSecondaryViewer = false;
+        SecondaryViewer = null;
+        IsSplitViewActive = false;
+        if (owned)
+        {
+            viewer?.Dispose();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void ToggleDarkMode()
+    {
+        IsDarkMode = !IsDarkMode;
+    }
+
+    private void ToggleSmartPageInvert()
+    {
+        IsSmartPageInvert = !IsSmartPageInvert;
+    }
+
+    private static void ApplyShellTheme(bool isDark)
+    {
+        var resources = Application.Current?.Resources;
+        if (resources is null)
+        {
+            return;
+        }
+
+        resources["ShellBackgroundBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x1E, 0x1E, 0x22) : Color.FromRgb(0xF5, 0xF5, 0xF5));
+        resources["ShellForegroundBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0xEA, 0xEA, 0xEA) : Color.FromRgb(0x1F, 0x1F, 0x1F));
+        resources["ShellBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x3C, 0x3C, 0x44) : Color.FromRgb(0xD0, 0xD0, 0xD0));
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 }

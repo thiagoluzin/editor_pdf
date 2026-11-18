@@ -6,10 +6,14 @@
         Height="760" Width="1180"
         WindowStartupLocation="CenterScreen"
         Icon="/PDFStudio.App;component/appicon.ico"
-        Background="{StaticResource ShellBackgroundBrush}">
+        Background="{DynamicResource ShellBackgroundBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
 
     <Window.InputBindings>
         <KeyBinding Key="O" Modifiers="Ctrl" Command="{Binding OpenCommand}" />
+        <KeyBinding Key="T" Modifiers="Ctrl" Command="{Binding OpenNewTabCommand}" />
+        <KeyBinding Key="P" Modifiers="Ctrl" Command="{Binding PrintCommand}" />
+        <KeyBinding Key="K" Modifiers="Ctrl" Command="{Binding ToggleCommandPaletteCommand}" />
         <!-- S20c: o painel de regioes da pagina escaneada. -->
         <KeyBinding Key="F9" Command="{Binding AbrirPainelRegioesCommand}" />
         <!-- Navegacao por teclado (S05): pagina inteira, nao pixel. -->
@@ -39,8 +43,11 @@
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="Arquivo">
                 <MenuItem Header="Abrir..." InputGestureText="Ctrl+O" Command="{Binding OpenCommand}" />
+                <MenuItem Header="Abrir em nova aba..." InputGestureText="Ctrl+T" Command="{Binding OpenNewTabCommand}" />
                 <MenuItem Header="Salvar" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" ToolTip="Grava e reabre o PDF. Reinicia o histórico de desfazer." />
                 <MenuItem Header="Salvar como..." Command="{Binding SaveAsCommand}" ToolTip="Grava em outro arquivo e reinicia o histórico de desfazer." />
+                <Separator />
+                <MenuItem Header="Imprimir..." InputGestureText="Ctrl+P" Command="{Binding PrintCommand}" />
                 <Separator />
                 <!-- Fase 6: a exportacao Office. O motor (LayoutEngine +
                      WordExporter/ExcelExporter/PowerPointExporter) existe desde a
@@ -82,6 +89,18 @@
                 <!-- Diagnostico por pagina (S08): mesma janela, sem dialogo extra. -->
                 <MenuItem Header="Diagnóstico por página" InputGestureText="F8"
                           Command="{Binding ToggleDiagnosticsCommand}" />
+                <MenuItem Header="Painel lateral de miniaturas"
+                          Command="{Binding ToggleLeftRailCommand}" />
+                <MenuItem Header="Visualização dividida (Split View)"
+                          Command="{Binding ToggleSplitViewCommand}" />
+                <Separator />
+                <MenuItem Header="Modo escuro da interface"
+                          Command="{Binding ToggleDarkModeCommand}" />
+                <MenuItem Header="Modo escuro inteligente nas páginas"
+                          Command="{Binding ToggleSmartPageInvertCommand}" />
+                <Separator />
+                <MenuItem Header="Paleta de comandos..." InputGestureText="Ctrl+K"
+                          Command="{Binding ToggleCommandPaletteCommand}" />
             </MenuItem>
             <!-- S20b: o OCR da pagina. Item desabilitado COM tooltip (armadilha
                  3): sem modelos o item nao some — o tooltip diz onde se
@@ -140,6 +159,8 @@
         <ToolBarTray DockPanel.Dock="Top" IsLocked="True">
             <ToolBar>
                 <Button Content="Abrir" Command="{Binding OpenCommand}" Padding="8,2" />
+                <Button Content="Nova aba" Command="{Binding OpenNewTabCommand}" Padding="8,2" ToolTip="Abrir PDF em nova aba (Ctrl+T)" />
+                <Button Content="Imprimir" Command="{Binding PrintCommand}" Padding="8,2" ToolTip="Imprimir documento (Ctrl+P)" />
                 <!-- S20b: mesmo padrao do menu — tooltip com o motivo quando
                      os modelos nao estao em disco. -->
                 <Button Content="OCR" Command="{Binding OcrPageCommand}"
@@ -150,7 +171,7 @@
                 <ComboBox Width="76" Margin="2,0"
                           IsEditable="False"
                           ItemsSource="{Binding ZoomPresets}"
-                          SelectedItem="{Binding SelectedZoomPreset, Mode=OneWay}"
+                          SelectedItem="{Binding SelectedZoomPreset, Mode=TwoWay}"
                           IsEnabled="{Binding HasDocument}" />
                 <Button Content="+" Command="{Binding ZoomInCommand}" Width="26"
                         IsEnabled="{Binding HasDocument}" />
@@ -184,7 +205,7 @@
                            MinWidth="130"
                            Margin="6,0,0,0"
                            VerticalAlignment="Center"
-                           Foreground="{StaticResource ShellForegroundBrush}" />
+                           Foreground="{DynamicResource ShellForegroundBrush}" />
                 <Separator />
                 <!--
                     Modo "Editar PDF" (S09). O toggle liga o overlay de objetos e
@@ -227,8 +248,68 @@
                               IsEnabled="{Binding HasDocument}"
                               IsChecked="{Binding Viewer.IsImageInsertMode, Mode=TwoWay}"
                               ToolTip="Arraste uma caixa sobre a página e escolha o arquivo da imagem. Esc cancela o gesto." />
+                <Separator />
+                <ToggleButton Content="Split View"
+                              Padding="8,2"
+                              IsEnabled="{Binding HasDocument}"
+                              IsChecked="{Binding IsSplitViewActive, Mode=OneWay}"
+                              Command="{Binding ToggleSplitViewCommand}"
+                              ToolTip="Exibe dois documentos ou visões lado a lado." />
+                <ToggleButton Content="Modo Escuro"
+                              Padding="8,2"
+                              IsChecked="{Binding IsDarkMode, Mode=TwoWay}"
+                              ToolTip="Alterna entre interface clara e escura." />
+                <ToggleButton Content="Página Escura"
+                              Padding="8,2"
+                              IsEnabled="{Binding HasDocument}"
+                              IsChecked="{Binding IsSmartPageInvert, Mode=TwoWay}"
+                              ToolTip="Inverte inteligentemente páginas claras mantendo cores legíveis." />
+                <Button Content="Comandos (Ctrl+K)"
+                        Command="{Binding ToggleCommandPaletteCommand}"
+                        Padding="8,2" />
             </ToolBar>
         </ToolBarTray>
+
+        <!-- Barra de abas multi-documento (Fase 2). -->
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource ShellBackgroundBrush}"
+                BorderBrush="{DynamicResource ShellBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="4,2"
+                Visibility="{Binding HasDocument, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <ListBox ItemsSource="{Binding Tabs}"
+                     SelectedItem="{Binding ActiveTab, Mode=TwoWay}"
+                     BorderThickness="0"
+                     Background="Transparent"
+                     ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" ToolTip="{Binding FilePath}" Margin="2,1">
+                            <TextBlock Text="● "
+                                       Foreground="#D97706"
+                                       FontWeight="Bold"
+                                       Visibility="{Binding IsDirty, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                            <TextBlock Text="{Binding Title}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,6,0" />
+                            <Button Content="✕"
+                                    Padding="4,0"
+                                    FontSize="10"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    ToolTip="Fechar aba"
+                                    Command="{Binding DataContext.CloseTabCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                    CommandParameter="{Binding}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
 
         <!--
             Ordem importa: o DockPanel doca os filhos na ordem em que aparecem e
@@ -238,7 +319,11 @@
             espaco e a barra sumia (altura zero). Ficou assim desde a S02 e so
             foi notado na S08, quando a barra passou a ter conteudo obrigatorio.
         -->
-        <StatusBar DockPanel.Dock="Bottom" Style="{StaticResource ShellStatusBarStyle}">
+        <StatusBar DockPanel.Dock="Bottom"
+                   Background="{DynamicResource ShellBackgroundBrush}"
+                   Foreground="{DynamicResource ShellForegroundBrush}"
+                   BorderBrush="{DynamicResource ShellBorderBrush}"
+                   BorderThickness="0,1,0,0">
             <StatusBarItem>
                 <TextBlock Text="{Binding StatusText}" />
             </StatusBarItem>
@@ -263,80 +348,131 @@
             </StatusBarItem>
         </StatusBar>
 
-        <Grid IsEnabled="{Binding CanInteract}">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="146" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <!-- S20c: a coluna do painel de regioes (auto = some quando fechado). -->
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <Grid>
+            <Grid IsEnabled="{Binding CanInteract}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <!-- Miniaturas (S05). -->
-            <viewing:ThumbnailsPanel Grid.Column="0"
-                                     DataContext="{Binding Thumbnails}"
-                                     Visibility="{Binding HasDocument,
-                                                  Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <!-- Left Rail colapsável: Miniaturas (S05 / Fase 2). -->
+                <viewing:ThumbnailsPanel Grid.Column="0"
+                                         Width="146"
+                                         DataContext="{Binding Thumbnails}"
+                                         Visibility="{Binding IsLeftRailVisible,
+                                                      Converter={StaticResource BooleanToVisibilityConverter}}" />
 
-            <GridSplitter Grid.Column="1" Width="3" HorizontalAlignment="Center"
-                          Background="{StaticResource ShellBorderBrush}"
-                          Visibility="{Binding HasDocument,
-                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <GridSplitter Grid.Column="1" Width="3" HorizontalAlignment="Center"
+                              Background="{DynamicResource ShellBorderBrush}"
+                              Visibility="{Binding IsLeftRailVisible,
+                                           Converter={StaticResource BooleanToVisibilityConverter}}" />
 
-            <TextBlock Grid.Column="2"
-                       Text="Nenhum documento aberto"
-                       Style="{StaticResource EmptyStateTextStyle}"
-                       Visibility="{Binding HasDocument,
-                                    Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                <TextBlock Grid.Column="2"
+                           Text="Nenhum documento aberto"
+                           Style="{StaticResource EmptyStateTextStyle}"
+                           Visibility="{Binding HasDocument,
+                                        Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
 
-            <viewing:PdfViewerControl Grid.Column="2"
-                                      DataContext="{Binding Viewer}"
-                                      Visibility="{Binding HasDocument,
-                                                   Converter={StaticResource BooleanToVisibilityConverter}}" />
-
-            <!-- Diagnostico por pagina (S08), alternado com F8. A coluna e Auto:
-                 quando o painel esta colapsado, ela nao ocupa espaco. -->
-            <viewing:PageDiagnosticsPanel Grid.Column="3"
-                                          Width="320"
-                                          DataContext="{Binding Diagnostics}"
-                                          Visibility="{Binding DataContext.IsDiagnosticsVisible,
-                                                       RelativeSource={RelativeSource AncestorType={x:Type Window}},
-                                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
-
-            <!-- Inspetor de propriedades do objeto (S09). Coluna propria para
-                 poder conviver com o diagnostico do F8. So aparece no modo
-                 "Editar PDF" — fora dele nao ha objeto selecionado para mostrar. -->
-            <viewing:ObjectInspectorPanel Grid.Column="4"
-                                          Width="300"
+                <viewing:PdfViewerControl Grid.Column="2"
                                           DataContext="{Binding Viewer}"
-                                          Visibility="{Binding IsEditMode,
+                                          Visibility="{Binding HasDocument,
                                                        Converter={StaticResource BooleanToVisibilityConverter}}" />
 
-            <!-- Painel do bloco de texto novo (S11d). Coluna propria para
-                 conviver com o inspetor do modo edicao: o modo "Inserir texto"
-                 nao desliga o "Editar PDF" (S14d — o que e mutuamente exclusivo
-                 e o par texto/imagem, nao o par insercao/edicao). A
-                 visibilidade e lida na janela (o DataContext do painel e o
-                 ViewModel dele, nao o do viewer). -->
-            <viewing:InsertTextPanel Grid.Column="5"
-                                     Width="300"
-                                     DataContext="{Binding Viewer.Insertion}"
-                                     Visibility="{Binding DataContext.Viewer.IsInsertMode,
-                                                  RelativeSource={RelativeSource AncestorType={x:Type Window}},
-                                                  Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <!-- Split View (Fase 2): visualização lado a lado. -->
+                <Border Grid.Column="3"
+                        Width="480"
+                        BorderBrush="{DynamicResource ShellBorderBrush}"
+                        BorderThickness="2,0,0,0"
+                        Visibility="{Binding IsSplitViewActive,
+                                     Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <viewing:PdfViewerControl DataContext="{Binding SecondaryViewer}" />
+                </Border>
 
-            <!-- S20c: regioes da pagina escaneada. Coluna propria (como os
-                 paineis F8/inspetor): convive com os demais. A visibilidade e
-                 lida na janela — o DataContext do painel e a VM dele. -->
-            <viewing:ScannedRegionPanel Grid.Column="6"
-                                        Width="320"
-                                        DataContext="{Binding PainelRegioes}"
-                                        Visibility="{Binding DataContext.IsPainelRegioesVisivel,
-                                                     RelativeSource={RelativeSource AncestorType={x:Type Window}},
-                                                     Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <!-- Right Inspector Unificado com Abas (Fase 2). -->
+                <Border Grid.Column="4"
+                        Width="320"
+                        Background="{DynamicResource ShellBackgroundBrush}"
+                        BorderBrush="{DynamicResource ShellBorderBrush}"
+                        BorderThickness="1,0,0,0"
+                        Visibility="{Binding IsRightInspectorVisible,
+                                     Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TabControl SelectedIndex="{Binding ActiveInspectorTabIndex, Mode=TwoWay}">
+                        <TabItem Header="Objeto">
+                            <viewing:ObjectInspectorPanel DataContext="{Binding Viewer}" />
+                        </TabItem>
+                        <TabItem Header="Inserir">
+                            <viewing:InsertTextPanel DataContext="{Binding Viewer.Insertion}" />
+                        </TabItem>
+                        <TabItem Header="Diagnóstico">
+                            <viewing:PageDiagnosticsPanel DataContext="{Binding Diagnostics}" />
+                        </TabItem>
+                        <TabItem Header="OCR">
+                            <viewing:ScannedRegionPanel DataContext="{Binding PainelRegioes}" />
+                        </TabItem>
+                    </TabControl>
+                </Border>
+            </Grid>
+
+            <!-- Paleta de Comandos flutuante (Ctrl+K). -->
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    Margin="0,18,0,0"
+                    Width="520"
+                    MaxHeight="400"
+                    Background="{DynamicResource ShellBackgroundBrush}"
+                    BorderBrush="{DynamicResource ShellBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10"
+                    Visibility="{Binding IsCommandPaletteOpen,
+                                 Converter={StaticResource BooleanToVisibilityConverter}}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right"
+                                Content="Fechar (Esc)"
+                                Command="{Binding CloseCommandPaletteCommand}"
+                                Padding="8,2"
+                                Margin="6,0,0,0" />
+                        <TextBox x:Name="CommandPaletteBox"
+                                 VerticalContentAlignment="Center"
+                                 Padding="6,4"
+                                 Text="{Binding CommandPaletteQuery, UpdateSourceTrigger=PropertyChanged}">
+                            <TextBox.InputBindings>
+                                <KeyBinding Key="Enter" Command="{Binding ExecuteCommandPaletteItemCommand}" />
+                                <KeyBinding Key="Escape" Command="{Binding CloseCommandPaletteCommand}" />
+                            </TextBox.InputBindings>
+                        </TextBox>
+                    </DockPanel>
+                    <ListBox ItemsSource="{Binding FilteredCommandPaletteItems}"
+                             SelectedItem="{Binding SelectedCommandPaletteItem, Mode=TwoWay}"
+                             MaxHeight="320">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Button Background="Transparent"
+                                        BorderThickness="0"
+                                        HorizontalContentAlignment="Stretch"
+                                        Command="{Binding DataContext.ExecuteCommandPaletteItemCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                        CommandParameter="{Binding}">
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding Shortcut}"
+                                                   Opacity="0.65"
+                                                   Margin="8,0,0,0" />
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding Category}"
+                                                   Opacity="0.5"
+                                                   Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding Title}" />
+                                    </DockPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
         </Grid>
 
     </DockPanel>

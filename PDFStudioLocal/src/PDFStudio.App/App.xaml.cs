@@ -181,6 +181,7 @@ public partial class App : Application
         services.AddTransient<CompressionWindow>();
 
         services.AddSingleton<IPdfDocumentService, PdfiumDocumentService>();
+        services.AddSingleton<IPdfPrintService, PdfPrintService>();
 
         // Fase 6: a exportacao Office. Registrado por fabrica explicita pelos
         // mesmos dois motivos do compressor: o pipeline tem parametros opcionais

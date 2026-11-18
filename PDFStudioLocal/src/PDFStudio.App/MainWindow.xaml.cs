@@ -30,13 +30,28 @@ public partial class MainWindow : Window
         viewModel.OpenCompressionRequested += OnOpenCompressionRequested;
         viewModel.OpenSplitRequested += OnOpenSplitRequested;
         viewModel.OpenProtectPdfRequested += OnOpenProtectPdfRequested;
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.IsCommandPaletteOpen) && ViewModel?.IsCommandPaletteOpen == true)
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                CommandPaletteBox.Focus();
+                CommandPaletteBox.SelectAll();
+            });
+        }
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
     private void OnCapabilitiesClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "PDF Studio Local — versão 2.0 (Fase 0)\n\n" +
-        "• Visualização, busca (inclusive frases com múltiplas palavras), edição de texto compatível, multiline, exclusão de texto inserido, estilo, cores e inserção.\n" +
+        "PDF Studio Local — versão 2.0 (Fase 2)\n\n" +
+        "• Sessão viva com prévia imediata no canvas, Desfazer/Refazer contínuo após Ctrl+S e crash recovery SQLite WAL.\n" +
+        "• Shell moderno: Multi-Abas, Split View (lado a lado), Left Rail colapsável, Right Inspector unificado, Paleta de Comandos (Ctrl+K), Modo Escuro Inteligente e Impressão (Ctrl+P) com zoom até 800%.\n" +
+        "• Busca (inclusive frases com múltiplas palavras), edição de texto compatível, multiline, exclusão de texto inserido, estilo, cores e inserção.\n" +
         "• Imagens: inserir, extrair, substituir, mover, redimensionar e remover. Páginas: girar, mover, duplicar, remover e dividir PDF.\n" +
         "• Segurança: proteger PDF com senha/permissões (AES-128/256) e remover senha.\n" +
         "• Exportação Office: Word (.docx) e PowerPoint (.pptx) nos modos Editável e Alta fidelidade; Excel (.xlsx) para tabelas.\n" +
@@ -187,6 +202,7 @@ public partial class MainWindow : Window
             ViewModel.OpenCompressionRequested -= OnOpenCompressionRequested;
             ViewModel.OpenSplitRequested -= OnOpenSplitRequested;
             ViewModel.OpenProtectPdfRequested -= OnOpenProtectPdfRequested;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
         ViewModel?.Dispose();

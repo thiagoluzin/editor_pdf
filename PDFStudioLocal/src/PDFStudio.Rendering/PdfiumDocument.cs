@@ -23,6 +23,7 @@ namespace PDFStudio.Rendering;
 /// </remarks>
 internal sealed class PdfiumDocument : IPdfDocument
 {
+    public const int MaxRenderDimensionPx = 6144;
     private IntPtr _document;
     private volatile bool _disposed;
     private readonly string? _snapshotPath;
@@ -99,6 +100,13 @@ internal sealed class PdfiumDocument : IPdfDocument
             {
                 width = Math.Max(1, (int)Math.Round(PdfiumNative.FPDF_GetPageWidthF(page) * scale));
                 height = Math.Max(1, (int)Math.Round(PdfiumNative.FPDF_GetPageHeightF(page) * scale));
+                var maxDim = Math.Max(width, height);
+                if (maxDim > MaxRenderDimensionPx)
+                {
+                    var clampRatio = MaxRenderDimensionPx / (double)maxDim;
+                    width = Math.Max(1, (int)Math.Round(width * clampRatio));
+                    height = Math.Max(1, (int)Math.Round(height * clampRatio));
+                }
             }
             finally
             {

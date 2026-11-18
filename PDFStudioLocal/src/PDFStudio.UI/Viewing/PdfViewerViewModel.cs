@@ -254,6 +254,30 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     public Thickness PageMargin => new(0, 0, 0, PageLayout.DefaultPageMargin);
 
+    private bool _isSmartDarkMode;
+
+    /// <summary>Margem efetiva de pré-renderização (0 em zoom >= 300% para preservar memória).</summary>
+    public int EffectivePreRenderMargin => _zoom >= 3.0 ? 0 : DefaultPreRenderMargin;
+
+    /// <summary>Inverte inteligentemente páginas claras para leitura confortável em modo escuro.</summary>
+    public bool IsSmartDarkMode
+    {
+        get => _isSmartDarkMode;
+        set
+        {
+            if (SetProperty(ref _isSmartDarkMode, value))
+            {
+                CancelPending();
+                _cache.Clear();
+                foreach (var page in Pages)
+                {
+                    page.Image = null;
+                }
+                RequestVisibleRange();
+            }
+        }
+    }
+
     /// <summary>
     /// Escala entregue ao PDFium: o zoom do usuario multiplicado pela escala
     /// do monitor, para que a pagina saia nítida em telas de alta densidade.
@@ -2894,7 +2918,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         var range = _viewportKnown
-            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, DefaultPreRenderMargin)
+            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, EffectivePreRenderMargin)
             : new PageRange(0, Math.Min(PageCount - 1, 3));
 
         for (var i = Math.Max(0, range.Start); i <= Math.Min(PageCount - 1, range.End); i++)
@@ -3701,7 +3725,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         var range = _viewportKnown
-            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, DefaultPreRenderMargin)
+            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, EffectivePreRenderMargin)
             : new PageRange(0, Math.Min(PageCount - 1, 3));
 
         var center = (range.Start + range.End) / 2.0;
@@ -3787,6 +3811,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         RenderTarget? target = null;
         long generation;
         double scale;
+        bool smartDark;
         CancellationToken token;
 
         lock (_gate)
@@ -3801,6 +3826,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             target.AddRef();
             generation = Interlocked.Read(ref _generation);
             scale = RenderScale;
+            smartDark = _isSmartDarkMode;
             token = _cancellation.Token;
         }
 
@@ -3813,6 +3839,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             if (token.IsCancellationRequested || Interlocked.Read(ref _generation) != generation)
             {
                 return;
+            }
+
+            if (smartDark)
+            {
+                SmartDarkInverter.Apply(bitmap);
             }
 
             var source = SkiaBitmapConverter.ToBitmapSource(bitmap, 96.0 * _dpiScale, 96.0 * _dpiScale);
