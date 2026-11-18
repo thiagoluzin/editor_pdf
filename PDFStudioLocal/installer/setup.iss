@@ -14,7 +14,7 @@
 ; exige que o app funcione com a internet desligada.
 
 #define MyAppName "PDFStudioLocal"
-#define MyAppVersion "1.0.4"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "PDFStudioLocal"
 #define MyAppExeName "PDFStudio.App.exe"
 #ifndef PublishDir

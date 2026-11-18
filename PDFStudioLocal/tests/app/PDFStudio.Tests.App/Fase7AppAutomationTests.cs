@@ -45,6 +45,36 @@ public sealed class Fase7AppAutomationTests
         Assert.True(PdfAEngine.Validate(scope.Sample1Page).IsCompliant);
     });
 
+    [Fact]
+    public Task CustomIconAndQuickInstaller_WorkInMainViewModel() => Sta(async () =>
+    {
+        using var scope = new TempScope();
+        var dialogs = new StubDialogs(scope.Folder);
+        using var vm = CreateVm(dialogs);
+
+        var sourceDir = Path.Combine(scope.Folder, "src-app");
+        var targetDir = Path.Combine(scope.Folder, "installed-app");
+        Directory.CreateDirectory(sourceDir);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "PDFStudio.App.exe"), "stub-exe");
+
+        // Personaliza tema e selo ao vivo
+        vm.SelectedIconPreset = vm.IconPresets[1]; // Indigo Studio
+        vm.CustomIconBadgeText = "LEX";
+        Assert.Equal("LEX", vm.CustomIconBadgeText);
+
+        vm.InstallerSourceDirectory = sourceDir;
+        vm.InstallerTargetDirectory = targetDir;
+
+        vm.ExportCustomIconCommand.Execute(null);
+        Assert.True(File.Exists(Path.Combine(targetDir, "appicon.ico")));
+        Assert.True(File.Exists(Path.Combine(targetDir, "appicon.png")));
+
+        await vm.RunQuickInstallerCommand.ExecuteAsync(null);
+        Assert.Equal(100, vm.InstallerProgressPercent);
+        Assert.True(File.Exists(Path.Combine(targetDir, "PDFStudio.App.exe")));
+        Assert.True(File.Exists(Path.Combine(targetDir, "install-manifest.json")));
+    });
+
     private static MainViewModel CreateVm(StubDialogs dialogs) =>
         new(
             new PdfiumDocumentService(),

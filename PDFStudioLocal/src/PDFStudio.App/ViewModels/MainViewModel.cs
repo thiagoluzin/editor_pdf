@@ -2,17 +2,20 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Analysis;
 using PDFStudio.App.Services;
 using PDFStudio.Core.Annotations;
 using PDFStudio.Core.Automation;
+using PDFStudio.Core.Branding;
 using PDFStudio.Core.Compare;
 using PDFStudio.Core.Compliance;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
 using PDFStudio.Core.Forms;
+using PDFStudio.Core.Installer;
 using PDFStudio.Core.Outlines;
 using PDFStudio.Core.PageStamping;
 using PDFStudio.Core.Pdf;
@@ -151,6 +154,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private string _actionWizardStatusText = string.Empty;
     private string _assistantQuestionText = string.Empty;
     private string _localSummaryText = string.Empty;
+    private CustomIconPreset _selectedIconPreset = CustomIconGenerator.BuiltInPresets[0];
+    private string _customIconBadgeText = "PDF";
+    private SolidColorBrush _customIconPrimaryBrush = CreateFrozenBrush(Color.FromRgb(0xE1, 0x25, 0x1B));
+    private string _installerSourceDirectory = AppContext.BaseDirectory;
+    private string _installerTargetDirectory = LocalAppInstaller.GetDefaultInstallDirectory();
+    private int _installerProgressPercent;
+    private string _installerStatusText = "Pronto para personalizar e instalar localmente.";
     private IReadOnlyList<CommandPaletteItem> _allPaletteItems = Array.Empty<CommandPaletteItem>();
     private IReadOnlyList<CommandPaletteItem> _filteredPaletteItems = Array.Empty<CommandPaletteItem>();
     private System.Windows.Threading.DispatcherTimer? _livePreviewTimer;
@@ -463,6 +473,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         RunActionWizardCommand = new AsyncRelayCommand(RunSelectedActionWizardAsync, () => HasDocument && !IsBusy);
         GenerateLocalSummaryCommand = new RelayCommand(GenerateLocalSummary, () => HasDocument);
         NavigateToCitationCommand = new RelayCommand<DocumentCitation?>(NavigateToCitation, c => c is not null && HasDocument);
+
+        ApplyCustomIconCommand = new RelayCommand(ApplyCustomIcon);
+        ExportCustomIconCommand = new RelayCommand(ExportCustomIcon);
+        RunQuickInstallerCommand = new AsyncRelayCommand(RunQuickInstallerAsync, () => !IsBusy);
 
         _allPaletteItems = BuildCommandPaletteItems();
         _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
@@ -1145,6 +1159,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public IRelayCommand GenerateLocalSummaryCommand { get; }
     public IRelayCommand<DocumentCitation?> NavigateToCitationCommand { get; }
 
+    public IRelayCommand ApplyCustomIconCommand { get; }
+    public IRelayCommand ExportCustomIconCommand { get; }
+    public IAsyncRelayCommand RunQuickInstallerCommand { get; }
+
     public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
     public ObservableCollection<PdfBookmarkNode> Bookmarks { get; } = [];
     public ObservableCollection<PdfAnnotationItem> PageAnnotations { get; } = [];
@@ -1504,6 +1522,65 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         private set => SetProperty(ref _localSummaryText, value);
     }
 
+    public IReadOnlyList<CustomIconPreset> IconPresets => CustomIconGenerator.BuiltInPresets;
+
+    public CustomIconPreset SelectedIconPreset
+    {
+        get => _selectedIconPreset;
+        set
+        {
+            if (value is not null && SetProperty(ref _selectedIconPreset, value))
+            {
+                CustomIconBadgeText = value.DefaultBadgeText;
+                UpdateIconBrushFromPreset(value);
+                ApplyCustomIcon();
+            }
+        }
+    }
+
+    public string CustomIconBadgeText
+    {
+        get => _customIconBadgeText;
+        set
+        {
+            var normalized = CustomIconGenerator.NormalizeBadgeText(value);
+            if (SetProperty(ref _customIconBadgeText, normalized))
+            {
+                ApplyCustomIcon();
+            }
+        }
+    }
+
+    public SolidColorBrush CustomIconPrimaryBrush
+    {
+        get => _customIconPrimaryBrush;
+        private set => SetProperty(ref _customIconPrimaryBrush, value);
+    }
+
+    public string InstallerSourceDirectory
+    {
+        get => _installerSourceDirectory;
+        set => SetProperty(ref _installerSourceDirectory, value);
+    }
+
+    public string InstallerTargetDirectory
+    {
+        get => _installerTargetDirectory;
+        set => SetProperty(ref _installerTargetDirectory, value);
+    }
+
+    public int InstallerProgressPercent
+    {
+        get => _installerProgressPercent;
+        private set => SetProperty(ref _installerProgressPercent, value);
+    }
+
+    public string InstallerStatusText
+    {
+        get => _installerStatusText;
+        private set => SetProperty(ref _installerStatusText, value);
+    }
+
     public int ActiveInspectorTabIndex
     {
         get => _activeInspectorTabIndex;
@@ -1839,6 +1916,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         RunActionWizardCommand.NotifyCanExecuteChanged();
         GenerateLocalSummaryCommand.NotifyCanExecuteChanged();
         NavigateToCitationCommand.NotifyCanExecuteChanged();
+        ApplyCustomIconCommand.NotifyCanExecuteChanged();
+        ExportCustomIconCommand.NotifyCanExecuteChanged();
+        RunQuickInstallerCommand.NotifyCanExecuteChanged();
         _activeTab?.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
         if (_isCommandPaletteOpen)
         {
@@ -3549,6 +3629,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         new("sec-pdfa-convert", "Aplicar metadados PDF/A-2b", "Conformidade", string.Empty, ConvertToPdfAComplianceCommand),
         new("auto-wizard", "Executar Action Wizard (Fluxo Automatizado)", "Automação", string.Empty, RunActionWizardCommand),
         new("auto-summary", "Resumo & Assistente Local Offline (IA)", "Automação", string.Empty, GenerateLocalSummaryCommand),
+        new("icon-customize", "Aplicar Ícone Personalizado na Janela", "Personalização", string.Empty, ApplyCustomIconCommand),
+        new("quick-install", "Executar Instalador Rápido Local", "Instalação", string.Empty, RunQuickInstallerCommand),
     ];
 
     private void ToggleCommandPalette()
@@ -4867,5 +4949,128 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         ActiveShellView = "Documento";
         _viewer.GoToPage(citation.OneBasedPageNumber);
         StatusText = $"Citação aberta: Página {citation.OneBasedPageNumber}";
+    }
+
+    // ----------------------------------------- Ícone Personalizável & Instalador Rápido ----
+
+    private CustomIconOptions BuildCurrentIconOptions() => new(
+        Theme: _selectedIconPreset.Kind,
+        BadgeText: _customIconBadgeText,
+        ShowPen: true,
+        CustomPrimaryHex: _selectedIconPreset.PrimaryHex,
+        CustomAccentHex: _selectedIconPreset.AccentHex);
+
+    private void UpdateIconBrushFromPreset(CustomIconPreset preset)
+    {
+        var parsed = CustomIconGenerator.ParseHexColor(preset.PrimaryHex);
+        if (parsed is { } c)
+        {
+            CustomIconPrimaryBrush = CreateFrozenBrush(Color.FromRgb(c.Red, c.Green, c.Blue));
+        }
+    }
+
+    private void ApplyCustomIcon()
+    {
+        try
+        {
+            var options = BuildCurrentIconOptions();
+            var profileDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PDFStudioLocal");
+            var icoPath = Path.Combine(profileDir, "custom-appicon.ico");
+            CustomIconGenerator.SaveIconFiles(icoPath, Path.Combine(profileDir, "custom-appicon.png"), options);
+
+            if (Application.Current?.MainWindow is { } mainWindow)
+            {
+                var pngBytes = CustomIconGenerator.BuildPngBytes(options, 256);
+                using var ms = new MemoryStream(pngBytes);
+                var frame = BitmapFrame.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                frame.Freeze();
+                mainWindow.Icon = frame;
+            }
+
+            InstallerStatusText = $"Ícone '{_selectedIconPreset.Name}' ({_customIconBadgeText}) aplicado.";
+            StatusText = InstallerStatusText;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Falha não crítica ao aplicar ícone personalizado.");
+            InstallerStatusText = $"Ícone atualizado apenas na interface ({ex.Message}).";
+        }
+    }
+
+    private void ExportCustomIcon()
+    {
+        try
+        {
+            var options = BuildCurrentIconOptions();
+            var targetDir = string.IsNullOrWhiteSpace(_installerTargetDirectory)
+                ? LocalAppInstaller.GetDefaultInstallDirectory()
+                : _installerTargetDirectory;
+            Directory.CreateDirectory(targetDir);
+            var icoPath = Path.Combine(targetDir, "appicon.ico");
+            var pngPath = Path.Combine(targetDir, "appicon.png");
+            CustomIconGenerator.SaveIconFiles(icoPath, pngPath, options);
+            InstallerStatusText = $"Ícone exportado para {icoPath}.";
+            StatusText = InstallerStatusText;
+        }
+        catch (Exception ex)
+        {
+            InstallerStatusText = $"Erro ao exportar ícone: {ex.Message}";
+            StatusText = InstallerStatusText;
+        }
+    }
+
+    private async Task RunQuickInstallerAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        var sourceDir = string.IsNullOrWhiteSpace(_installerSourceDirectory)
+            ? AppContext.BaseDirectory
+            : _installerSourceDirectory;
+        var targetDir = string.IsNullOrWhiteSpace(_installerTargetDirectory)
+            ? LocalAppInstaller.GetDefaultInstallDirectory()
+            : _installerTargetDirectory;
+        var options = BuildCurrentIconOptions();
+
+        IsBusy = true;
+        InstallerProgressPercent = 0;
+        InstallerStatusText = "Iniciando instalação rápida local...";
+        StatusText = InstallerStatusText;
+
+        try
+        {
+            var progress = new Progress<InstallerProgress>(p =>
+            {
+                InstallerProgressPercent = p.Percentage;
+                InstallerStatusText = p.Stage;
+            });
+
+            var report = await LocalAppInstaller.InstallAsync(
+                new LocalInstallOptions(
+                    SourceDirectory: sourceDir,
+                    TargetDirectory: targetDir,
+                    IconOptions: options,
+                    CreateDesktopShortcut: false,
+                    CreateStartMenuShortcut: false),
+                progress).ConfigureAwait(true);
+
+            InstallerProgressPercent = 100;
+            InstallerStatusText = report.Summary;
+            StatusText = report.Summary;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Falha no instalador rápido local.");
+            InstallerStatusText = $"Falha ao instalar: {ex.Message}";
+            StatusText = InstallerStatusText;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 }
