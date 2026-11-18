@@ -120,6 +120,17 @@
                                         Margin="6,0,0,0"
                                         FontSize="12" />
                             </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                <Button Content="Unir c/ linha abaixo"
+                                        Command="{Binding MergeSelectedWithNextLineCommand}"
+                                        Padding="8,3"
+                                        FontSize="11" />
+                                <Button Content="Dividir linhas"
+                                        Command="{Binding SplitSelectedBlockLinesCommand}"
+                                        Padding="8,3"
+                                        Margin="6,0,0,0"
+                                        FontSize="11" />
+                            </StackPanel>
                             <TextBlock FontSize="10"
                                        Foreground="#54637A"
                                        TextWrapping="Wrap"

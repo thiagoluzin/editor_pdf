@@ -426,12 +426,18 @@ public static class EditPlanBuilder
 
         foreach (var text in page.TextObjects)
         {
-            boxes.Add(text.BoundingBox);
+            if (!text.IsDeleted)
+            {
+                boxes.Add(text.BoundingBox);
+            }
         }
 
         foreach (var inserted in page.InsertedTextObjects)
         {
-            boxes.Add(inserted.BoundingBox);
+            if (!inserted.IsDeleted)
+            {
+                boxes.Add(inserted.BoundingBox);
+            }
         }
 
         foreach (var image in page.ImageObjects)

@@ -156,6 +156,17 @@ public static class SimpleFontEmbedder
     /// <c>null</c> quando o arquivo nao e um sfnt com contornos TrueType, ou
     /// quando nao cobre nenhum codigo do WinAnsi (nao serve para nada).
     /// </returns>
+    public static EmbeddedSimpleFont? BuildSubset(string family, byte[]? fontFileBytes, IEnumerable<char> usedCharacters)
+    {
+        if (fontFileBytes is null || fontFileBytes.Length == 0)
+        {
+            return null;
+        }
+
+        var subsetBytes = TrueTypeSubsetter.Subset(fontFileBytes, usedCharacters);
+        return Build(family, subsetBytes);
+    }
+
     public static EmbeddedSimpleFont? Build(string family, byte[]? fontFileBytes)
     {
         var program = TrueTypeFontProgram.Load(fontFileBytes);

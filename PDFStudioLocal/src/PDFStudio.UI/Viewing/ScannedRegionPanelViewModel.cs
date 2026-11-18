@@ -313,6 +313,45 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     /// <summary>Fecha o painel e descarta a sessão transitória.</summary>
     public void Fechar() => Visivel = false;
 
+    /// <summary>
+    /// Abre o painel na página informada (se necessário) e seleciona a região OCR
+    /// atingida pelo clique normalizado (<c>0..1</c>) sobre a imagem da página.
+    /// </summary>
+    public bool SelecionarPorPontoNormalizado(int pageIndex, double normalizedX, double normalizedY)
+    {
+        var estado = _store.Estado(pageIndex);
+        if (estado is null || !estado.Plano.SupportsRegionEditing)
+        {
+            return false;
+        }
+
+        if (!Visivel || _pageIndex != pageIndex)
+        {
+            Abrir(pageIndex);
+        }
+
+        var region = ScannedRegionHitTester.HitTestNormalized(
+            estado.Plano,
+            estado.Ocr.BitmapWidth,
+            estado.Ocr.BitmapHeight,
+            normalizedX,
+            normalizedY);
+
+        if (region is null)
+        {
+            return false;
+        }
+
+        var row = Rows.FirstOrDefault(r => ReferenceEquals(r.Region, region) || r.Region.Text.Id == region.Text.Id);
+        if (row is null)
+        {
+            return false;
+        }
+
+        Selecionar(row);
+        return true;
+    }
+
     private void Selecionar(ScannedRegionRow? row)
     {
         if (row is null || !Visivel)

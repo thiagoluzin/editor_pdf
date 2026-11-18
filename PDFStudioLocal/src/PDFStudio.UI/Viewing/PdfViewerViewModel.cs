@@ -169,6 +169,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             () => EditSelectedText(), () => CanEditSelectedText);
         DeleteSelectedTextCommand = new RelayCommand(
             () => DeleteSelectedText(), () => CanDeleteSelectedText);
+        MergeSelectedWithNextLineCommand = new RelayCommand(
+            () => MergeSelectedWithNextLine(), () => CanMergeSelectedWithNextLine);
+        SplitSelectedBlockLinesCommand = new RelayCommand(
+            () => SplitSelectedBlockLines(), () => CanSplitSelectedBlockLines);
 
         PageSizes = Array.Empty<PdfSize>();
         Pages = new ObservableCollection<PdfPageViewModel>();
@@ -769,11 +773,17 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             : PageObjectHitTester.Pick(page, TextObjectHitTester.DisplayGeometry(page, _zoom), xPx, yPx);
     }
 
+    public event EventHandler<(int PageIndex, double NormalizedX, double NormalizedY)>? ScannedPagePointClicked;
+
     /// <summary>Seleciona o objeto sob o ponto, ou limpa a selecao se nao houver.</summary>
     public void SelectObjectAt(int pageIndex, double xPx, double yPx)
     {
         var achado = HitTestPageObject(pageIndex, xPx, yPx);
         SetSelection(achado.Text, achado.Image);
+        if (achado.Text is null)
+        {
+            RaiseScannedPagePointClicked(pageIndex, xPx, yPx);
+        }
     }
 
     /// <summary>Limpa a selecao de objeto (<c>Esc</c> e clique no vazio).</summary>
@@ -832,6 +842,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
         var achado = PageObjectHitTester.Pick(page, geometry, xPx, yPx);
         SetSelection(achado.Text, achado.Image);
+        if (achado.Text is null)
+        {
+            RaiseScannedPagePointClicked(pageIndex, xPx, yPx);
+        }
 
         // Comecar o gesto ja no clique e o que faz "clicar e arrastar" mover a
         // imagem num so movimento. Sem movimento, o fim do gesto nao empilha
@@ -1408,6 +1422,93 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Remove o objeto de texto selecionado (ou apaga seu conteudo).</summary>
     public IRelayCommand DeleteSelectedTextCommand { get; }
 
+    public IRelayCommand MergeSelectedWithNextLineCommand { get; }
+
+    public IRelayCommand SplitSelectedBlockLinesCommand { get; }
+
+    public bool CanMergeSelectedWithNextLine
+    {
+        get
+        {
+            if (SelectedObject is not { } texto || IsInsertingText || _objectProvider?.GetPageModel(texto.PageIndex) is not { } page)
+            {
+                return false;
+            }
+
+            return ParagraphClusterer.FindNextMergeableLine(page, texto) is not null;
+        }
+    }
+
+    public bool CanSplitSelectedBlockLines =>
+        SelectedObject is { IsInserted: true, IsDeleted: false } texto
+        && !IsInsertingText
+        && (texto.CurrentText ?? string.Empty).Contains('\n', StringComparison.Ordinal);
+
+    public ICommand? MergeSelectedWithNextLine()
+    {
+        if (SelectedObject is not { } primary
+            || _objectProvider?.GetPageModel(primary.PageIndex) is not { } page
+            || ParagraphClusterer.FindNextMergeableLine(page, primary) is not { } nextLine)
+        {
+            return null;
+        }
+
+        CancelInlineEdit();
+        var cmd = new MergeWithNextLineCommand(page, primary, nextLine);
+        Stack?.Push(cmd);
+        EditMessage = $"Linha '{primary.Id}' unida com '{nextLine.Id}' — use Salvar (Ctrl+S) para gravar.";
+        OnPropertyChanged(nameof(Description));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        RefreshOverlays();
+        return cmd;
+    }
+
+    public ICommand? SplitSelectedBlockLines()
+    {
+        if (SelectedObject is not { IsInserted: true } multilineBlock
+            || _objectProvider?.GetPageModel(multilineBlock.PageIndex) is not { } page)
+        {
+            return null;
+        }
+
+        var raw = (multilineBlock.CurrentText ?? string.Empty)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (raw.Length < 2)
+        {
+            return null;
+        }
+
+        CancelInlineEdit();
+        var cmd = new SplitInsertedBlockCommand(page, multilineBlock);
+        Stack?.Push(cmd);
+        if (cmd.CreatedBlocks.Count > 0)
+        {
+            SetSelection(cmd.CreatedBlocks[0], null);
+        }
+
+        EditMessage = $"Bloco dividido em {cmd.CreatedBlocks.Count} linhas independentes.";
+        OnPropertyChanged(nameof(Description));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        RefreshOverlays();
+        return cmd;
+    }
+
+    private void RaiseScannedPagePointClicked(int pageIndex, double xPx, double yPx)
+    {
+        if (pageIndex < 0 || pageIndex >= Pages.Count)
+        {
+            return;
+        }
+
+        var pageVm = Pages[pageIndex];
+        var width = pageVm.Width > 0 ? pageVm.Width : Math.Max(1.0, pageIndex < PageSizes.Count ? PageSizes[pageIndex].Width * _zoom : 1.0);
+        var height = pageVm.Height > 0 ? pageVm.Height : Math.Max(1.0, pageIndex < PageSizes.Count ? PageSizes[pageIndex].Height * _zoom : 1.0);
+        var normX = Math.Clamp(xPx / width, 0.0, 1.0);
+        var normY = Math.Clamp(yPx / height, 0.0, 1.0);
+        ScannedPagePointClicked?.Invoke(this, (pageIndex, normX, normY));
+    }
+
     /// <summary>Ha texto selecionado que a edicao nativa aceita abrir.</summary>
     private bool CanEditSelectedText =>
         SelectedObject is { IsNativelyEditable: true } && !IsInsertingText;
@@ -1869,7 +1970,37 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// Pilha de undo/redo da sessao (S10). A S11 empilha
     /// <c>EditTextCommand</c> aqui; <c>null</c> enquanto nao ha documento.
     /// </summary>
-    public CommandStack? Stack { get; set; }
+    private CommandStack? _stack;
+
+    public CommandStack? Stack
+    {
+        get => _stack;
+        set
+        {
+            if (ReferenceEquals(_stack, value))
+            {
+                return;
+            }
+
+            if (_stack is not null)
+            {
+                _stack.Changed -= OnStackChanged;
+            }
+
+            _stack = value;
+            if (_stack is not null)
+            {
+                _stack.Changed += OnStackChanged;
+            }
+        }
+    }
+
+    private void OnStackChanged(object? sender, EventArgs e)
+    {
+        MergeSelectedWithNextLineCommand.NotifyCanExecuteChanged();
+        SplitSelectedBlockLinesCommand.NotifyCanExecuteChanged();
+        RefreshOverlays();
+    }
 
     /// <summary>Verdadeiro enquanto ha uma caixa de edicao aberta.</summary>
     public bool IsEditingObject => _activeEdit is not null;
@@ -1923,6 +2054,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         if (text is null)
         {
             CancelInlineEdit();
+            RaiseScannedPagePointClicked(pageIndex, xPx, yPx);
             return null;
         }
 
@@ -2718,6 +2850,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // recusa, ou apagado sobre um que aceita).
         EditSelectedTextCommand.NotifyCanExecuteChanged();
         DeleteSelectedTextCommand.NotifyCanExecuteChanged();
+        MergeSelectedWithNextLineCommand.NotifyCanExecuteChanged();
+        SplitSelectedBlockLinesCommand.NotifyCanExecuteChanged();
 
         // A dica do gesto, no momento em que o usuario seleciona. O duplo clique
         // era o UNICO caminho de edicao e nao havia nada na tela que o dissesse
@@ -3996,6 +4130,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             toRelease = _renderTarget;
         }
 
+        if (_stack is not null)
+        {
+            _stack.Changed -= OnStackChanged;
+            _stack = null;
+        }
         _zoomTimer.Stop();
         CancelPending();
         _cache.Clear();

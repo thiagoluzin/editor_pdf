@@ -40,7 +40,7 @@ public sealed class TextObject
     /// e para medir cobertura. Nao serve para decidir que objeto esta sob o
     /// cursor — para isso existe <see cref="Quad"/>.
     /// </remarks>
-    public ModelBounds BoundingBox { get; init; }
+    public ModelBounds BoundingBox { get; set; }
 
     /// <summary>
     /// Quadrilatero real do texto (os 4 cantos), no mesmo espaco de
@@ -96,6 +96,9 @@ public sealed class TextObject
     /// </para>
     /// </remarks>
     public bool IsInserted { get; init; }
+
+    /// <summary>Verdadeiro quando o bloco foi removido ou incorporado em uma fusão de linhas.</summary>
+    public bool IsDeleted { get; set; }
 
     /// <summary>Texto como esta no arquivo. Nunca e alterado pela edicao.</summary>
     public string OriginalText { get; init; } = string.Empty;

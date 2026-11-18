@@ -59,6 +59,7 @@ public static class TextObjectHitTester
         for (var i = page.InsertedTextObjects.Count - 1; i >= 0; i--)
         {
             var inserted = page.InsertedTextObjects[i];
+            if (inserted.IsDeleted) continue;
             if (inserted.Quad.Contains(point.X, point.Y)
                 || (inserted.Quad.IsDegenerate && inserted.BoundingBox.Contains(point.X, point.Y)))
             {
@@ -69,6 +70,7 @@ public static class TextObjectHitTester
         for (var i = page.TextObjects.Count - 1; i >= 0; i--)
         {
             var text = page.TextObjects[i];
+            if (text.IsDeleted) continue;
             if (text.Quad.Contains(point.X, point.Y))
             {
                 return text;

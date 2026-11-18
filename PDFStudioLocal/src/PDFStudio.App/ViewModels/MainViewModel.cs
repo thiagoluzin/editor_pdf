@@ -1749,6 +1749,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 _activeTab.SyncMetadata(candidate.FilePath, HasUnsavedEdits);
             }
             candidate.PropertyChanged += OnViewerPropertyChanged;
+            candidate.ScannedPagePointClicked += OnViewerScannedPagePointClicked;
             candidate = null;
             thumbnails = null;
             document = null;
@@ -2253,6 +2254,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
     }
 
+    private void OnViewerScannedPagePointClicked(object? sender, (int PageIndex, double NormalizedX, double NormalizedY) e)
+    {
+        if (_disposed || _armazemS20c.Estado(e.PageIndex) is null)
+        {
+            return;
+        }
+
+        if (_painelRegioes.SelecionarPorPontoNormalizado(e.PageIndex, e.NormalizedX, e.NormalizedY))
+        {
+            ActiveInspectorTabIndex = 3;
+            OnPropertyChanged(nameof(IsRightInspectorVisible));
+        }
+    }
+
     private void OnViewerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(PdfViewerViewModel.CurrentPage)
@@ -2667,6 +2682,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
 
         _viewer.PropertyChanged -= OnViewerPropertyChanged;
+        _viewer.ScannedPagePointClicked -= OnViewerScannedPagePointClicked;
         _viewer.Dispose();
         _viewer = null;
 
@@ -3209,6 +3225,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         if (_viewer is not null)
         {
             _viewer.PropertyChanged -= OnViewerPropertyChanged;
+        _viewer.ScannedPagePointClicked -= OnViewerScannedPagePointClicked;
         }
         _painelRegioes.Fechar();
 
@@ -3273,6 +3290,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         if (_viewer is not null)
         {
             _viewer.PropertyChanged += OnViewerPropertyChanged;
+            _viewer.ScannedPagePointClicked += OnViewerScannedPagePointClicked;
             _viewer.IsSmartDarkMode = _isSmartPageInvert;
         }
 
