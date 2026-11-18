@@ -35,6 +35,13 @@ public sealed class CommandStack
     private readonly LinkedList<CommandStackEntry> _undo = [];
     private readonly Stack<CommandStackEntry> _redo = [];
     private int _undoLimit;
+    private long _currentVersion;
+    private long _savedVersion;
+    private long _nextVersion = 1;
+    private bool _sealCoalesce;
+
+    /// <summary>Verdadeiro quando o estado atual difere do último checkpoint marcado como salvo.</summary>
+    public bool IsDirtySinceSave => _currentVersion != _savedVersion;
 
     /// <summary>
     /// Entradas que podem ser desfeitas. So leitura: para iterar ou contar.
@@ -97,7 +104,7 @@ public sealed class CommandStack
         // estado e o undo reverter tudo de uma vez.
         command.Execute();
 
-        if (_undo.Last is { Value: { } lastEntry } && command.TryCoalesce(lastEntry.Command))
+        if (!_sealCoalesce && _undo.Last is { Value: { } lastEntry } && command.TryCoalesce(lastEntry.Command))
         {
             _redo.Clear();
             Changed?.Invoke(this, EventArgs.Empty);
@@ -109,8 +116,12 @@ public sealed class CommandStack
         // (armadilha 4). Undo/redo linear e' "execute, undo, execute" — nao
         // "execute, undo, execute outro, redo do primeiro".
         _redo.Clear();
+        _sealCoalesce = false;
 
-        var entry = new CommandStackEntry(command);
+        var versionBefore = _currentVersion;
+        var versionAfter = _nextVersion++;
+        var entry = new CommandStackEntry(command, versionBefore, versionAfter);
+        _currentVersion = versionAfter;
         _undo.AddLast(entry);
 
         // Aplica limite, descartando do MAIS ANTIGO (armadilha 12).
@@ -139,6 +150,8 @@ public sealed class CommandStack
         var entry = _undo.Last!.Value;
         _undo.RemoveLast();
         entry.Command.Undo();
+        _currentVersion = entry.VersionBefore;
+        _sealCoalesce = true;
         _redo.Push(entry);
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
@@ -156,19 +169,34 @@ public sealed class CommandStack
 
         var entry = _redo.Pop();
         entry.Command.Execute();
+        _currentVersion = entry.VersionAfter;
+        _sealCoalesce = true;
         _undo.AddLast(entry);
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
     /// <summary>
-    /// Esvazia ambas as pilhas. Use em "Salvar com sucesso" ou "Descartar
-    /// alteracoes".
+    /// Marca a versão atual da pilha como sincronizada com o último salvamento em disco,
+    /// sem apagar o histórico de Desfazer/Refazer.
+    /// </summary>
+    public void MarkSaved()
+    {
+        _savedVersion = _currentVersion;
+        _sealCoalesce = true;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Esvazia ambas as pilhas. Use em "Fechar" ou "Descartar alteracoes".
     /// </summary>
     public void Clear()
     {
         _undo.Clear();
         _redo.Clear();
+        _currentVersion = _nextVersion++;
+        _savedVersion = _currentVersion;
+        _sealCoalesce = false;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -183,7 +211,7 @@ public sealed class CommandStack
     public IEnumerable<CommandRecord> Snapshot() =>
         _undo.Select(e => e.Command.Serialize());
 
-    private sealed record CommandStackEntry(ICommand Command);
+    private sealed record CommandStackEntry(ICommand Command, long VersionBefore, long VersionAfter);
 }
 
 /// <summary>Argumentos do evento <see cref="CommandStack.OldestEntryDiscarded"/>.</summary>

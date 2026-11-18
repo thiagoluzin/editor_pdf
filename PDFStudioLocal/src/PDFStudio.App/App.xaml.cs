@@ -14,6 +14,7 @@ using PDFStudio.Core.Merge;
 using PDFStudio.Core.Split;
 using PDFStudio.Rendering;
 using PDFStudio.Security;
+using PDFStudio.Storage;
 using PDFStudio.UI.Batch;
 using PDFStudio.UI.Compression;
 using PDFStudio.UI.Merge;
@@ -67,6 +68,33 @@ public partial class App : Application
             var visible = recovered.Where(item => item.Status != PublicationRecoveryStatus.Active).ToArray();
             if (visible.Length > 0)
                 new PublicationRecoveryWindow(recovery, visible) { Owner = mainWindow }.ShowDialog();
+
+            var sessionRecovery = _host.Services.GetRequiredService<SessionRecoveryStore>();
+            var recoverableDrafts = await Task.Run(() => sessionRecovery.FindRecoverableSessions());
+            if (!mainWindow.IsVisible) return;
+            if (recoverableDrafts.Count > 0)
+            {
+                var latestDraft = recoverableDrafts[0];
+                var fileName = Path.GetFileName(latestDraft.OriginalPath);
+                var choice = MessageBox.Show(
+                    mainWindow,
+                    $"Foi encontrada uma sessão com alterações não salvas de '{fileName}' antes do encerramento anterior.\n\nDeseja abrir o rascunho recuperado?",
+                    "Recuperação de sessão",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Yes)
+                {
+                    var recoveredVm = _host.Services.GetRequiredService<MainViewModel>();
+                    await recoveredVm.OpenRecoveredSessionAsync(latestDraft);
+                }
+                else
+                {
+                    foreach (var draft in recoverableDrafts)
+                    {
+                        sessionRecovery.RemoveSession(draft.SessionId);
+                    }
+                }
+            }
 
             // Argumento de linha de comando: "PDFStudio.App.exe arquivo.pdf"
             // Abre direto — util no dia a dia e nos testes de fumaca da S04.
@@ -172,6 +200,7 @@ public partial class App : Application
         // chamada.
         services.AddSingleton(_ => new QpdfTool());
         services.AddSingleton<IQpdfTool>(sp => sp.GetRequiredService<QpdfTool>());
+        services.AddSingleton(_ => new SessionRecoveryStore());
 
         // S26b: o preparo da copia editavel — o mesmo qpdf, e nao um segundo
         // caminho de subprocesso. Registrado por fabrica explicita porque quem

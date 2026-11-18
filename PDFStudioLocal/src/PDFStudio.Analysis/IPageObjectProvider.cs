@@ -49,6 +49,9 @@ public sealed class PdfDocumentObjectProvider : IPageObjectProvider
     public PdfDocumentObjectProvider(PdfDocumentModel document) =>
         _document = document ?? throw new ArgumentNullException(nameof(document));
 
+    /// <summary>Modelo completo do documento subjacente a este provedor.</summary>
+    public PdfDocumentModel Document => _document;
+
     public int PageCount => _document.PageCount;
 
     public PageModel? GetPageModel(int pageIndex) =>

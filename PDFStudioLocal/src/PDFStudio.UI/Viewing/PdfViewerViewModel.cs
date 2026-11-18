@@ -57,8 +57,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     private const int MaxConcurrentRenders = 4;
 
-    private readonly IPdfDocument _document;
-    private readonly IPageRenderService _renderService;
+    private RenderTarget _renderTarget;
+    private long _renderRevision;
     private readonly PageBitmapCache _cache;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _zoomTimer;
@@ -148,8 +148,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(renderService);
 
-        _document = document;
-        _renderService = renderService;
+        _renderTarget = new RenderTarget(document, renderService);
         _cache = new PageBitmapCache();
         _dispatcher = Dispatcher.CurrentDispatcher;
         TextStyle = new TextStylePanelViewModel(_fontCatalog);
@@ -185,11 +184,25 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Tamanhos em pontos PDF (ja com rotacao aplicada).</summary>
     public IReadOnlyList<PdfSize> PageSizes { get; private set; }
 
-    public int PageCount => _document.PageCount;
+    public int PageCount => CurrentRenderDocument.PageCount;
 
-    public string FilePath => _document.FilePath;
-    public string SourcePath => _document.SourcePath;
-    public string SourceSha256 => _document.SourceSha256;
+    public string FilePath => CurrentRenderDocument.FilePath;
+    public string SourcePath => CurrentRenderDocument.SourcePath;
+    public string SourceSha256 => CurrentRenderDocument.SourceSha256;
+
+    /// <summary>Incrementado toda vez que um bitmap renderizado é aplicado em uma página.</summary>
+    public long RenderRevision => Interlocked.Read(ref _renderRevision);
+
+    private IPdfDocument CurrentRenderDocument
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _renderTarget.Document;
+            }
+        }
+    }
 
     /// <summary>Geometria atual; <c>null</c> antes do layout ser montado.</summary>
     public PageLayout? Layout => _layout;
@@ -3380,7 +3393,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task OpenAsync(CancellationToken cancellationToken = default)
     {
-        var sizes = await Task.Run(() => PdfPageSizes.Read(_document), cancellationToken)
+        var docForSizes = CurrentRenderDocument;
+        var sizes = await Task.Run(() => PdfPageSizes.Read(docForSizes), cancellationToken)
             .ConfigureAwait(true);
 
         PageSizes = sizes;
@@ -3770,13 +3784,29 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     private async Task RenderAsync(int pageIndex)
     {
-        var generation = Interlocked.Read(ref _generation);
-        var scale = RenderScale;
-        var token = _cancellation.Token;
+        RenderTarget? target = null;
+        long generation;
+        double scale;
+        CancellationToken token;
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                _activeRenders--;
+                return;
+            }
+
+            target = _renderTarget;
+            target.AddRef();
+            generation = Interlocked.Read(ref _generation);
+            scale = RenderScale;
+            token = _cancellation.Token;
+        }
 
         try
         {
-            using var bitmap = await _renderService.RenderAsync(pageIndex, scale, token)
+            using var bitmap = await target.Service.RenderAsync(pageIndex, scale, token)
                 .ConfigureAwait(false);
 
             // Chegou tarde: outra geracao de zoom ou outro documento.
@@ -3818,6 +3848,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            target?.Release();
+
             lock (_gate)
             {
                 _activeRenders--;
@@ -3825,6 +3857,63 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
             Pump();
         }
+    }
+
+    /// <summary>
+    /// Troca o documento subjacente de renderização pela revisão temporária de trabalho
+    /// (prévia ao vivo) invalidando apenas as páginas modificadas sem limpar os bitmaps atuais
+    /// antes de o novo quadro ficar pronto.
+    /// </summary>
+    public void SwapRenderDocument(IPdfDocument newDocument, IReadOnlyCollection<int>? dirtyPages)
+    {
+        ArgumentNullException.ThrowIfNull(newDocument);
+
+        RenderTarget? previous = null;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                newDocument.Dispose();
+                return;
+            }
+
+            previous = _renderTarget;
+            _renderTarget = new RenderTarget(newDocument, new PageRenderService(newDocument));
+        }
+
+        CancelPending();
+        if (dirtyPages is { Count: > 0 })
+        {
+            foreach (var pageIndex in dirtyPages)
+            {
+                _cache.InvalidatePage(pageIndex);
+            }
+        }
+        else
+        {
+            _cache.Clear();
+        }
+
+        previous?.Release();
+        RequestVisibleRange();
+        OnPropertyChanged(nameof(SourcePath));
+        OnPropertyChanged(nameof(SourceSha256));
+    }
+
+    /// <summary>
+    /// Restaura o provedor de objetos e a pilha de comandos ao cruzar um checkpoint de salvamento.
+    /// </summary>
+    public void RestoreSessionState(IPageObjectProvider? provider, CommandStack stack)
+    {
+        ArgumentNullException.ThrowIfNull(stack);
+
+        CancelInlineEdit();
+        CancelInsertText();
+        ClearObjectSelection();
+        ObjectProvider = provider;
+        Stack = stack;
+        RefreshOverlays();
+        OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
     private void ApplyToPage(int pageIndex, BitmapSource bitmap)
@@ -3835,6 +3924,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         Pages[pageIndex].Image = bitmap;
+        Interlocked.Increment(ref _renderRevision);
+        OnPropertyChanged(nameof(RenderRevision));
     }
 
     /// <summary>
@@ -3862,12 +3953,18 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        RenderTarget? toRelease;
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            toRelease = _renderTarget;
         }
 
-        _disposed = true;
         _zoomTimer.Stop();
         CancelPending();
         _cache.Clear();
@@ -3885,6 +3982,24 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         _selectedObjectId = null;
         _hoveredObjectId = null;
         SelectedObject = null;
-        _document.Dispose();
+        toRelease?.Release();
+    }
+
+    private sealed class RenderTarget(IPdfDocument document, IPageRenderService service)
+    {
+        private int _refCount = 1;
+
+        public IPdfDocument Document { get; } = document;
+        public IPageRenderService Service { get; } = service;
+
+        public void AddRef() => Interlocked.Increment(ref _refCount);
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+            {
+                Document.Dispose();
+            }
+        }
     }
 }

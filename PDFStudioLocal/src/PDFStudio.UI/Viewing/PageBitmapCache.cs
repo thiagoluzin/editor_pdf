@@ -144,6 +144,26 @@ public sealed class PageBitmapCache
         }
     }
 
+    /// <summary>Remove todas as escalas em cache de uma única página modificada.</summary>
+    public void InvalidatePage(int pageIndex)
+    {
+        lock (_sync)
+        {
+            if (_index.Count == 0)
+            {
+                return;
+            }
+
+            var toRemove = _index.Where(kv => kv.Key.PageIndex == pageIndex).Select(kv => kv.Value).ToList();
+            foreach (var node in toRemove)
+            {
+                _currentBytes -= node.Value.Bytes;
+                _lru.Remove(node);
+                _index.Remove(node.Value.Key);
+            }
+        }
+    }
+
     /// <summary>
     /// Expulsa as entradas menos usadas. <b>Chamado sempre com <see cref="_sync"/>
     /// tomado</b> (so o <see cref="Put"/> o chama) — por isso nao toma o lock:

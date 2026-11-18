@@ -34,6 +34,7 @@
   <ItemGroup>
     <ProjectReference Include="..\PDFStudio.Analysis\PDFStudio.Analysis.csproj" />
     <ProjectReference Include="..\PDFStudio.Core\PDFStudio.Core.csproj" />
+    <ProjectReference Include="..\PDFStudio.Storage\PDFStudio.Storage.csproj" />
     <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
     <ProjectReference Include="..\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
     <!-- S25: protecao por senha, deteccao de assinatura e o portao de edicao. -->
