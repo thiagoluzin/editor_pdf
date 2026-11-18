@@ -117,26 +117,56 @@ public sealed class ImagePixelReader : IImagePixelReader
     }
 
     /// <summary>
-    /// Converte o bitmap para RGB cru usando <see cref="SKBitmap.GetPixel"/>.
+    /// Converte o bitmap para RGB cru preservando a ordem exata dos canais.
     /// </summary>
     /// <remarks>
-    /// <b>De propósito, não é o caminho rápido.</b> <c>GetPixel</c> devolve um
-    /// <see cref="SKColor"/> com canais <b>nomeados</b>, imune à ordem de bytes
-    /// do buffer — e a ordem do buffer já enganou este projeto três vezes
-    /// (S11b, S19, S20: <c>Bgra8888</c> é B,G,R,A, e ler o byte 0 como vermelho
-    /// troca os canais em silêncio). Varrer o buffer com ponteiro seria mais
-    /// rápido e reproduziria exatamente esse defeito.
+    /// Para os dois layouts de 32 bits do Skia (<see cref="SKColorType.Bgra8888"/>
+    /// no Windows e <see cref="SKColorType.Rgba8888"/>), lê direto do buffer via
+    /// <see cref="SKPixmap.GetPixelSpan"/> com índices explícitos por formato —
+    /// evitando ~8,7 milhões de chamadas P/Invoke numa página A4 300 DPI sem
+    /// trocar vermelho e azul. Para formatos menos comuns cai no
+    /// <see cref="SKBitmap.GetPixel"/>.
     /// </remarks>
     private static byte[] ToRgb(SKBitmap bitmap)
     {
-        var rgb = new byte[bitmap.Width * bitmap.Height * 3];
+        var width = bitmap.Width;
+        var height = bitmap.Height;
+        var rgb = new byte[width * height * 3];
 
-        for (var y = 0; y < bitmap.Height; y++)
+        using var pixmap = bitmap.PeekPixels();
+        if (pixmap is not null
+            && (pixmap.ColorType == SKColorType.Bgra8888 || pixmap.ColorType == SKColorType.Rgba8888))
         {
-            for (var x = 0; x < bitmap.Width; x++)
+            var isBgra = pixmap.ColorType == SKColorType.Bgra8888;
+            var rOffset = isBgra ? 2 : 0;
+            var gOffset = 1;
+            var bOffset = isBgra ? 0 : 2;
+            var rowBytes = pixmap.RowBytes;
+            var span = pixmap.GetPixelSpan();
+
+            for (var y = 0; y < height; y++)
+            {
+                var row = span.Slice(y * rowBytes, width * 4);
+                var dstRow = y * width * 3;
+                for (var x = 0; x < width; x++)
+                {
+                    var src = x * 4;
+                    var dst = dstRow + (x * 3);
+                    rgb[dst + 0] = row[src + rOffset];
+                    rgb[dst + 1] = row[src + gOffset];
+                    rgb[dst + 2] = row[src + bOffset];
+                }
+            }
+
+            return rgb;
+        }
+
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
             {
                 var color = bitmap.GetPixel(x, y);
-                var i = ((y * bitmap.Width) + x) * 3;
+                var i = ((y * width) + x) * 3;
                 rgb[i + 0] = color.Red;
                 rgb[i + 1] = color.Green;
                 rgb[i + 2] = color.Blue;

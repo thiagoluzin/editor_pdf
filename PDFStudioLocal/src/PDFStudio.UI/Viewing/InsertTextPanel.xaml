@@ -75,7 +75,11 @@
                 <TextBlock Text="Texto" Style="{StaticResource FieldLabel}" />
                 <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
                          FontSize="11"
-                         AcceptsReturn="False"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         MinHeight="54"
+                         MaxHeight="130"
+                         VerticalScrollBarVisibility="Auto"
                          IsEnabled="{Binding HasBox}" />
 
                 <TextBlock Text="Fonte" Style="{StaticResource FieldLabel}" />

@@ -28,20 +28,19 @@ public partial class MainWindow : Window
         viewModel.OpenCreatePdfRequested += OnOpenCreatePdfRequested;
         viewModel.OpenBatchRequested += OnOpenBatchRequested;
         viewModel.OpenCompressionRequested += OnOpenCompressionRequested;
+        viewModel.OpenSplitRequested += OnOpenSplitRequested;
+        viewModel.OpenProtectPdfRequested += OnOpenProtectPdfRequested;
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
     private void OnCapabilitiesClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "PDF Studio Local — candidato 1.0.4\n\n" +
-        "• Visualização, busca, edição de texto compatível, estilo, cores e inserção. Objetos sem suporte são recusados pelo inspetor.\n" +
-        "• Imagens: inserir, extrair, substituir, mover, redimensionar e remover. Páginas: girar, mover, duplicar e remover.\n" +
-        "• Salvar e Salvar como reiniciam o histórico de desfazer. OCR tem histórico local, separado do desfazer global.\n" +
-        "• Recuperação protege publicações interrompidas; não recupera todas as edições ainda não salvas em memória.\n" +
-        "• Formulários editáveis não estão completos. Duplicação com anotações/campos é recusada ao salvar. Detecção de assinatura não assina nem valida criptograficamente.\n" +
-        "• Exportação Word/Excel/PowerPoint pode alterar o layout. Excel exporta apenas tabelas detectadas; confira no programa de destino.\n" +
-        "• Compressão grava uma cópia; a economia varia conforme o PDF.\n" +
-        "• Lote: somente as operações habilitadas no catálogo. OCR e Office no lote ainda não estão disponíveis.",
+        "PDF Studio Local — versão 2.0 (Fase 0)\n\n" +
+        "• Visualização, busca (inclusive frases com múltiplas palavras), edição de texto compatível, multiline, exclusão de texto inserido, estilo, cores e inserção.\n" +
+        "• Imagens: inserir, extrair, substituir, mover, redimensionar e remover. Páginas: girar, mover, duplicar, remover e dividir PDF.\n" +
+        "• Segurança: proteger PDF com senha/permissões (AES-128/256) e remover senha.\n" +
+        "• Exportação Office: Word (.docx) e PowerPoint (.pptx) nos modos Editável e Alta fidelidade; Excel (.xlsx) para tabelas.\n" +
+        "• Compressão (incluindo PDFs 1.5+ /ObjStm) e Processamento em lote.",
         "Capacidades e limitações", MessageBoxButton.OK, MessageBoxImage.Information);
 
     private void OnExitClick(object sender, RoutedEventArgs e)
@@ -128,6 +127,30 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    private void OnOpenSplitRequested(object? sender, EventArgs e)
+    {
+        var window = _services.GetRequiredService<SplitWindow>();
+        var viewer = ViewModel?.Viewer;
+        window.Inicializar(
+            viewer?.SourcePath,
+            viewer?.FilePath,
+            ViewModel?.HasUnsavedEdits == true);
+        window.Owner = this;
+        window.ShowDialog();
+    }
+
+    private void OnOpenProtectPdfRequested(object? sender, bool protectMode)
+    {
+        var window = _services.GetRequiredService<ProtectPdfWindow>();
+        var viewer = ViewModel?.Viewer;
+        window.Inicializar(
+            viewer?.SourcePath,
+            protectMode,
+            ViewModel?.HasUnsavedEdits == true);
+        window.Owner = this;
+        window.ShowDialog();
+    }
+
     protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         base.OnClosing(e);
@@ -162,6 +185,8 @@ public partial class MainWindow : Window
             ViewModel.OpenCreatePdfRequested -= OnOpenCreatePdfRequested;
             ViewModel.OpenBatchRequested -= OnOpenBatchRequested;
             ViewModel.OpenCompressionRequested -= OnOpenCompressionRequested;
+            ViewModel.OpenSplitRequested -= OnOpenSplitRequested;
+            ViewModel.OpenProtectPdfRequested -= OnOpenProtectPdfRequested;
         }
 
         ViewModel?.Dispose();

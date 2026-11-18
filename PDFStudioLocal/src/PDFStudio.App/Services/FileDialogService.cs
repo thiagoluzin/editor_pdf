@@ -5,6 +5,7 @@ using PDFStudio.Office;
 using PDFStudio.UI.Batch;
 using PDFStudio.UI.Compression;
 using PDFStudio.UI.Merge;
+using PDFStudio.UI.Split;
 using PDFStudio.UI.Viewing;
 
 namespace PDFStudio.App.Services;
@@ -13,13 +14,13 @@ namespace PDFStudio.App.Services;
 /// <remarks>
 /// Implementa também <see cref="IImageFileDialogs"/> (S14d), o
 /// <see cref="IMergeFileDialog"/> (S16), o <see cref="IBatchFileDialog"/>
-/// (S26) e o <see cref="ICompressionTargetPicker"/> (S24): os diálogos são do
-/// mesmo dono — o App é quem conhece <c>Microsoft.Win32</c>, e a UI só vê a
-/// interface.
+/// (S26), o <see cref="ICompressionTargetPicker"/> (S24) e o
+/// <see cref="ISplitFileDialog"/>: os diálogos são do mesmo dono — o App é
+/// quem conhece <c>Microsoft.Win32</c>, e a UI só vê a interface.
 /// </remarks>
 public sealed class FileDialogService
     : IFileDialogService, IImageFileDialogs, IMergeFileDialog, IBatchFileDialog,
-      ICompressionTargetPicker
+      ICompressionTargetPicker, ISplitFileDialog
 {
     private readonly Func<SaveFileDialog, bool?> _showSaveDialog;
 
@@ -243,4 +244,10 @@ public sealed class FileDialogService
     /// </remarks>
     public string? EscolherDestino(string filePath) =>
         SavePdfAs(CompressionOutput.SugerirCaminho(filePath));
+
+    /// <inheritdoc cref="ISplitFileDialog.OpenSourcePdf"/>
+    public string? OpenSourcePdf() => OpenPdf();
+
+    /// <inheritdoc cref="ISplitFileDialog.SelectOutputFolder"/>
+    public string? SelectOutputFolder() => SelectFolder();
 }

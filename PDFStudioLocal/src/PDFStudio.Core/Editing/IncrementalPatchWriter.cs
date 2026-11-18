@@ -66,7 +66,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         string sourcePath,
         string outputPath,
         IReadOnlyList<TextEditPlan> plans,
-        PageSequence? pageSequence = null)
+        PageSequence? pageSequence = null,
+        bool permitirPerdaDeAssinatura = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -85,7 +86,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
 
         // 2. Recusa features fora do MVP (lanca NotSupportedException).
-        RejectUnsupportedFeatures(sourceBytes);
+        RejectUnsupportedFeatures(sourceBytes, permitirPerdaDeAssinatura);
 
         // 3. Mapa de objetos (numero -> offset, geracao) via cadeia /Prev.
         var objectMap = BuildObjectMap(sourceBytes, lastXrefOffset);
@@ -414,7 +415,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     public void ApplyScannedEdit(
         string sourcePath,
         string outputPath,
-        IReadOnlyList<ScannedEditPatch> patches)
+        IReadOnlyList<ScannedEditPatch> patches,
+        bool permitirPerdaDeAssinatura = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -428,7 +430,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         var sourceBytes = File.ReadAllBytes(sourcePath);
         var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
-        RejectUnsupportedFeatures(sourceBytes);
+        RejectUnsupportedFeatures(sourceBytes, permitirPerdaDeAssinatura);
 
         var objectMap = BuildObjectMap(sourceBytes, lastXrefOffset);
         if (objectMap.Count == 0)
@@ -597,7 +599,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         byte[] sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap)
     {
-        var objectNumber = (int)image.XObjectObjectNumber;
+        var objectNumber = ResolveImageObjectNumber(sourceBytes, objectMap, image);
         if (objectNumber <= 0 || !objectMap.TryGetValue(objectNumber, out var entry))
         {
             throw new InvalidDataException(
@@ -1274,7 +1276,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 Font = font,
             };
 
-            edit.StreamBytes = BuildInsertionStream(insertion, font);
+            var displayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber);
+            edit.StreamBytes = BuildInsertionStream(insertion, font, displayFrameCm);
             AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, edit.ContentObjectNumber);
             result.Add(edit);
         }
@@ -1299,10 +1302,15 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// coordenadas, sem depender do avanco acumulado do texto anterior.
     /// </para>
     /// </remarks>
-    private static byte[] BuildInsertionStream(TextInsertionPlan insertion, FontResource font)
+    private static byte[] BuildInsertionStream(
+        TextInsertionPlan insertion, FontResource font, string? displayFrameCm = null)
     {
         var sb = new StringBuilder();
         sb.Append("q\n");
+        if (displayFrameCm is not null)
+        {
+            sb.Append(displayFrameCm).Append('\n');
+        }
         sb.Append("BT\n");
         sb.Append("0 Tr\n");
         sb.Append("100 Tz\n");
@@ -1703,7 +1711,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 continue;
             }
 
-            var objectNumber = (int)imageEdit.Image.XObjectObjectNumber;
+            var objectNumber = ResolveImageObjectNumber(sourceBytes, objectMap, imageEdit.Image);
             if (objectNumber <= 0 || !objectMap.TryGetValue(objectNumber, out var entry))
             {
                 throw new InvalidDataException(
@@ -1721,6 +1729,27 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         }
 
         return result;
+    }
+
+    private static int ResolveImageObjectNumber(
+        byte[] sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        ImageObject image)
+    {
+        if (!image.InsideFormXObject && !string.IsNullOrWhiteSpace(image.ResourceName))
+        {
+            var pageObjectNumber = ResolvePageObjectNumber(sourceBytes, objectMap, image.PageIndex);
+            if (pageObjectNumber > 0)
+            {
+                var byName = ResolveXObjectNumber(sourceBytes, objectMap, pageObjectNumber, image.ResourceName);
+                if (byName > 0)
+                {
+                    return byName;
+                }
+            }
+        }
+
+        return (int)image.XObjectObjectNumber;
     }
 
     /// <summary>
@@ -1829,6 +1858,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 ContentObjectNumber = allocator.Next(),
                 Stream = stream,
                 Box = imageEdit.Image.CurrentBounds,
+                DisplayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber),
             });
         }
 
@@ -1939,6 +1969,10 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         var sb = new StringBuilder();
         sb.Append("q\n");
+        if (insertion.DisplayFrameCm is not null)
+        {
+            sb.Append(insertion.DisplayFrameCm).Append('\n');
+        }
         sb.Append(Num(m.A)).Append(' ').Append(Num(m.B)).Append(' ')
             .Append(Num(m.C)).Append(' ').Append(Num(m.D)).Append(' ')
             .Append(Num(m.E)).Append(' ').Append(Num(m.F)).Append(" cm\n");
@@ -2517,7 +2551,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         return digits;
     }
 
-    private static void RejectUnsupportedFeatures(byte[] bytes)
+    private static void RejectUnsupportedFeatures(byte[] bytes, bool permitirPerdaDeAssinatura = false)
     {
         // A REGRA NAO MORA AQUI (S26b). A varredura dos marcadores e o veredito
         // ficam em SuporteDeGravacao: a abertura consulta a MESMA medida para
@@ -2525,6 +2559,11 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         // marcadores divergiriam no primeiro marcador novo, e o sintoma seria a
         // tela prometer gravacao que o Ctrl+S recusa.
         var suporte = SuporteDeGravacao.Avaliar(bytes);
+        if (!suporte.PodeGravar && permitirPerdaDeAssinatura && suporte.Recusa == RecusaDeGravacao.Assinado)
+        {
+            suporte = SuporteDeGravacao.Avaliar(bytes, permitirPerdaDeAssinatura: true);
+        }
+
         if (!suporte.PodeGravar)
         {
             throw new NotSupportedException(suporte.Mensagem);
@@ -2696,16 +2735,163 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     private static int ResolvePageObjectNumber(
         byte[] bytes, IReadOnlyDictionary<int, (long offset, int gen)> objectMap, int pageIndex)
     {
+        if (pageIndex < 0) return -1;
         var (rootObjNum, _) = ReadRootAndInfo(bytes);
         if (!objectMap.ContainsKey(rootObjNum)) return -1;
         var catalogBytes = ReadObjectBytes(bytes, objectMap[rootObjNum].offset);
         var pagesRef = ReadDictRef(catalogBytes, "/Pages");
         if (pagesRef.objNum < 0) return -1;
         if (!objectMap.ContainsKey(pagesRef.objNum)) return -1;
-        var pagesBytes = ReadObjectBytes(bytes, objectMap[pagesRef.objNum].offset);
-        var kids = ReadDictArray(pagesBytes, "/Kids");
-        if (pageIndex >= kids.Count) return -1;
-        return kids[pageIndex].objNum;
+
+        var tree = PdfPageTree.Read(pagesRef.objNum, new SourceObjectReader(bytes, objectMap, null));
+        return pageIndex < tree.PageOrder.Count ? tree.PageOrder[pageIndex] : -1;
+    }
+
+    /// <summary>
+    /// Monta o operador <c>cm</c> que transforma coordenadas do espaco exibido
+    /// da pagina (com <c>/Rotate</c> e <c>/CropBox</c> ja aplicados, onde o
+    /// usuario arrasta na tela) para o espaco nativo do content stream. Devolve
+    /// <c>null</c> quando a pagina tem rotacao 0 e origem (0, 0), preservando o
+    /// stream sem bytes extras.
+    /// </summary>
+    private static string? ResolveDisplayFrameCm(
+        byte[] bytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        int pageObjectNumber)
+    {
+        var (rotation, box) = ResolvePageRotationAndBox(bytes, objectMap, pageObjectNumber);
+        if (rotation == 0 && Math.Abs(box.Left) < 1e-6 && Math.Abs(box.Bottom) < 1e-6)
+        {
+            return null;
+        }
+
+        var l = box.Left;
+        var b = box.Bottom;
+        var w = box.Width;
+        var h = box.Height;
+
+        return rotation switch
+        {
+            0 => $"1 0 0 1 {Num(l)} {Num(b)} cm",
+            90 => $"0 1 -1 0 {Num(l + w)} {Num(b)} cm",
+            180 => $"-1 0 0 -1 {Num(l + w)} {Num(b + h)} cm",
+            270 => $"0 -1 1 0 {Num(l)} {Num(b + h)} cm",
+            _ => null,
+        };
+    }
+
+    private static (int Rotation, ModelBounds Box) ResolvePageRotationAndBox(
+        byte[] bytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        int pageObjectNumber)
+    {
+        int? rotation = null;
+        ModelBounds? cropBox = null;
+        ModelBounds? mediaBox = null;
+
+        var current = pageObjectNumber;
+        var visited = new HashSet<int>();
+        var guard = 0;
+
+        while (current > 0 && visited.Add(current) && guard++ < 32 && objectMap.TryGetValue(current, out var entry))
+        {
+            var dict = ExtractDictionary(ReadObjectBytes(bytes, entry.offset));
+            if (dict is null)
+            {
+                break;
+            }
+
+            rotation ??= PdfPageTree.ReadInt(dict, "/Rotate");
+            cropBox ??= ReadBoxEntry(bytes, objectMap, dict, "CropBox");
+            mediaBox ??= ReadBoxEntry(bytes, objectMap, dict, "MediaBox");
+
+            current = ParseDictRef(dict, "/Parent");
+        }
+
+        var normRot = rotation is { } r ? (((r % 360) + 360) % 360) : 0;
+        if (normRot is not (0 or 90 or 180 or 270))
+        {
+            normRot = 0;
+        }
+
+        var effectiveBox = cropBox is { Width: > 0, Height: > 0 } cb
+            ? cb
+            : mediaBox is { Width: > 0, Height: > 0 } mb
+                ? mb
+                : new ModelBounds(0, 0, 595.28, 841.89);
+
+        return (normRot, effectiveBox);
+    }
+
+    private static ModelBounds? ReadBoxEntry(
+        byte[] bytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        string dict,
+        string key)
+    {
+        var at = PdfDictionaryText.FindTopLevelKey(dict, key);
+        if (at < 0)
+        {
+            return null;
+        }
+
+        var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
+        if (valueAt >= dict.Length)
+        {
+            return null;
+        }
+
+        string arrayText;
+        if (dict[valueAt] == '[')
+        {
+            var end = PdfDictionaryText.SkipValue(dict, valueAt);
+            arrayText = dict[valueAt..end];
+        }
+        else
+        {
+            var reference = PdfDictionaryText.ReadReference(dict, valueAt);
+            if (reference.objNum <= 0 || !objectMap.TryGetValue(reference.objNum, out var entry))
+            {
+                return null;
+            }
+
+            var objText = Encoding.Latin1.GetString(ReadObjectBytes(bytes, entry.offset));
+            var lb = objText.IndexOf('[');
+            var rb = lb >= 0 ? objText.IndexOf(']', lb) : -1;
+            if (lb < 0 || rb < 0)
+            {
+                return null;
+            }
+
+            arrayText = objText[lb..(rb + 1)];
+        }
+
+        var numbers = ParseRealArray(arrayText);
+        if (numbers.Count < 4)
+        {
+            return null;
+        }
+
+        return ModelBounds.FromEdges(numbers[0], numbers[1], numbers[2], numbers[3]);
+    }
+
+    private static List<double> ParseRealArray(string arrayText)
+    {
+        var list = new List<double>(4);
+        var inner = arrayText.Trim('[', ']', ' ', '\t', '\r', '\n');
+        foreach (var part in inner.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (double.TryParse(
+                    part,
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var value))
+            {
+                list.Add(value);
+            }
+        }
+
+        return list;
     }
 
     private static int ResolvePageContentObjectNumber(
@@ -3044,6 +3230,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         public string ResourceName = string.Empty;
         public ImageXObjectStream Stream = null!;
         public ModelBounds Box;
+        public string? DisplayFrameCm;
     }
 
     /// <summary>Uma fonte embutida, com os tres objetos que ela ocupa.</summary>

@@ -109,16 +109,22 @@
                             Padding="6,5"
                             Margin="0,8,0,0">
                         <StackPanel>
-                            <Button Content="Editar texto"
-                                    Command="{Binding EditSelectedTextCommand}"
-                                    Padding="8,3"
-                                    HorizontalAlignment="Left"
-                                    FontSize="12" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Editar texto"
+                                        Command="{Binding EditSelectedTextCommand}"
+                                        Padding="8,3"
+                                        FontSize="12" />
+                                <Button Content="Remover texto"
+                                        Command="{Binding DeleteSelectedTextCommand}"
+                                        Padding="8,3"
+                                        Margin="6,0,0,0"
+                                        FontSize="12" />
+                            </StackPanel>
                             <TextBlock FontSize="10"
                                        Foreground="#54637A"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0"
-                                       Text="Duplo clique no objeto tambem abre a edicao. O texto digitado so vai para o arquivo no Salvar (Ctrl+S)." />
+                                       Text="Duplo clique no objeto abre a edição (Delete remove)." />
                         </StackPanel>
                     </Border>
 

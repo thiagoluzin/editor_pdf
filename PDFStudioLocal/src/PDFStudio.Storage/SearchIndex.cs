@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using PDFStudio.Core;
@@ -5,13 +6,19 @@ using PDFStudio.Core;
 namespace PDFStudio.Storage;
 
 /// <summary>
-/// Uma ocorrencia de um termo em uma pagina.
+/// Uma ocorrencia de um termo ou frase em uma pagina.
 /// </summary>
 /// <param name="PageIndex">Indice zero-based da pagina.</param>
-/// <param name="WordIndex">Posicao da palavra na pagina, na ordem do texto extraido.</param>
-/// <param name="StartChar">Indice do caractere inicial dentro da palavra (para highlight).</param>
-/// <param name="Length">Numero de caracteres cobertos pelo destaque.</param>
-public readonly record struct SearchHit(int PageIndex, int WordIndex, int StartChar, int Length);
+/// <param name="WordIndex">Posicao da primeira palavra na pagina, na ordem do texto extraido.</param>
+/// <param name="StartChar">Indice do caractere inicial dentro da primeira palavra (para highlight).</param>
+/// <param name="Length">Numero de caracteres cobertos pelo destaque na primeira palavra.</param>
+/// <param name="WordCount">Quantidade de palavras consecutivas cobertas (1 para termo simples, N para frase).</param>
+public readonly record struct SearchHit(
+    int PageIndex,
+    int WordIndex,
+    int StartChar,
+    int Length,
+    int WordCount = 1);
 
 /// <summary>
 /// Indice de busca em SQLite + FTS5 (Microsoft.Data.Sqlite, MIT).
@@ -26,16 +33,10 @@ public readonly record struct SearchHit(int PageIndex, int WordIndex, int StartC
 /// <para>
 /// <b>Uma linha por palavra</b>, nao por caractere. O FTS5 casa a linha com o
 /// termo; a linha carrega <c>(page, word)</c>, que e tudo que a UI precisa para
-/// achar o <c>WordBox</c> correspondente e desenhar o destaque. Guardar um
-/// caractere por linha (tentativa anterior) nao funciona: uma busca por
-/// "pdf" viraria uma busca de frase dentro de uma linha de um caractere.
-/// </para>
-/// <para>
-/// O FTS5 e montado como tabela de <b>conteudo externo</b> sobre <c>hits</c>.
-/// Motivo: FTS5 puro nao aceita <c>DELETE ... WHERE page = ?</c> nem restricoes
-/// de coluna na DDL (o que derrubou a versao anterior com "term NOT NULL").
-/// Com conteudo externo, <c>hits</c> e uma tabela comum — apaga, substitui e
-/// consulta do jeito normal — e as triggers mantem o indice em sincronia.
+/// achar o <c>WordBox</c> correspondente e desenhar o destaque. Para buscas com
+/// multiplas palavras (ex.: <c>"nota fiscal"</c>), o primeiro token filtra
+/// candidatos via FTS5 e o indice composto <c>hits_page_word</c> confirma a
+/// sequencia adjacente <c>(page, word + k)</c>.
 /// </para>
 /// </remarks>
 public sealed class SearchIndex : IDisposable
@@ -44,7 +45,7 @@ public sealed class SearchIndex : IDisposable
     /// Versao do esquema. Se mudar, o banco existente e descartado e recriado:
     /// e dado derivado (contrato §2), nao ha o que migrar.
     /// </summary>
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -101,9 +102,8 @@ public sealed class SearchIndex : IDisposable
             );
             """);
 
-        // Page replacement must seek its own rows rather than scan all previous
-        // pages on every insertion (quadratic work for large documents).
-        Exec(connection, "CREATE INDEX IF NOT EXISTS hits_page ON hits(page);");
+        // Page replacement seeks by page, and phrase verification seeks (page, word).
+        Exec(connection, "CREATE INDEX IF NOT EXISTS hits_page_word ON hits(page, word);");
 
         Exec(connection, """
             CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(
@@ -208,12 +208,12 @@ public sealed class SearchIndex : IDisposable
     }
 
     /// <summary>
-    /// Procura o termo e devolve as ocorrencias, ordenadas por pagina e posicao
-    /// (a ordem que o usuario espera ao apertar Enter).
+    /// Procura o termo ou frase e devolve as ocorrencias ordenadas por pagina e
+    /// posicao (a ordem que o usuario espera ao apertar Enter).
     /// </summary>
     /// <param name="query">
-    /// Texto a procurar. Cada token vira um prefixo ("pdf" acha "pdfoo");
-    /// varios tokens sao combinados com AND.
+    /// Texto a procurar. Um token simples busca por prefixo no FTS5; multiplos
+    /// tokens localizam sequencias adjacentes de palavras na mesma pagina.
     /// </param>
     /// <param name="limit">Limite maximo de ocorrencias.</param>
     public IReadOnlyList<SearchHit> Query(string query, int limit = 5000)
@@ -223,91 +223,244 @@ public sealed class SearchIndex : IDisposable
             EnsureOpen();
             ArgumentException.ThrowIfNullOrEmpty(query);
 
-            var match = BuildMatch(query);
-            if (match.Length == 0)
+            var tokens = ExtractQueryTokens(query);
+            if (tokens.Count == 0)
             {
                 return Array.Empty<SearchHit>();
             }
 
-            using var command = _connection.CreateCommand();
-            command.CommandText =
-                "SELECT h.page, h.word, h.term FROM terms t " +
-                "JOIN hits h ON h.id = t.rowid " +
-                "WHERE terms MATCH $q ORDER BY rank LIMIT $limit;";
-            command.Parameters.AddWithValue("$q", match);
-            command.Parameters.AddWithValue("$limit", limit);
-
-            // O primeiro token e a referencia para o offset dentro da palavra.
-            var needle = FirstToken(query);
-
-            var results = new List<SearchHit>();
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            if (tokens.Count == 1)
             {
-                var term = reader.GetString(2);
-                var start = term.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
-                results.Add(new SearchHit(reader.GetInt32(0), reader.GetInt32(1), start < 0 ? 0 : start, needle.Length));
+                return QuerySingleToken(tokens[0], limit);
             }
 
-            // ORDER BY rank embaralha; a navegacao (Enter/Shift+Enter) precisa da
-            // ordem de leitura.
-            results.Sort(static (a, b) =>
-            {
-                var byPage = a.PageIndex.CompareTo(b.PageIndex);
-                return byPage != 0 ? byPage : a.WordIndex.CompareTo(b.WordIndex);
-            });
-
-            return results;
+            return QueryPhrase(tokens, limit);
         }
     }
 
-    /// <summary>
-    /// Monta a expressao FTS5. Cada token do usuario vira um prefixo entre
-    /// aspas — aspas porque o texto do usuario nao e confiavel como sintaxe.
-    /// </summary>
-    internal static string BuildMatch(string query)
+    private IReadOnlyList<SearchHit> QuerySingleToken(string needle, int limit)
     {
-        var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var builder = new StringBuilder();
+        var match = BuildSingleMatch(needle);
+        using var command = _connection.CreateCommand();
+        command.CommandText =
+            "SELECT h.page, h.word, h.term FROM terms t " +
+            "JOIN hits h ON h.id = t.rowid " +
+            "WHERE terms MATCH $q ORDER BY rank LIMIT $limit;";
+        command.Parameters.AddWithValue("$q", match);
+        command.Parameters.AddWithValue("$limit", limit);
 
-        foreach (var raw in tokens)
+        var results = new List<SearchHit>();
+        using (var reader = command.ExecuteReader())
         {
-            var token = raw.Trim('*').Replace("\"", string.Empty);
-            if (token.Length == 0)
+            while (reader.Read())
+            {
+                var term = reader.GetString(2);
+                var start = FindFoldedIndex(term, needle);
+                results.Add(new SearchHit(reader.GetInt32(0), reader.GetInt32(1), start, needle.Length, 1));
+            }
+        }
+
+        SortReadingOrder(results);
+        return results;
+    }
+
+    private IReadOnlyList<SearchHit> QueryPhrase(IReadOnlyList<string> tokens, int limit)
+    {
+        var firstFolded = FoldDiacritics(tokens[0]);
+        var foldedTokens = new string[tokens.Count];
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            foldedTokens[i] = FoldDiacritics(tokens[i]);
+        }
+
+        var anchors = new List<(int Page, int Word, string Term)>();
+        using (var anchorCmd = _connection.CreateCommand())
+        {
+            anchorCmd.CommandText =
+                "SELECT h.page, h.word, h.term FROM terms t " +
+                "JOIN hits h ON h.id = t.rowid " +
+                "WHERE terms MATCH $q;";
+            anchorCmd.Parameters.AddWithValue("$q", BuildSingleMatch(tokens[0]));
+
+            using var reader = anchorCmd.ExecuteReader();
+            while (reader.Read())
+            {
+                anchors.Add((reader.GetInt32(0), reader.GetInt32(1), reader.GetString(2)));
+            }
+        }
+
+        if (anchors.Count == 0)
+        {
+            return Array.Empty<SearchHit>();
+        }
+
+        anchors.Sort(static (a, b) =>
+        {
+            var byPage = a.Page.CompareTo(b.Page);
+            return byPage != 0 ? byPage : a.Word.CompareTo(b.Word);
+        });
+
+        using var followCmd = _connection.CreateCommand();
+        followCmd.CommandText =
+            "SELECT word, term FROM hits " +
+            "WHERE page = $page AND word > $startWord AND word <= $endWord " +
+            "ORDER BY word;";
+        var pageParam = followCmd.Parameters.Add("$page", SqliteType.Integer);
+        var startParam = followCmd.Parameters.Add("$startWord", SqliteType.Integer);
+        var endParam = followCmd.Parameters.Add("$endWord", SqliteType.Integer);
+
+        var results = new List<SearchHit>();
+        foreach (var anchor in anchors)
+        {
+            if (results.Count >= limit)
+            {
+                break;
+            }
+
+            if (!WordMatchesToken(anchor.Term, firstFolded, isLastToken: false))
             {
                 continue;
             }
 
-            if (builder.Length > 0)
+            pageParam.Value = anchor.Page;
+            startParam.Value = anchor.Word;
+            endParam.Value = anchor.Word + tokens.Count - 1;
+
+            var matched = 1;
+            using (var reader = followCmd.ExecuteReader())
             {
-                builder.Append(" AND ");
+                while (reader.Read() && matched < tokens.Count)
+                {
+                    var expectedWordIndex = anchor.Word + matched;
+                    if (reader.GetInt32(0) != expectedWordIndex)
+                    {
+                        break;
+                    }
+
+                    var candidateTerm = reader.GetString(1);
+                    var isLast = matched == tokens.Count - 1;
+                    if (!WordMatchesToken(candidateTerm, foldedTokens[matched], isLast))
+                    {
+                        break;
+                    }
+
+                    matched++;
+                }
             }
 
-            builder.Append('"').Append(token.ToLowerInvariant()).Append('"').Append('*');
+            if (matched == tokens.Count)
+            {
+                var start = FindFoldedIndex(anchor.Term, tokens[0]);
+                results.Add(new SearchHit(anchor.Page, anchor.Word, start, tokens[0].Length, tokens.Count));
+            }
         }
 
-        return builder.ToString();
+        return results;
     }
 
-    private static string FirstToken(string query)
+    private static void SortReadingOrder(List<SearchHit> results)
     {
-        foreach (var raw in query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        results.Sort(static (a, b) =>
         {
-            var token = raw.Trim('*').Replace("\"", string.Empty);
-            if (token.Length > 0)
+            var byPage = a.PageIndex.CompareTo(b.PageIndex);
+            return byPage != 0 ? byPage : a.WordIndex.CompareTo(b.WordIndex);
+        });
+    }
+
+    /// <summary>
+    /// Monta a expressao FTS5 do primeiro/unico token como prefixo entre aspas.
+    /// </summary>
+    internal static string BuildMatch(string query)
+    {
+        var tokens = ExtractQueryTokens(query);
+        return tokens.Count == 0 ? string.Empty : BuildSingleMatch(tokens[0]);
+    }
+
+    private static string BuildSingleMatch(string token) =>
+        "\"" + token.ToLowerInvariant() + "\"*";
+
+    private static List<string> ExtractQueryTokens(string query)
+    {
+        var list = new List<string>();
+        foreach (var raw in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var cleaned = TrimPunctuation(raw.Trim('*').Replace("\"", string.Empty));
+            if (cleaned.Length > 0)
             {
-                return token.ToLowerInvariant();
+                list.Add(cleaned);
             }
         }
 
-        return string.Empty;
+        return list;
     }
 
-    private static void Exec(SqliteConnection connection, string sql)
+    private static bool WordMatchesToken(string rawWord, string foldedToken, bool isLastToken)
     {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
+        var foldedWord = FoldDiacritics(TrimPunctuation(rawWord));
+        if (foldedWord.Length == 0)
+        {
+            return false;
+        }
+
+        // Em frase multi-palavra, os tokens anteriores ao ultimo devem casar a
+        // palavra (ou prefixo caso venham colados com pontuacao interna), e o
+        // ultimo aceita prefixo para que digitar "nota fisc" ja encontre "nota fiscal".
+        return isLastToken
+            ? foldedWord.StartsWith(foldedToken, StringComparison.Ordinal)
+            : string.Equals(foldedWord, foldedToken, StringComparison.Ordinal)
+              || foldedWord.StartsWith(foldedToken + "-", StringComparison.Ordinal)
+              || foldedWord.StartsWith(foldedToken + "/", StringComparison.Ordinal);
+    }
+
+    private static string TrimPunctuation(string value)
+    {
+        var start = 0;
+        var end = value.Length - 1;
+        while (start <= end && char.IsPunctuation(value[start]))
+        {
+            start++;
+        }
+
+        while (end >= start && char.IsPunctuation(value[end]))
+        {
+            end--;
+        }
+
+        return start > end ? string.Empty : value[start..(end + 1)];
+    }
+
+    private static string FoldDiacritics(string text)
+    {
+        var normalized = text.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(normalized.Length);
+        foreach (var ch in normalized)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+
+        return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    private static int FindFoldedIndex(string term, string needle)
+    {
+        var direct = term.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+        if (direct >= 0)
+        {
+            return direct;
+        }
+
+        var foldedTerm = FoldDiacritics(term);
+        var foldedNeedle = FoldDiacritics(needle);
+        var foldedIdx = foldedTerm.IndexOf(foldedNeedle, StringComparison.Ordinal);
+        return foldedIdx < 0 ? 0 : Math.Min(foldedIdx, Math.Max(0, term.Length - 1));
+    }
+
+    private void EnsureOpen()
+    {
+        if (Volatile.Read(ref _closing) != 0) throw new ObjectDisposedException(nameof(SearchIndex));
     }
 
     private static int ReadUserVersion(SqliteConnection connection)
@@ -317,24 +470,24 @@ public sealed class SearchIndex : IDisposable
         return Convert.ToInt32(command.ExecuteScalar() ?? 0);
     }
 
+    private static void Exec(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
     public void Dispose()
     {
-        // Reject queued operations as soon as shutdown is requested. The owner
-        // awaits its workers before calling this; direct callers must not close
-        // an active index on the UI thread. An admitted transaction finishes first.
-        Interlocked.Exchange(ref _closing, 1);
+        if (Interlocked.Exchange(ref _closing, 1) != 0) return;
         ClosingForTest?.Invoke();
         lock (_gate)
         {
-            if (_disposed)
-            {
-                return;
-            }
-
+            if (_disposed) return;
             _disposed = true;
+            _connection.Close();
+            SqliteConnection.ClearPool(_connection);
             _connection.Dispose();
         }
     }
-
-    private void EnsureOpen() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _closing) != 0, this);
 }

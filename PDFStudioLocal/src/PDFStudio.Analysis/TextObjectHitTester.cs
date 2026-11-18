@@ -56,6 +56,16 @@ public static class TextObjectHitTester
 
         var point = geometry.ToPoints(xPx, yPx);
 
+        for (var i = page.InsertedTextObjects.Count - 1; i >= 0; i--)
+        {
+            var inserted = page.InsertedTextObjects[i];
+            if (inserted.Quad.Contains(point.X, point.Y)
+                || (inserted.Quad.IsDegenerate && inserted.BoundingBox.Contains(point.X, point.Y)))
+            {
+                return inserted;
+            }
+        }
+
         for (var i = page.TextObjects.Count - 1; i >= 0; i--)
         {
             var text = page.TextObjects[i];

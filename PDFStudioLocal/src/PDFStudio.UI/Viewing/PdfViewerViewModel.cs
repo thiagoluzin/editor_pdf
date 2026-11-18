@@ -168,6 +168,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // como duplo clique (ver o remarks da propriedade).
         EditSelectedTextCommand = new RelayCommand(
             () => EditSelectedText(), () => CanEditSelectedText);
+        DeleteSelectedTextCommand = new RelayCommand(
+            () => DeleteSelectedText(), () => CanDeleteSelectedText);
 
         PageSizes = Array.Empty<PdfSize>();
         Pages = new ObservableCollection<PdfPageViewModel>();
@@ -1366,9 +1368,54 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </remarks>
     public IRelayCommand EditSelectedTextCommand { get; }
 
+    /// <summary>Remove o objeto de texto selecionado (ou apaga seu conteudo).</summary>
+    public IRelayCommand DeleteSelectedTextCommand { get; }
+
     /// <summary>Ha texto selecionado que a edicao nativa aceita abrir.</summary>
     private bool CanEditSelectedText =>
         SelectedObject is { IsNativelyEditable: true } && !IsInsertingText;
+
+    private bool CanDeleteSelectedText =>
+        SelectedObject is not null && !IsInsertingText &&
+        (SelectedObject.IsInserted || SelectedObject.IsNativelyEditable);
+
+    /// <summary>
+    /// Remove o bloco de texto selecionado: blocos recem-inseridos saem da lista
+    /// de insercao; blocos existentes do PDF recebem texto vazio no operador.
+    /// </summary>
+    public ICommand? DeleteSelectedText()
+    {
+        if (SelectedObject is not { } texto ||
+            _objectProvider?.GetPageModel(texto.PageIndex) is not { } page)
+        {
+            return null;
+        }
+
+        CancelInlineEdit();
+
+        if (texto.IsInserted)
+        {
+            var deleteInserted = new DeleteInsertedTextCommand(page, texto);
+            Stack?.Push(deleteInserted);
+            ClearObjectSelection();
+            EditMessage = $"Bloco {texto.Id} removido. Use Salvar (Ctrl+S) para gravar no arquivo.";
+            return deleteInserted;
+        }
+
+        var plan = _textEngine.Edit(texto, string.Empty);
+        if (!plan.CanApply)
+        {
+            EditMessage = $"Nao foi possivel remover o texto: {plan.Warning}";
+            return null;
+        }
+
+        var cmd = new EditTextCommand(texto, string.Empty, committal: true);
+        Stack?.Push(cmd);
+        EditMessage = $"Texto '{texto.Id}' removido — use Salvar (Ctrl+S) para gravar no arquivo";
+        OnPropertyChanged(nameof(Description));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return cmd;
+    }
 
     /// <summary>
     /// Abre a edicao no lugar do objeto selecionado, como o duplo clique faria.
@@ -2633,6 +2680,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // estado da selecao anterior (habilitado sobre um objeto que o motor
         // recusa, ou apagado sobre um que aceita).
         EditSelectedTextCommand.NotifyCanExecuteChanged();
+        DeleteSelectedTextCommand.NotifyCanExecuteChanged();
 
         // A dica do gesto, no momento em que o usuario seleciona. O duplo clique
         // era o UNICO caminho de edicao e nao havia nada na tela que o dissesse
@@ -2960,7 +3008,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                         ? HighlightKind.CurrentMatch
                         : HighlightKind.Search;
 
-                    desired.Add((kind, geometry.ToPixels(pageText.Words[hit.WordIndex].Bounds)));
+                    var wordCount = Math.Max(1, hit.WordCount);
+                    var endWord = Math.Min(pageText.Words.Count, hit.WordIndex + wordCount);
+                    for (var w = hit.WordIndex; w < endWord; w++)
+                    {
+                        desired.Add((kind, geometry.ToPixels(pageText.Words[w].Bounds)));
+                    }
                 }
             }
 

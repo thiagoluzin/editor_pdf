@@ -339,12 +339,14 @@ public partial class PdfViewerControl : UserControl
                 break;
 
             case Key.Delete:
-                // Sem imagem selecionada nao marca o evento: o Delete continua
-                // chegando a quem estiver com o foco (nenhum campo do viewer, mas
-                // a regra e nao engolir tecla que nao foi usada).
                 if (ViewModel.HasImageSelection)
                 {
                     ViewModel.DeleteSelectedImage();
+                    e.Handled = true;
+                }
+                else if (ViewModel.HasObjectSelection)
+                {
+                    ViewModel.DeleteSelectedText();
                     e.Handled = true;
                 }
 
@@ -497,6 +499,12 @@ public partial class PdfViewerControl : UserControl
         switch (e.Key)
         {
             case Key.Enter:
+                if (inserindo && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+                {
+                    // Shift+Enter insere quebra de linha ao digitar bloco novo no canvas.
+                    return;
+                }
+
                 if (inserindo)
                 {
                     ViewModel.CommitInsertText();

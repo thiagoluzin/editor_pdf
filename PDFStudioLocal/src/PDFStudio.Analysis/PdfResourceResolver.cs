@@ -194,6 +194,8 @@ internal static class PdfResourceResolver
         var hasWidths = PdfTokenNavigator.Has(dictionary, "Widths");
         var firstChar = (int)Math.Round(PdfTokenNavigator.GetNumber(dictionary, "FirstChar", -1));
         var lastChar = (int)Math.Round(PdfTokenNavigator.GetNumber(dictionary, "LastChar", -1));
+        var hasToUnicode = PdfTokenNavigator.Has(dictionary, "ToUnicode");
+        var unicodeToCid = ResolveUnicodeToCid(document, dictionary, subtype, hasToUnicode);
 
         return new FontInfo
         {
@@ -201,7 +203,8 @@ internal static class PdfResourceResolver
             BaseFont = baseFont,
             Subtype = subtype,
             Encoding = DescribeEncoding(encodingToken),
-            HasToUnicode = PdfTokenNavigator.Has(dictionary, "ToUnicode"),
+            HasToUnicode = hasToUnicode,
+            UnicodeToCid = unicodeToCid,
             IsSubset = isSubset,
             SubsetPrefix = subsetPrefix,
             IsEmbedded = embeddedKey is not null,
@@ -279,6 +282,27 @@ internal static class PdfResourceResolver
         return match.Success
             ? (true, match.Value.TrimEnd('+'))
             : (false, string.Empty);
+    }
+
+    private static IReadOnlyDictionary<int, ushort>? ResolveUnicodeToCid(
+        PdfDocument document,
+        DictionaryToken fontDictionary,
+        string subtype,
+        bool hasToUnicode)
+    {
+        if (!hasToUnicode || !string.Equals(subtype, "Type0", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var toUnicodeToken = PdfTokenNavigator.Get(fontDictionary, "ToUnicode");
+        var stream = PdfTokenNavigator.ResolveStream(document, toUnicodeToken);
+        if (stream is null || !PdfStreamDecoder.TryDecode(document, stream, out var bytes, out _))
+        {
+            return null;
+        }
+
+        return ToUnicodeCMapParser.ParseReverseMap(bytes);
     }
 
     private static string StripSubset(string baseFont) =>

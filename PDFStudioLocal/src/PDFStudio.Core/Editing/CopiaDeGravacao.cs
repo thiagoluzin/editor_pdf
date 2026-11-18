@@ -56,6 +56,12 @@ public interface ICopiaDeGravacao
     /// Produz a copia gravavel no temporario. <b>Nunca</b> altera o original.
     /// </summary>
     ResultadoCopiaDeGravacao Preparar(string pdfPath);
+
+    /// <summary>
+    /// Produz a copia gravavel respeitando a confirmacao explicita de perda de assinatura.
+    /// </summary>
+    ResultadoCopiaDeGravacao Preparar(string pdfPath, bool permitirPerdaDeAssinatura) =>
+        Preparar(pdfPath);
 }
 
 /// <summary>A copia de gravacao preparada pelo qpdf que o aplicativo embarca.</summary>
@@ -74,7 +80,11 @@ public sealed class CopiaDeGravacaoPorQpdf : ICopiaDeGravacao
     public bool Disponivel => _qpdf.IsAvailable;
 
     /// <inheritdoc/>
-    public ResultadoCopiaDeGravacao Preparar(string pdfPath)
+    public ResultadoCopiaDeGravacao Preparar(string pdfPath) =>
+        Preparar(pdfPath, permitirPerdaDeAssinatura: false);
+
+    /// <inheritdoc/>
+    public ResultadoCopiaDeGravacao Preparar(string pdfPath, bool permitirPerdaDeAssinatura)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
 
@@ -116,7 +126,7 @@ public sealed class CopiaDeGravacaoPorQpdf : ICopiaDeGravacao
         // Copia conferida, nao presumida (mesma regra da S26b): o que vale e a
         // MEDIDA do gravador sobre o resultado, nao o exit code do qpdf. "Saiu
         // com zero" nao prova que o marcador sumiu.
-        if (!SuporteDeGravacao.AvaliarArquivo(destino).PodeGravar)
+        if (!SuporteDeGravacao.AvaliarArquivo(destino, permitirPerdaDeAssinatura).PodeGravar)
         {
             Apagar(destino);
             return ResultadoCopiaDeGravacao.Falha(
@@ -206,7 +216,11 @@ public static class GravadorComResgate
     /// normalizada depois do resgate).
     /// </param>
     /// <param name="copia">Injetavel para o teste; padrao: o qpdf da arvore.</param>
-    public static void Aplicar(string sourcePath, Action<string> aplicar, ICopiaDeGravacao? copia = null)
+    public static void Aplicar(
+        string sourcePath,
+        Action<string> aplicar,
+        ICopiaDeGravacao? copia = null,
+        bool permitirPerdaDeAssinatura = false)
     {
         ArgumentNullException.ThrowIfNull(aplicar);
 
@@ -214,10 +228,10 @@ public static class GravadorComResgate
         {
             aplicar(sourcePath);
         }
-        catch (NotSupportedException ex) when (ERecusaResgatavel(sourcePath))
+        catch (NotSupportedException ex) when (ERecusaResgatavel(sourcePath, permitirPerdaDeAssinatura))
         {
             var preparador = copia ?? new CopiaDeGravacaoPorQpdf(new QpdfTool());
-            var resultado = preparador.Preparar(sourcePath);
+            var resultado = preparador.Preparar(sourcePath, permitirPerdaDeAssinatura);
             if (!resultado.Preparada)
             {
                 throw new NotSupportedException(
@@ -239,11 +253,11 @@ public static class GravadorComResgate
     /// abertura) e devolve falso em erro de IO — resgate opcional nao pode
     /// transformar uma falha de leitura em outra coisa.
     /// </summary>
-    private static bool ERecusaResgatavel(string pdfPath)
+    private static bool ERecusaResgatavel(string pdfPath, bool permitirPerdaDeAssinatura)
     {
         try
         {
-            return SuporteDeGravacao.AvaliarArquivo(pdfPath).TemCopiaEditavel;
+            return SuporteDeGravacao.AvaliarArquivo(pdfPath, permitirPerdaDeAssinatura).TemCopiaEditavel;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

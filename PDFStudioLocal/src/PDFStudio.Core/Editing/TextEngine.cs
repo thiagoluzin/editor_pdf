@@ -1714,7 +1714,7 @@ public sealed class TextEngine : ITextEngine
     {
         return encoding.kind switch
         {
-            TextEncodingKind.HexString => EncodeIdentityH(text),
+            TextEncodingKind.HexString => EncodeIdentityH(text, font),
             _ => EncodeLiteral(text, font),
         };
     }
@@ -1805,31 +1805,41 @@ public sealed class TextEngine : ITextEngine
         WinAnsiEncoding.TryToByte(ch, out value);
 
     /// <summary>
-    /// <c>Identity-H</c>: dois bytes big-endian por codepoint; a S12 envolve
-    /// em <c>&lt;...&gt;</c>.
+    /// <c>Identity-H</c>: dois bytes big-endian por CID; a S12 envolve em
+    /// <c>&lt;...&gt;</c>. Quando o analisador extraiu o CMap <c>/ToUnicode</c>
+    /// da fonte <c>Type0</c>, traduz cada escalar Unicode para o CID real do
+    /// subset e acusa como ausente qualquer caractere fora do CMap (acionando o
+    /// Nivel 3 em vez de gravar glifo trocado ou <c>.notdef</c>).
     /// </summary>
-    /// <remarks>
-    /// <b>Limitacao assumida:</b> o codepoint Unicode e usado como glyph id.
-    /// Isso so e valido quando o CMap do PDF mapeia identidade — o que o
-    /// produtor faz com frequencia, mas nao sempre. A verificacao do CMap e
-    /// trabalho da S14; aqui a protecao e a exigencia de <c>/ToUnicode</c>.
-    /// Codepoints acima de 0xFFFF (planos suplementares) nao cabem em 2 bytes.
-    /// </remarks>
-    private static (byte[], IReadOnlyList<int>) EncodeIdentityH(string text)
+    private static (byte[], IReadOnlyList<int>) EncodeIdentityH(string text, FontInfo? font)
     {
         var bytes = new List<byte>(text.Length * 2);
         var missing = new List<int>();
+        var map = font?.UnicodeToCid;
 
-        foreach (var ch in text)
+        foreach (var rune in text.EnumerateRunes())
         {
-            if (ch > 0xFFFF)
+            if (map is not null)
             {
-                missing.Add(ch);
+                if (!map.TryGetValue(rune.Value, out var cid))
+                {
+                    missing.Add(rune.Value);
+                    continue;
+                }
+
+                bytes.Add((byte)((cid >> 8) & 0xFF));
+                bytes.Add((byte)(cid & 0xFF));
                 continue;
             }
 
-            bytes.Add((byte)((ch >> 8) & 0xFF));
-            bytes.Add((byte)(ch & 0xFF));
+            if (rune.Value > 0xFFFF)
+            {
+                missing.Add(rune.Value);
+                continue;
+            }
+
+            bytes.Add((byte)((rune.Value >> 8) & 0xFF));
+            bytes.Add((byte)(rune.Value & 0xFF));
         }
 
         return (bytes.ToArray(), missing);

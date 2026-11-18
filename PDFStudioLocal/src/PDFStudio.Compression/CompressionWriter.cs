@@ -234,7 +234,9 @@ public sealed class CompressionWriter : ICompressionWriter
             {
                 try
                 {
-                    new IncrementalPatchWriter().Apply(sourcePath, intermediario, plans);
+                    GravadorComResgate.Aplicar(
+                        sourcePath,
+                        input => new IncrementalPatchWriter().Apply(input, intermediario, plans));
                 }
                 finally
                 {

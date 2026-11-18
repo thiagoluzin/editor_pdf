@@ -772,12 +772,9 @@ public sealed class TextInsertionTests
     [Fact]
     public void Writer_Insercao_ComRotacao_UsaOMesmoTrechoNeutro()
     {
-        // A pagina com /Rotate continua sendo inserida: o bloco entra em
-        // coordenadas nativas e o leitor aplica a rotacao ao desenhar.
-        //
-        // A prova nao pode ser a extracao de texto: numa pagina rotacionada o
-        // PdfPig le as palavras entrelacadas ("O r i g N i n o a v l o"), e uma
-        // assercao sobre a ordem passaria a medir o leitor, nao a gravacao.
+        // A pagina com /Rotate 90 sobre MediaBox [0 0 300 400] tem dimensao exibida 400x300.
+        // O writer transforma o quadro exibido via matriz cm para o espaco nativo antes
+        // de desenhar no mesmo fluxo neutro (BT ... ET).
         var source = Path.Combine(Path.GetTempPath(), $"s11b-rot-{Guid.NewGuid():N}.pdf");
         File.WriteAllBytes(source, BuildSyntheticPdf("BT /F1 12 Tf 20 100 Td (Original) Tj ET", rotate: 90));
 
@@ -786,7 +783,7 @@ public sealed class TextInsertionTests
             using var before = EditPixelSupport.Render(source);
 
             var block = InsertTextCommand.NewBlock(
-                0, new ModelBounds(40, 300, 200, 30), "Novo", "Arial", 12, ModelColor.Black);
+                0, new ModelBounds(40, 200, 200, 30), "Novo", "Arial", 12, ModelColor.Black);
             var plan = new TextEngine().PlanInsertion(EditPlanBuilder.InsertionRequestOf(block));
             Assert.True(plan.CanApply, plan.Warning);
 

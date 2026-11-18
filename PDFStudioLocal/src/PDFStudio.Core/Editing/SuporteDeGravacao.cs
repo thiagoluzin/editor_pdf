@@ -119,7 +119,7 @@ public sealed record SuporteDeGravacao(
     /// depois os marcadores que o qpdf resolve, depois os que exigem decisao do
     /// usuario (assinatura) e por fim a linearizacao.
     /// </remarks>
-    public static SuporteDeGravacao Avaliar(byte[] bytes)
+    public static SuporteDeGravacao Avaliar(byte[] bytes, bool permitirPerdaDeAssinatura = false)
     {
         ArgumentNullException.ThrowIfNull(bytes);
 
@@ -158,7 +158,7 @@ public sealed record SuporteDeGravacao(
                 "xref tradicional — a recusa so apareceria no Ctrl+S, com o trabalho ja feito");
         }
 
-        if (Contem(bytes, "/Type/Sig") || Contem(bytes, "/Type /Sig"))
+        if (!permitirPerdaDeAssinatura && (Contem(bytes, "/Type/Sig") || Contem(bytes, "/Type /Sig")))
         {
             return new(
                 RecusaDeGravacao.Assinado,
@@ -185,10 +185,10 @@ public sealed record SuporteDeGravacao(
 
     /// <summary>Mede um PDF no disco. O arquivo inteiro passa pela varredura.</summary>
     /// <exception cref="IOException">O arquivo nao pode ser lido.</exception>
-    public static SuporteDeGravacao AvaliarArquivo(string pdfPath)
+    public static SuporteDeGravacao AvaliarArquivo(string pdfPath, bool permitirPerdaDeAssinatura = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
-        return Avaliar(File.ReadAllBytes(pdfPath));
+        return Avaliar(File.ReadAllBytes(pdfPath), permitirPerdaDeAssinatura);
     }
 
     /// <summary>

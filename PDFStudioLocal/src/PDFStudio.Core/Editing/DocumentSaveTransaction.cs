@@ -13,7 +13,8 @@ public sealed class DocumentSaveTransaction
     public void Save(string sourcePath, string outputPath,
         IReadOnlyList<TextEditPlan> plans, PageSequence? pages,
         IReadOnlyList<ScannedEditPatch> scanned, Action<string>? validate = null,
-        string? expectedDestinationSha256 = null)
+        string? expectedDestinationSha256 = null,
+        bool permitirPerdaDeAssinatura = false)
     {
         var destination = Path.GetFullPath(outputPath);
         var id = Guid.NewGuid().ToString("N");
@@ -26,13 +27,13 @@ public sealed class DocumentSaveTransaction
             File.Copy(sourcePath, staged);
             var writer = new IncrementalPatchWriter();
             if (plans.Count > 0)
-                GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, plans));
+                GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, plans, null, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
             // OCR and image references still refer to the ORIGINAL page order.
             // Apply before page operations, so duplicates inherit the edited content.
             if (scanned.Count > 0)
-                GravadorComResgate.Aplicar(staged, input => writer.ApplyScannedEdit(input, staged, scanned));
+                GravadorComResgate.Aplicar(staged, input => writer.ApplyScannedEdit(input, staged, scanned, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
             if (pages is { HasChanges: true })
-                GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, [], pages));
+                GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, [], pages, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
             validate?.Invoke(staged);
             // Same-directory rename: no partial result is ever published.
             publication.Publish(staged, id, _recovery, BeforeInstallForTest, CheckpointForTest);

@@ -49,15 +49,21 @@
                      precisa saber que o Excel leva SO as tabelas antes de
                      escolher o formato. -->
                 <MenuItem Header="Exportar para">
-                    <MenuItem Header="Word (.docx)..."
+                    <MenuItem Header="Word (.docx) — Modo editável..."
                               Command="{Binding ExportWordCommand}"
-                              ToolTip="Exporta texto, tabelas e imagens. O layout pode mudar; confira o resultado no Word." />
+                              ToolTip="Exporta texto, tabelas e imagens reconstruídos para edição no Word. O layout pode variar." />
+                    <MenuItem Header="Word (.docx) — Alta fidelidade..."
+                              Command="{Binding ExportWordFidelityCommand}"
+                              ToolTip="Exporta o DOCX preservando exatamente a aparência visual de cada página." />
                     <MenuItem Header="Excel (.xlsx) - tabelas..."
                               Command="{Binding ExportExcelCommand}"
                               ToolTip="Exporta apenas tabelas detectadas, com células tipadas. Sem tabela, nenhum arquivo é gravado." />
-                    <MenuItem Header="PowerPoint (.pptx)..."
+                    <MenuItem Header="PowerPoint (.pptx) — Alta fidelidade..."
                               Command="{Binding ExportPowerPointCommand}"
-                              ToolTip="Grava um PPTX com uma pagina do PDF por slide" />
+                              ToolTip="Grava um PPTX preservando o visual fiel de uma página do PDF por slide." />
+                    <MenuItem Header="PowerPoint (.pptx) — Modo editável..."
+                              Command="{Binding ExportPowerPointEditableCommand}"
+                              ToolTip="Grava um PPTX com caixas de texto e elementos editáveis por slide." />
                 </MenuItem>
                 <Separator />
                 <MenuItem Header="Sair" InputGestureText="Alt+F4" Click="OnExitClick" />
@@ -100,7 +106,15 @@
             <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
             <!-- S24: só vale com o documento analisado (AlvoDeCompressao). -->
             <MenuItem Header="Comprimir..." Command="{Binding CompressCommand}" />
-            <MenuItem Header="Ferramentas" IsEnabled="False" />
+            <MenuItem Header="Ferramentas">
+                <MenuItem Header="Dividir PDF..." Command="{Binding SplitCommand}" />
+                <MenuItem Header="Proteger com senha..." Command="{Binding ProtectPdfCommand}" />
+                <MenuItem Header="Remover senha..." Command="{Binding UnprotectPdfCommand}" />
+                <Separator />
+                <MenuItem Header="Comprimir..." Command="{Binding CompressCommand}" />
+                <MenuItem Header="Criar / Juntar PDF..." Command="{Binding CreatePdfCommand}" />
+                <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
+            </MenuItem>
             <MenuItem Header="Ajuda">
                 <MenuItem Header="Capacidades e limitações..." Click="OnCapabilitiesClick" />
             </MenuItem>

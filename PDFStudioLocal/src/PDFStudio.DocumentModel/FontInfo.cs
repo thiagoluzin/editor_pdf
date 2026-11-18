@@ -43,6 +43,13 @@ public sealed class FontInfo
     public bool HasToUnicode { get; init; }
 
     /// <summary>
+    /// Mapa reverso <c>Unicode -&gt; CID</c> extraido do stream <c>/ToUnicode</c>
+    /// em fontes <c>Type0</c>, ou <c>null</c> quando nao foi extraido (ex.: fonte
+    /// simples ou objeto sintetico de teste sem stream).
+    /// </summary>
+    public IReadOnlyDictionary<int, ushort>? UnicodeToCid { get; init; }
+
+    /// <summary>
     /// Verdadeiro quando <c>/BaseFont</c> tem prefixo de subset (<c>ABCDEE+</c>),
     /// ou seja: o arquivo guarda apenas os glifos usados, nao a fonte inteira.
     /// </summary>

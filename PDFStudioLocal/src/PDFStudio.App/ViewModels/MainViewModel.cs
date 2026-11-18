@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -240,6 +240,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         // CRIAR PDF (S16): abre a janela de merge em uma janela a parte. Nao
         // depende de um documento aberto — e uma operacao de producao.
         CreatePdfCommand = new RelayCommand(OpenCreatePdf);
+        SplitCommand = new RelayCommand(OpenSplit);
+        ProtectPdfCommand = new RelayCommand(() => OpenProtectPdf(protectMode: true));
+        UnprotectPdfCommand = new RelayCommand(() => OpenProtectPdf(protectMode: false));
 
         // LOTE (S26): mesma razao — nao depende de documento aberto. O lote
         // existe justamente para os arquivos que o usuario nao quer abrir um a um.
@@ -301,12 +304,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         // esta na tela e o que vai ser lido do disco), e nao da analise ter
         // chegado: o pipeline analisa o arquivo por conta propria, entao o item
         // de menu nao tem por que esperar a classificacao.
-        ExportWordCommand = new AsyncRelayCommand(
-            () => ExportarOfficeAsync(OfficeExportFormat.Word), CanExportOffice);
+        // Modos de exportação Office (editável / alta fidelidade).
+        ExportWordCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.Word, PDFStudio.Layout.ExportMode.Editable), CanExportOffice);
+        ExportWordFidelityCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.Word, PDFStudio.Layout.ExportMode.Fidelity), CanExportOffice);
         ExportExcelCommand = new AsyncRelayCommand(
             () => ExportarOfficeAsync(OfficeExportFormat.Excel), CanExportOffice);
-        ExportPowerPointCommand = new AsyncRelayCommand(
-            () => ExportarOfficeAsync(OfficeExportFormat.PowerPoint), CanExportOffice);
+        // PowerPoint com opções de fidelidade ou editável.
+        ExportPowerPointCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.PowerPoint, PDFStudio.Layout.ExportMode.Fidelity), CanExportOffice);
+        ExportPowerPointEditableCommand = new AsyncRelayCommand(() => ExportarOfficeAsync(OfficeExportFormat.PowerPoint, PDFStudio.Layout.ExportMode.Editable), CanExportOffice);
 
         // S20b: o OCR da pagina. CanExecute consulta o QUE FOI MEDIDO na
         // abertura (armadilha 2): sem modelos, o item fica desabilitado e o
@@ -353,6 +358,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// <c>CompressionWindow</c> é a <see cref="MainWindow"/>.
     /// </summary>
     public event EventHandler? OpenCompressionRequested;
+    public event EventHandler? OpenSplitRequested;
+    public event EventHandler<bool>? OpenProtectPdfRequested;
 
     // --------------------------------------------------------- S12b: salvar ----
 
@@ -412,7 +419,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// arquivo foi para algum lugar.
     /// </para>
     /// </remarks>
-    private async Task ExportarOfficeAsync(OfficeExportFormat format)
+    private async Task ExportarOfficeAsync(OfficeExportFormat format, PDFStudio.Layout.ExportMode? mode = null)
     {
         if (_viewer is null || IsBusy)
         {
@@ -437,7 +444,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             // Fora da thread da interface: a analise e a gravacao levam segundos
             // num documento grande, e o pipeline nao toca em nada da tela.
             var resultado = await Task.Run(() => _officeExport.Export(origem, format, destino,
-                format == OfficeExportFormat.Word ? PDFStudio.Layout.ExportMode.Editable : null))
+                mode ?? (format == OfficeExportFormat.Word ? PDFStudio.Layout.ExportMode.Editable : null)))
                 .ConfigureAwait(true);
 
             if (!resultado.Success)
@@ -819,7 +826,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                     using var check = _documentService.Open(staged);
                     File.Copy(staged, recovery);
                     recoveryProtection = new FileStream(recovery, FileMode.Open, FileAccess.Read, FileShare.Read);
-                }, expected))
+                }, expected, _assinaturaConfirmada))
                 .ConfigureAwait(true);
 
             _publishedRevision = new PublishedRevision(Path.GetFullPath(outputPath), recovery, recoveryProtection!);
@@ -963,12 +970,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>Exporta o documento aberto para DOCX (Word).</summary>
     public IAsyncRelayCommand ExportWordCommand { get; }
+    public IAsyncRelayCommand ExportWordFidelityCommand { get; }
 
     /// <summary>Exporta as tabelas do documento aberto para XLSX (Excel).</summary>
     public IAsyncRelayCommand ExportExcelCommand { get; }
 
     /// <summary>Exporta o documento aberto para PPTX (PowerPoint).</summary>
     public IAsyncRelayCommand ExportPowerPointCommand { get; }
+    public IAsyncRelayCommand ExportPowerPointEditableCommand { get; }
 
     /// <summary>
     /// Ha documento aberto para exportar.
@@ -1068,6 +1077,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>S16: abre a janela CRIAR PDF (merge multi-formato).</summary>
     public IRelayCommand CreatePdfCommand { get; }
+    public IRelayCommand SplitCommand { get; }
+    public IRelayCommand ProtectPdfCommand { get; }
+    public IRelayCommand UnprotectPdfCommand { get; }
 
     /// <summary>S26: abre a janela de processamento em lote.</summary>
     public IRelayCommand BatchCommand { get; }
@@ -1104,6 +1116,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     /// DI — quem resolve o <c>BatchWindow</c> é a <see cref="MainWindow"/>.
     /// </summary>
     private void OpenBatch() => OpenBatchRequested?.Invoke(this, EventArgs.Empty);
+    private void OpenSplit() => OpenSplitRequested?.Invoke(this, EventArgs.Empty);
+    private void OpenProtectPdf(bool protectMode) => OpenProtectPdfRequested?.Invoke(this, protectMode);
 
     /// <summary>
     /// S24: pede a janela para abrir o diálogo de compressão do documento aberto.
@@ -1141,8 +1155,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
         ExportWordCommand.NotifyCanExecuteChanged();
+        ExportWordFidelityCommand.NotifyCanExecuteChanged();
         ExportExcelCommand.NotifyCanExecuteChanged();
         ExportPowerPointCommand.NotifyCanExecuteChanged();
+        ExportPowerPointEditableCommand.NotifyCanExecuteChanged();
         CompressCommand.NotifyCanExecuteChanged();
         OcrPageCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanInteract));

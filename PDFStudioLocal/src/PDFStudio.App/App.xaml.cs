@@ -11,11 +11,13 @@ using PDFStudio.Compression;
 using PDFStudio.Core;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Merge;
+using PDFStudio.Core.Split;
 using PDFStudio.Rendering;
 using PDFStudio.Security;
 using PDFStudio.UI.Batch;
 using PDFStudio.UI.Compression;
 using PDFStudio.UI.Merge;
+using PDFStudio.UI.Split;
 using PDFStudio.UI.Viewing;
 using Serilog;
 
@@ -109,6 +111,7 @@ public partial class App : Application
         services.AddSingleton<IFileDialogService>(sp => sp.GetRequiredService<FileDialogService>());
         services.AddSingleton<IImageFileDialogs>(sp => sp.GetRequiredService<FileDialogService>());
         services.AddSingleton<IMergeFileDialog>(sp => sp.GetRequiredService<FileDialogService>());
+        services.AddSingleton<ISplitFileDialog>(sp => sp.GetRequiredService<FileDialogService>());
 
         // S25: o diálogo de senha. Única implementação, mas registrado pela
         // interface porque o segredo não pode virar dependência concreta do
@@ -126,6 +129,10 @@ public partial class App : Application
         services.AddSingleton<ISecurityAudit, SecurityAudit>();
         services.AddSingleton<IPdfProtector>(sp =>
             new PdfProtector(audit: sp.GetService<ISecurityAudit>()));
+        services.AddSingleton<IPdfUnprotector>(sp =>
+            new PdfUnprotector(audit: sp.GetService<ISecurityAudit>()));
+        services.AddTransient<ProtectPdfViewModel>();
+        services.AddTransient<ProtectPdfWindow>();
 
         services.AddSingleton<IBatchOperationFactory, BatchOperationFactory>();
         services.AddTransient<BatchViewModel>();
@@ -179,6 +186,9 @@ public partial class App : Application
             sp.GetRequiredService<IQpdfTool>(), sp.GetRequiredService<IExternalConverter>()));
         services.AddTransient<CreatePdfViewModel>();
         services.AddTransient<CreatePdfWindow>();
+        services.AddSingleton<ISplitPipeline>(sp => new SplitPipeline(sp.GetRequiredService<IQpdfTool>()));
+        services.AddTransient<SplitViewModel>();
+        services.AddTransient<SplitWindow>();
 
         // S27: triagem da recomendacao de OCR. Heuristica da S08 sempre; Jev
         // (System One, TypeSafe) opcional via TYPESAFE_API_KEY — sem chave, o

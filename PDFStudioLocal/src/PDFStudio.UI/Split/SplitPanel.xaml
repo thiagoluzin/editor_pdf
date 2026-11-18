@@ -1,0 +1,202 @@
+<UserControl x:Class="PDFStudio.UI.Split.SplitPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DesignHeight="620"
+             d:DesignWidth="780">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Origem -->
+        <GroupBox Grid.Row="0" Header="Documento de origem" Padding="10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SourceSummary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding DisplayPath}" FontSize="11" Foreground="#666666" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="Atenção: existem edições não salvas no documento aberto. A divisão usa o arquivo gravado em disco."
+                               Foreground="#B45309" FontSize="11" Margin="0,4,0,0"
+                               Visibility="{Binding HasUnsavedWarning, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="Escolher outro PDF..."
+                        Command="{Binding BrowseSourceCommand}"
+                        Padding="12,6" Margin="10,0,0,0" VerticalAlignment="Center" />
+            </Grid>
+        </GroupBox>
+
+        <!-- Modo de divisão -->
+        <GroupBox Grid.Row="1" Header="Como dividir" Padding="10" Margin="0,0,0,10">
+            <StackPanel>
+                <WrapPanel Margin="0,0,0,8">
+                    <RadioButton Content="Por faixas de páginas" IsChecked="{Binding IsRangeMode}" Margin="0,0,18,4" />
+                    <RadioButton Content="A cada N páginas" IsChecked="{Binding IsFixedSizeMode}" Margin="0,0,18,4" />
+                    <RadioButton Content="1 página por arquivo" IsChecked="{Binding IsOnePerPageMode}" Margin="0,0,18,4" />
+                    <RadioButton Content="Por marcadores (bookmarks)" IsChecked="{Binding IsBookmarkMode}" Margin="0,0,0,4" />
+                </WrapPanel>
+
+                <!-- Faixas -->
+                <Grid Margin="0,4,0,0" Visibility="{Binding IsRangeMode, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="150" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Faixas (ex.: 1-3, 5; 6-10):" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1" Text="{Binding RangeSpec, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
+                </Grid>
+
+                <!-- Bloco fixo -->
+                <Grid Margin="0,4,0,0" Visibility="{Binding IsFixedSizeMode, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="150" />
+                        <ColumnDefinition Width="100" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Páginas por arquivo:" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1" Text="{Binding PagesPerFileText, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
+                </Grid>
+
+                <!-- Marcadores -->
+                <Grid Margin="0,4,0,0" Visibility="{Binding IsBookmarkMode, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="150" />
+                        <ColumnDefinition Width="100" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Nível máximo de marcador:" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1" Text="{Binding BookmarkLevelText, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
+                    <TextBlock Grid.Column="2" Text="1 = apenas marcadores principais" Foreground="#666666" VerticalAlignment="Center" Margin="10,0,0,0" />
+                </Grid>
+            </StackPanel>
+        </GroupBox>
+
+        <!-- Destino -->
+        <GroupBox Grid.Row="2" Header="Destino" Padding="10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="130" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Pasta de saída:" VerticalAlignment="Center" />
+                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
+                <Button Grid.Row="0" Grid.Column="2" Content="Pasta..." Command="{Binding BrowseOutputFolderCommand}" Padding="10,4" Margin="8,0,0,0" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Padrão de nome:" VerticalAlignment="Center" Margin="0,8,0,0" />
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding NamePattern, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" Margin="0,8,0,0" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Text="{}{n}, {inicio}, {fim}, {titulo}" Foreground="#666666" FontSize="11" VerticalAlignment="Center" Margin="8,8,0,0" />
+
+                <CheckBox Grid.Row="2" Grid.Column="1" Content="Sobrescrever arquivos já existentes"
+                          IsChecked="{Binding Overwrite}" Margin="0,8,0,0" />
+            </Grid>
+        </GroupBox>
+
+        <!-- Alertas de validação -->
+        <ItemsControl Grid.Row="3" ItemsSource="{Binding ValidationMessages}" Margin="0,0,0,8">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding}" Foreground="#991B1B" FontSize="12" TextWrapping="Wrap" Margin="0,1" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- Prévia e resultado -->
+        <Grid Grid.Row="4" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <GroupBox Grid.Column="0" Header="Prévia das partes" Padding="6">
+                <ListView ItemsSource="{Binding PreviewParts}">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="#" Width="34" DisplayMemberBinding="{Binding Index}" />
+                            <GridViewColumn Header="Arquivo" Width="180" DisplayMemberBinding="{Binding FileName}" />
+                            <GridViewColumn Header="Págs." Width="50" DisplayMemberBinding="{Binding PageCount}" />
+                            <GridViewColumn Header="Início-Fim" Width="72">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock>
+                                            <Run Text="{Binding FirstPage, Mode=OneWay}" />
+                                            <Run Text="-" />
+                                            <Run Text="{Binding LastPage, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </GroupBox>
+
+            <GroupBox Grid.Column="2" Header="Resultado da geração" Padding="6">
+                <ListView ItemsSource="{Binding ReportItems}">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="Arquivo" Width="170" DisplayMemberBinding="{Binding FileName}" />
+                            <GridViewColumn Header="Págs." Width="46" DisplayMemberBinding="{Binding PageCount}" />
+                            <GridViewColumn Header="Status" Width="120">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="OK" FontWeight="SemiBold" Foreground="#166534">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Success}" Value="False">
+                                                            <Setter Property="Text" Value="{Binding FailureReason}" />
+                                                            <Setter Property="Foreground" Value="#991B1B" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </GroupBox>
+        </Grid>
+
+        <!-- Barra de progresso -->
+        <ProgressBar Grid.Row="5" Minimum="0" Maximum="{Binding ProgressTotal, Mode=OneWay}" Value="{Binding ProgressCurrent, Mode=OneWay}"
+                     Height="10" Margin="0,0,0,8" />
+
+        <!-- Rodapé -->
+        <Grid Grid.Row="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Content="Cancelar" Command="{Binding CancelCommand}" Padding="12,6" Margin="0,0,8,0" />
+                <Button Content="Dividir PDF" Command="{Binding SplitCommand}" Padding="16,6" FontWeight="SemiBold" IsDefault="True" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>
