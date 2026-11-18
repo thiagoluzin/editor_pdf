@@ -1,49 +1,1693 @@
-# Gera o instalador compacto, util, eficiente e responsivo do PDFStudioLocal
-# (com icone personalizavel e 100% offline).
+﻿# Gera os instaladores executaveis reais do PDFStudioLocal (.exe nativos Windows WPF):
+#   1) artifacts/installer/PDFStudioLocal-Setup.exe       (completo 100% offline com payload embutido)
+#   2) artifacts/installer/PDFStudioLocal-Setup-Mini.exe  (instalador ultra-compacto <100 KB para payloads locais/ZIP)
+#   3) ../PDFStudioLocal-Setup.exe                      (copia de acesso rapido na raiz)
+#   4) artifacts/installer/PDFStudioLocal-Setup-Compact.zip (bundle portatil comprimido)
+#
+# Recursos incluidos no executavel:
+#   - Interface grafica responsiva (WPF assincrona, cancelamento, barra de progresso em tempo real)
+#   - Estudio de Icone Personalizavel ao vivo (temas, selo de 1-4 letras, cores Hex, exportacao .ico/.png)
+#   - Instalacao por usuario (%LOCALAPPDATA%\Programs\PDFStudioLocal) sem UAC/admin e zero rede (S26)
+#   - Suporte CLI (--silent, --target=..., --theme=..., --badge=..., --export-icon=..., --uninstall)
+#
 # Uso:
-#   pwsh tools/build-installer.ps1 [-Theme AcrobatCrimson] [-Badge PDF] [-OutputDirectory artifacts/installer]
+#   powershell -ExecutionPolicy Bypass -File PDFStudioLocal/tools/build-installer.ps1
 
 param(
-    [string]$PublishDirectory = "artifacts/publish",
+    [string]$PublishDirectory = "",
     [string]$OutputDirectory = "artifacts/installer",
     [string]$Theme = "AcrobatCrimson",
-    [string]$Badge = "PDF"
+    [string]$Badge = "PDF",
+    [switch]$ForceRepublish
 )
 
 $ErrorActionPreference = "Stop"
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$PublishFull = Join-Path $RepoRoot $PublishDirectory
-$OutFull = Join-Path $RepoRoot $OutputDirectory
-
-if (-not (Test-Path $PublishFull)) {
-    Write-Host "Executando publish Release antes de gerar o instalador..." -ForegroundColor Cyan
-    & (Join-Path $PSScriptRoot "publish.ps1") -OutputDirectory $PublishFull
-    if ($LASTEXITCODE -ne 0) {
-        throw "publish.ps1 falhou com codigo $LASTEXITCODE"
-    }
-}
-
+$RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+$WorkspaceRoot = [System.IO.Path]::GetDirectoryName($RepoRoot)
+$OutFull = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutputDirectory))
 New-Item -ItemType Directory -Force -Path $OutFull | Out-Null
 
-# Se Inno Setup 6 estiver instalado, compila o PDFStudioLocal-Setup.exe tradicional
-$Iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
-if ($null -eq $Iscc) {
-    $Candidate = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-    if (Test-Path $Candidate) { $Iscc = Get-Item $Candidate }
+# 1. Resolve candidato de publicacao atualizado (>= build atual de PDFStudio.App)
+if ([string]::IsNullOrWhiteSpace($PublishDirectory)) {
+    $CandidateBase = Join-Path $RepoRoot "artifacts\candidates\v2.0.0-setup"
+    $NeedPublish = $ForceRepublish.IsPresent -or (-not (Test-Path (Join-Path $CandidateBase "PDFStudio.App.exe")))
+    if (-not $NeedPublish) {
+        $AppBuildDll = Join-Path $RepoRoot "src\PDFStudio.App\bin\Release\net10.0-windows\PDFStudio.App.dll"
+        $CandDll = Join-Path $CandidateBase "PDFStudio.App.dll"
+        if ((Test-Path $AppBuildDll) -and ((-not (Test-Path $CandDll)) -or ((Get-Item $CandDll).LastWriteTimeUtc -lt (Get-Item $AppBuildDll).LastWriteTimeUtc))) {
+            $NeedPublish = $true
+        }
+    }
+    if ($NeedPublish) {
+        $CandidateStamp = Join-Path $RepoRoot ("artifacts\candidates\v2.0.0-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        Write-Host "Publicando build Release v2.0.0 autossuficiente para o instalador em: $CandidateStamp" -ForegroundColor Cyan
+        $Dotnet = & (Join-Path $PSScriptRoot "find-dotnet.ps1")
+        New-Item -ItemType Directory -Force -Path $CandidateStamp | Out-Null
+        & $Dotnet publish (Join-Path $RepoRoot "src\PDFStudio.App\PDFStudio.App.csproj") `
+            -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $CandidateStamp
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish falhou com codigo $LASTEXITCODE"
+        }
+        foreach ($dir in @("native", "models")) {
+            Copy-Item -LiteralPath (Join-Path $RepoRoot $dir) -Destination (Join-Path $CandidateStamp $dir) -Recurse -Force
+        }
+        foreach ($runtime in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            Copy-Item -LiteralPath (Join-Path $RepoRoot "native\qpdf\$runtime") -Destination (Join-Path $CandidateStamp $runtime) -Force
+        }
+        $PublishFull = $CandidateStamp
+    }
+    else {
+        $PublishFull = $CandidateBase
+    }
 }
-if ($null -ne $Iscc) {
-    $IssPath = Join-Path $RepoRoot "installer\setup.iss"
-    & $Iscc "/DPublishDir=$PublishFull" "/O$OutFull" $IssPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "ISCC.exe falhou com codigo $LASTEXITCODE"
+else {
+    $PublishFull = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $PublishDirectory))
+    if (-not (Test-Path (Join-Path $PublishFull "PDFStudio.App.exe"))) {
+        $Dotnet = & (Join-Path $PSScriptRoot "find-dotnet.ps1")
+        New-Item -ItemType Directory -Force -Path $PublishFull | Out-Null
+        & $Dotnet publish (Join-Path $RepoRoot "src\PDFStudio.App\PDFStudio.App.csproj") `
+            -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $PublishFull
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish falhou com codigo $LASTEXITCODE"
+        }
+        foreach ($dir in @("native", "models")) {
+            $dst = Join-Path $PublishFull $dir
+            if (-not (Test-Path $dst)) {
+                Copy-Item -LiteralPath (Join-Path $RepoRoot $dir) -Destination $dst -Recurse -Force
+            }
+        }
+        foreach ($runtime in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            $dstRt = Join-Path $PublishFull $runtime
+            if (-not (Test-Path $dstRt)) {
+                Copy-Item -LiteralPath (Join-Path $RepoRoot "native\qpdf\$runtime") -Destination $dstRt -Force
+            }
+        }
     }
 }
 
-# Gera tambem o pacote compacto responsivo ZIP/PowerShell (0 dependencias externas, 100% offline)
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$CoreDll = Join-Path $RepoRoot "src\PDFStudio.Core\bin\Release\net10.0\PDFStudio.Core.dll"
-if (-not (Test-Path $CoreDll)) {
-    dotnet build (Join-Path $RepoRoot "src\PDFStudio.Core\PDFStudio.Core.csproj") -c Release -warnaserror | Out-Null
+Write-Host "Usando payload de: $PublishFull" -ForegroundColor DarkCyan
+
+# 2. Localizar compilador C# (.NET Framework 4.x pre-instalado no Windows)
+$FxDir = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
+$CscExe = Join-Path $FxDir "csc.exe"
+if (-not (Test-Path $CscExe)) {
+    throw "Compilador C# nao encontrado em $CscExe"
 }
 
-Write-Host "Gerador de pacote compacto concluido em: $OutFull (Tema=$Theme, Selo=$Badge)" -ForegroundColor Green
+$WpfDir = Join-Path $FxDir "WPF"
+$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pdfstudio-setup-build-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+
+try {
+    $SetupCsPath = Join-Path $TempDir "PDFStudioSetup.cs"
+    $SetupSource = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using SD = System.Drawing;
+using SD2D = System.Drawing.Drawing2D;
+using SDI = System.Drawing.Imaging;
+
+[assembly: AssemblyTitle("PDF Studio Local v2.0 - Instalador")]
+[assembly: AssemblyProduct("PDF Studio Local")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+
+namespace PDFStudioSetup
+{
+    public sealed class IconPreset
+    {
+        public string Key { get; private set; }
+        public string Name { get; private set; }
+        public string PrimaryHex { get; private set; }
+        public string AccentHex { get; private set; }
+        public string DefaultBadge { get; private set; }
+
+        public IconPreset(string key, string name, string primaryHex, string accentHex, string defaultBadge)
+        {
+            Key = key;
+            Name = name;
+            PrimaryHex = primaryHex;
+            AccentHex = accentHex;
+            DefaultBadge = defaultBadge;
+        }
+
+        public override string ToString()
+        {
+            return Name;
+        }
+    }
+
+    public sealed class IconOptions
+    {
+        public string ThemeKey;
+        public string BadgeText;
+        public bool ShowPen;
+        public string PrimaryHex;
+        public string AccentHex;
+
+        public IconOptions()
+        {
+            ThemeKey = "AcrobatCrimson";
+            BadgeText = "PDF";
+            ShowPen = true;
+            PrimaryHex = "#E1251B";
+            AccentHex = "#9E140E";
+        }
+    }
+
+    public static class IconFactory
+    {
+        public static readonly IconPreset[] Presets = new IconPreset[]
+        {
+            new IconPreset("AcrobatCrimson", "Acrobat Red", "#E1251B", "#9E140E", "PDF"),
+            new IconPreset("IndigoPro", "Indigo Studio", "#4F46E5", "#312E81", "PRO"),
+            new IconPreset("EmeraldLegal", "Emerald Juridico", "#0B875B", "#064E3B", "DOC"),
+            new IconPreset("ObsidianDark", "Obsidian Dark", "#1E1F22", "#1473E6", "PDF"),
+            new IconPreset("RoyalAmber", "Royal Gold", "#D97706", "#92400E", "VIP")
+        };
+
+        private static readonly int[] IcoSizes = new int[] { 16, 24, 32, 48, 64, 128, 256 };
+
+        public static IconPreset FindPreset(string key)
+        {
+            if (!string.IsNullOrEmpty(key))
+            {
+                for (int i = 0; i < Presets.Length; i++)
+                {
+                    if (string.Equals(Presets[i].Key, key, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(Presets[i].Name, key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Presets[i];
+                    }
+                }
+            }
+            return Presets[0];
+        }
+
+        public static string NormalizeBadge(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return "PDF";
+            }
+            string t = text.Trim().ToUpperInvariant();
+            return t.Length <= 4 ? t : t.Substring(0, 4);
+        }
+
+        public static SD.Color ParseHex(string hex, SD.Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(hex))
+            {
+                return fallback;
+            }
+            string raw = hex.Trim().TrimStart('#');
+            byte r, g, b;
+            if (raw.Length == 6 &&
+                byte.TryParse(raw.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) &&
+                byte.TryParse(raw.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g) &&
+                byte.TryParse(raw.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b))
+            {
+                return SD.Color.FromArgb(255, r, g, b);
+            }
+            return fallback;
+        }
+
+        public static byte[] RenderPngBytes(IconOptions opt, int size)
+        {
+            IconPreset preset = FindPreset(opt.ThemeKey);
+            SD.Color primary = ParseHex(opt.PrimaryHex, ParseHex(preset.PrimaryHex, SD.Color.FromArgb(0xE1, 0x25, 0x1B)));
+            SD.Color accent = ParseHex(opt.AccentHex, ParseHex(preset.AccentHex, SD.Color.FromArgb(0x9E, 0x14, 0x0E)));
+            string badge = NormalizeBadge(opt.BadgeText);
+
+            using (var bmp = new SD.Bitmap(size, size, SDI.PixelFormat.Format32bppArgb))
+            {
+                using (var g = SD.Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SD2D.SmoothingMode.AntiAlias;
+                    g.InterpolationMode = SD2D.InterpolationMode.HighQualityBicubic;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(SD.Color.Transparent);
+
+                    float margin = size * 0.055f;
+                    float cardW = size - margin * 2f;
+                    float radius = size * 0.22f;
+
+                    using (var cardPath = CreateRoundedRect(margin, margin, cardW, cardW, radius))
+                    {
+                        using (var bgBrush = new SD2D.LinearGradientBrush(
+                            new SD.PointF(0, margin),
+                            new SD.PointF(0, size - margin),
+                            primary,
+                            accent))
+                        {
+                            g.FillPath(bgBrush, cardPath);
+                        }
+                        using (var borderPen = new SD.Pen(SD.Color.FromArgb(210, accent), Math.Max(1f, size * 0.025f)))
+                        {
+                            g.DrawPath(borderPen, cardPath);
+                        }
+                    }
+
+                    // Folha clara dobrada
+                    float docL = size * 0.21f;
+                    float docT = size * 0.145f;
+                    float docR = size * 0.77f;
+                    float docB = size * 0.855f;
+                    float fold = size * 0.16f;
+
+                    SD.PointF[] docPts = new SD.PointF[]
+                    {
+                        new SD.PointF(docL, docT),
+                        new SD.PointF(docR - fold, docT),
+                        new SD.PointF(docR, docT + fold),
+                        new SD.PointF(docR, docB),
+                        new SD.PointF(docL, docB)
+                    };
+
+                    using (var docBrush = new SD.SolidBrush(SD.Color.FromArgb(250, 247, 240)))
+                    {
+                        g.FillPolygon(docBrush, docPts);
+                    }
+
+                    SD.PointF[] foldPts = new SD.PointF[]
+                    {
+                        new SD.PointF(docR - fold, docT),
+                        new SD.PointF(docR - fold, docT + fold),
+                        new SD.PointF(docR, docT + fold)
+                    };
+                    using (var foldBrush = new SD.SolidBrush(SD.Color.FromArgb(216, 210, 198)))
+                    {
+                        g.FillPolygon(foldBrush, foldPts);
+                    }
+
+                    if (size >= 24)
+                    {
+                        using (var linePen = new SD.Pen(SD.Color.FromArgb(182, 188, 198), Math.Max(1.2f, size * 0.035f)))
+                        {
+                            linePen.StartCap = SD2D.LineCap.Round;
+                            linePen.EndCap = SD2D.LineCap.Round;
+                            float lx = docL + size * 0.075f;
+                            g.DrawLine(linePen, lx, size * 0.295f, docR - fold - size * 0.03f, size * 0.295f);
+                            g.DrawLine(linePen, lx, size * 0.395f, docR - size * 0.085f, size * 0.395f);
+                            g.DrawLine(linePen, lx, size * 0.495f, docR - size * 0.14f, size * 0.495f);
+                        }
+                    }
+
+                    // Selo inferior
+                    float bx = size * 0.145f;
+                    float by = size * 0.59f;
+                    float bw = size * 0.71f;
+                    float bh = size * 0.23f;
+                    using (var badgePath = CreateRoundedRect(bx, by, bw, bh, size * 0.065f))
+                    {
+                        using (var badgeBrush = new SD.SolidBrush(accent))
+                        {
+                            g.FillPath(badgeBrush, badgePath);
+                        }
+                        using (var badgeBorder = new SD.Pen(SD.Color.FromArgb(200, 255, 255, 255), Math.Max(1f, size * 0.016f)))
+                        {
+                            g.DrawPath(badgeBorder, badgePath);
+                        }
+                    }
+
+                    float fontRatio = badge.Length <= 2 ? 0.165f : (badge.Length == 3 ? 0.135f : 0.11f);
+                    float fontSize = Math.Max(6.5f, size * fontRatio);
+                    using (var font = new SD.Font("Segoe UI", fontSize, SD.FontStyle.Bold, SD.GraphicsUnit.Pixel))
+                    using (var txtBrush = new SD.SolidBrush(SD.Color.White))
+                    using (var sf = new SD.StringFormat())
+                    {
+                        sf.Alignment = SD.StringAlignment.Center;
+                        sf.LineAlignment = SD.StringAlignment.Center;
+                        g.DrawString(badge, font, txtBrush, new SD.RectangleF(bx, by, bw, bh), sf);
+                    }
+
+                    // Caneta opcional
+                    if (opt.ShowPen && size >= 24)
+                    {
+                        SD2D.GraphicsState st = g.Save();
+                        g.TranslateTransform(size * 0.73f, size * 0.42f);
+                        g.RotateTransform(42f);
+
+                        float penW = Math.Max(3f, size * 0.092f);
+                        float penH = size * 0.33f;
+                        using (var barrelPath = CreateRoundedRect(-penW / 2f, -penH / 2f, penW, penH, penW * 0.3f))
+                        using (var barrelBrush = new SD.SolidBrush(SD.Color.FromArgb(30, 36, 46)))
+                        {
+                            g.FillPath(barrelBrush, barrelPath);
+                        }
+
+                        SD.PointF[] nibPts = new SD.PointF[]
+                        {
+                            new SD.PointF(-penW / 2f, penH / 2f),
+                            new SD.PointF(penW / 2f, penH / 2f),
+                            new SD.PointF(0f, penH / 2f + penW * 0.85f)
+                        };
+                        using (var nibBrush = new SD.SolidBrush(SD.Color.FromArgb(245, 184, 46)))
+                        {
+                            g.FillPolygon(nibBrush, nibPts);
+                        }
+                        g.Restore(st);
+                    }
+                }
+
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, SDI.ImageFormat.Png);
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        public static byte[] BuildIcoBytes(IconOptions opt)
+        {
+            var frames = new List<KeyValuePair<int, byte[]>>(IcoSizes.Length);
+            for (int i = 0; i < IcoSizes.Length; i++)
+            {
+                int sz = IcoSizes[i];
+                frames.Add(new KeyValuePair<int, byte[]>(sz, RenderPngBytes(opt, sz)));
+            }
+
+            int count = frames.Count;
+            int headerSize = 6 + (16 * count);
+            int total = headerSize;
+            for (int i = 0; i < count; i++)
+            {
+                total += frames[i].Value.Length;
+            }
+
+            byte[] buf = new byte[total];
+            using (var ms = new MemoryStream(buf))
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write((ushort)0);
+                bw.Write((ushort)1);
+                bw.Write((ushort)count);
+
+                int offset = headerSize;
+                for (int i = 0; i < count; i++)
+                {
+                    int sz = frames[i].Key;
+                    byte[] png = frames[i].Value;
+                    bw.Write((byte)(sz >= 256 ? 0 : sz));
+                    bw.Write((byte)(sz >= 256 ? 0 : sz));
+                    bw.Write((byte)0);
+                    bw.Write((byte)0);
+                    bw.Write((ushort)1);
+                    bw.Write((ushort)32);
+                    bw.Write((uint)png.Length);
+                    bw.Write((uint)offset);
+                    offset += png.Length;
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    bw.Write(frames[i].Value);
+                }
+            }
+            return buf;
+        }
+
+        public static void SaveIconFiles(string icoPath, string pngPath, IconOptions opt)
+        {
+            string icoDir = Path.GetDirectoryName(Path.GetFullPath(icoPath));
+            if (!string.IsNullOrEmpty(icoDir))
+            {
+                Directory.CreateDirectory(icoDir);
+            }
+            File.WriteAllBytes(icoPath, BuildIcoBytes(opt));
+
+            if (!string.IsNullOrEmpty(pngPath))
+            {
+                string pngDir = Path.GetDirectoryName(Path.GetFullPath(pngPath));
+                if (!string.IsNullOrEmpty(pngDir))
+                {
+                    Directory.CreateDirectory(pngDir);
+                }
+                File.WriteAllBytes(pngPath, RenderPngBytes(opt, 512));
+            }
+        }
+
+        private static SD2D.GraphicsPath CreateRoundedRect(float x, float y, float w, float h, float r)
+        {
+            var path = new SD2D.GraphicsPath();
+            float d = r * 2f;
+            if (d > w) d = w;
+            if (d > h) d = h;
+            if (d <= 0.5f)
+            {
+                path.AddRectangle(new SD.RectangleF(x, y, w, h));
+                return path;
+            }
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + w - d, y, d, d, 270, 90);
+            path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+            path.AddArc(x, y + h - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    public sealed class InstallResult
+    {
+        public bool Success;
+        public string Summary;
+        public string ExecutablePath;
+        public string IconPath;
+        public int FileCount;
+        public long TotalBytes;
+    }
+
+    public static class InstallEngine
+    {
+        public const string EmbeddedResourceName = "PDFStudioSetup.payload.zip";
+        public const string ManifestFileName = "install-manifest.json";
+
+        public static string GetDefaultTargetDir()
+        {
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localApp, "Programs", "PDFStudioLocal");
+        }
+
+        public static bool HasEmbeddedPayload()
+        {
+            return Assembly.GetExecutingAssembly().GetManifestResourceInfo(EmbeddedResourceName) != null;
+        }
+
+        public static string ResolveExternalSource()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] zipCandidates = new string[]
+            {
+                Path.Combine(baseDir, "PDFStudioLocal-Setup-Compact.zip"),
+                Path.Combine(baseDir, "payload.zip")
+            };
+            for (int i = 0; i < zipCandidates.Length; i++)
+            {
+                if (File.Exists(zipCandidates[i])) return zipCandidates[i];
+            }
+
+            string[] dirCandidates = new string[]
+            {
+                Path.Combine(baseDir, "app"),
+                Path.Combine(baseDir, "publish"),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "publish")),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "..", "artifacts", "publish")),
+                Path.GetFullPath(Path.Combine(baseDir, "PDFStudioLocal", "artifacts", "publish"))
+            };
+            for (int i = 0; i < dirCandidates.Length; i++)
+            {
+                if (Directory.Exists(dirCandidates[i]) &&
+                    File.Exists(Path.Combine(dirCandidates[i], "PDFStudio.App.exe")))
+                {
+                    return dirCandidates[i];
+                }
+            }
+            return null;
+        }
+
+        public static InstallResult Install(
+            string targetDir,
+            string explicitSource,
+            IconOptions iconOpt,
+            bool desktopShortcut,
+            bool startMenuShortcut,
+            Action<int, string> onProgress,
+            CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(targetDir))
+            {
+                throw new InvalidOperationException("Informe uma pasta de destino valida.");
+            }
+
+            string destRoot = Path.GetFullPath(targetDir.Trim());
+            Directory.CreateDirectory(destRoot);
+            Stopwatch sw = Stopwatch.StartNew();
+
+            var manifestEntries = new List<string>();
+            long totalBytes = 0;
+            int fileCount = 0;
+
+            Stream embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedResourceName);
+            if (string.IsNullOrWhiteSpace(explicitSource) && embedded != null)
+            {
+                using (embedded)
+                using (var archive = new ZipArchive(embedded, ZipArchiveMode.Read))
+                {
+                    var fileEntries = new List<ZipArchiveEntry>();
+                    for (int i = 0; i < archive.Entries.Count; i++)
+                    {
+                        ZipArchiveEntry e = archive.Entries[i];
+                        if (!string.IsNullOrEmpty(e.Name))
+                        {
+                            fileEntries.Add(e);
+                        }
+                    }
+
+                    int total = Math.Max(1, fileEntries.Count);
+                    byte[] buffer = new byte[65536];
+                    for (int i = 0; i < fileEntries.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        ZipArchiveEntry entry = fileEntries[i];
+                        string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        if (rel.StartsWith("app" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        {
+                            rel = rel.Substring(4);
+                        }
+                        if (string.IsNullOrWhiteSpace(rel)) continue;
+
+                        string outPath = Path.GetFullPath(Path.Combine(destRoot, rel));
+                        if (!outPath.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase)) continue;
+
+                        string outDir = Path.GetDirectoryName(outPath);
+                        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+                        long copied = 0;
+                        string sha;
+                        using (var hasher = SHA256.Create())
+                        using (Stream src = entry.Open())
+                        using (var dst = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                        {
+                            int read;
+                            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                hasher.TransformBlock(buffer, 0, read, null, 0);
+                                dst.Write(buffer, 0, read);
+                                copied += read;
+                            }
+                            hasher.TransformFinalBlock(new byte[0], 0, 0);
+                            sha = BitConverter.ToString(hasher.Hash).Replace("-", string.Empty);
+                        }
+
+                        totalBytes += copied;
+                        fileCount++;
+                        manifestEntries.Add(FormatManifestEntry(rel.Replace('\\', '/'), copied, sha));
+
+                        if (onProgress != null && ((i % 4 == 0) || i == fileEntries.Count - 1))
+                        {
+                            int pct = 5 + (int)Math.Round(((i + 1) * 80.0) / total);
+                            onProgress(Math.Min(85, pct), string.Format("Extraindo ({0}/{1}): {2}", i + 1, total, Path.GetFileName(rel)));
+                        }
+                    }
+                }
+            }
+            else
+            {
+                string source = !string.IsNullOrWhiteSpace(explicitSource) ? explicitSource : ResolveExternalSource();
+                if (string.IsNullOrEmpty(source))
+                {
+                    throw new InvalidOperationException("Nenhuma origem de instalacao encontrada (payload embutido ou pasta local).");
+                }
+
+                if (File.Exists(source) && string.Equals(Path.GetExtension(source), ".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    using (var fs = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (var archive = new ZipArchive(fs, ZipArchiveMode.Read))
+                    {
+                        var fileEntries = new List<ZipArchiveEntry>();
+                        for (int i = 0; i < archive.Entries.Count; i++)
+                        {
+                            if (!string.IsNullOrEmpty(archive.Entries[i].Name)) fileEntries.Add(archive.Entries[i]);
+                        }
+                        int total = Math.Max(1, fileEntries.Count);
+                        byte[] buffer = new byte[65536];
+                        for (int i = 0; i < fileEntries.Count; i++)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            ZipArchiveEntry entry = fileEntries[i];
+                            string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                            if (rel.StartsWith("app" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) rel = rel.Substring(4);
+                            string outPath = Path.GetFullPath(Path.Combine(destRoot, rel));
+                            if (!outPath.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                            string outDir = Path.GetDirectoryName(outPath);
+                            if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+                            long copied = 0;
+                            string sha;
+                            using (var hasher = SHA256.Create())
+                            using (Stream src = entry.Open())
+                            using (var dst = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                            {
+                                int read;
+                                while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                                {
+                                    token.ThrowIfCancellationRequested();
+                                    hasher.TransformBlock(buffer, 0, read, null, 0);
+                                    dst.Write(buffer, 0, read);
+                                    copied += read;
+                                }
+                                hasher.TransformFinalBlock(new byte[0], 0, 0);
+                                sha = BitConverter.ToString(hasher.Hash).Replace("-", string.Empty);
+                            }
+                            totalBytes += copied;
+                            fileCount++;
+                            manifestEntries.Add(FormatManifestEntry(rel.Replace('\\', '/'), copied, sha));
+                            if (onProgress != null && ((i % 4 == 0) || i == fileEntries.Count - 1))
+                            {
+                                int pct = 5 + (int)Math.Round(((i + 1) * 80.0) / total);
+                                onProgress(Math.Min(85, pct), string.Format("Extraindo ({0}/{1}): {2}", i + 1, total, Path.GetFileName(rel)));
+                            }
+                        }
+                    }
+                }
+                else if (Directory.Exists(source))
+                {
+                    string srcRoot = Path.GetFullPath(source);
+                    if (string.Equals(srcRoot.TrimEnd('\\', '/'), destRoot.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException("Destino nao pode ser igual a pasta de origem.");
+                    }
+                    string[] files = Directory.GetFiles(srcRoot, "*", SearchOption.AllDirectories);
+                    var filtered = new List<string>();
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        string ext = Path.GetExtension(files[i]);
+                        if (!string.Equals(ext, ".pdb", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(ext, ".lib", StringComparison.OrdinalIgnoreCase))
+                        {
+                            filtered.Add(files[i]);
+                        }
+                    }
+
+                    int total = Math.Max(1, filtered.Count);
+                    byte[] buffer = new byte[65536];
+                    for (int i = 0; i < filtered.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string srcFile = filtered[i];
+                        string rel = srcFile.Substring(srcRoot.Length).TrimStart('\\', '/');
+                        string outPath = Path.Combine(destRoot, rel);
+                        string outDir = Path.GetDirectoryName(outPath);
+                        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+                        long copied = 0;
+                        string sha;
+                        using (var hasher = SHA256.Create())
+                        using (var src = new FileStream(srcFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536))
+                        using (var dst = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                        {
+                            int read;
+                            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                hasher.TransformBlock(buffer, 0, read, null, 0);
+                                dst.Write(buffer, 0, read);
+                                copied += read;
+                            }
+                            hasher.TransformFinalBlock(new byte[0], 0, 0);
+                            sha = BitConverter.ToString(hasher.Hash).Replace("-", string.Empty);
+                        }
+                        totalBytes += copied;
+                        fileCount++;
+                        manifestEntries.Add(FormatManifestEntry(rel.Replace('\\', '/'), copied, sha));
+                        if (onProgress != null && ((i % 4 == 0) || i == filtered.Count - 1))
+                        {
+                            int pct = 5 + (int)Math.Round(((i + 1) * 80.0) / total);
+                            onProgress(Math.Min(85, pct), string.Format("Copiando ({0}/{1}): {2}", i + 1, total, Path.GetFileName(rel)));
+                        }
+                    }
+                }
+                else
+                {
+                    throw new DirectoryNotFoundException("Origem de instalacao nao encontrada: " + source);
+                }
+            }
+
+            token.ThrowIfCancellationRequested();
+            if (onProgress != null) onProgress(88, "Gerando icone multi-resolucao personalizado...");
+            string icoPath = Path.Combine(destRoot, "appicon.ico");
+            string pngPath = Path.Combine(destRoot, "appicon.png");
+            IconFactory.SaveIconFiles(icoPath, pngPath, iconOpt);
+
+            if (onProgress != null) onProgress(94, "Gravando manifesto SHA-256 local...");
+            string manifestPath = Path.Combine(destRoot, ManifestFileName);
+            IconPreset preset = IconFactory.FindPreset(iconOpt.ThemeKey);
+            string badge = IconFactory.NormalizeBadge(iconOpt.BadgeText);
+            var json = new StringBuilder();
+            json.AppendLine("{");
+            json.AppendLine("  \"AppName\": \"PDF Studio Local\",");
+            json.AppendLine("  \"Version\": \"2.0.0\",");
+            json.AppendFormat("  \"InstalledAtUtc\": \"{0}\",\r\n", DateTimeOffset.UtcNow.ToString("O"));
+            json.AppendFormat("  \"ThemeName\": \"{0}\",\r\n", EscapeJson(preset.Name));
+            json.AppendFormat("  \"BadgeText\": \"{0}\",\r\n", EscapeJson(badge));
+            json.AppendLine("  \"Files\": [");
+            for (int i = 0; i < manifestEntries.Count; i++)
+            {
+                json.Append("    ");
+                json.Append(manifestEntries[i]);
+                json.AppendLine(i < manifestEntries.Count - 1 ? "," : string.Empty);
+            }
+            json.AppendLine("  ]");
+            json.AppendLine("}");
+            File.WriteAllText(manifestPath, json.ToString(), new UTF8Encoding(false));
+
+            string exePath = Path.Combine(destRoot, "PDFStudio.App.exe");
+            if (desktopShortcut || startMenuShortcut)
+            {
+                if (onProgress != null) onProgress(97, "Criando atalhos com icone personalizado...");
+                CreateShortcuts(exePath, icoPath, destRoot, desktopShortcut, startMenuShortcut);
+            }
+
+            sw.Stop();
+            double mb = totalBytes / (1024.0 * 1024.0);
+            double mbPerSec = sw.Elapsed.TotalSeconds > 0.01 ? (mb / sw.Elapsed.TotalSeconds) : mb;
+            string summary = string.Format(
+                "Instalado em {0} ({1} arquivos, {2:0.##} MB em {3:0.00}s, {4:0.0} MB/s).",
+                destRoot, fileCount, mb, sw.Elapsed.TotalSeconds, mbPerSec);
+            if (onProgress != null) onProgress(100, summary);
+
+            var res = new InstallResult();
+            res.Success = true;
+            res.Summary = summary;
+            res.ExecutablePath = exePath;
+            res.IconPath = icoPath;
+            res.FileCount = fileCount;
+            res.TotalBytes = totalBytes;
+            return res;
+        }
+
+        public static bool Uninstall(string targetDir, Action<int, string> onProgress)
+        {
+            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
+            {
+                return false;
+            }
+
+            string destRoot = Path.GetFullPath(targetDir.Trim());
+            string manifestPath = Path.Combine(destRoot, ManifestFileName);
+            if (File.Exists(manifestPath))
+            {
+                string json = File.ReadAllText(manifestPath, Encoding.UTF8);
+                MatchCollection matches = Regex.Matches(json, "\"RelativePath\"\\s*:\\s*\"([^\"]+)\"");
+                int total = Math.Max(1, matches.Count);
+                for (int i = 0; i < matches.Count; i++)
+                {
+                    string rel = UnescapeJson(matches[i].Groups[1].Value).Replace('/', Path.DirectorySeparatorChar);
+                    string candidate = Path.GetFullPath(Path.Combine(destRoot, rel));
+                    if (candidate.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                    {
+                        try { File.Delete(candidate); } catch { }
+                    }
+                    if (onProgress != null && ((i % 10 == 0) || i == matches.Count - 1))
+                    {
+                        onProgress((int)Math.Round(((i + 1) * 90.0) / total), string.Format("Removendo ({0}/{1})...", i + 1, total));
+                    }
+                }
+            }
+
+            string[] extras = new string[]
+            {
+                Path.Combine(destRoot, "appicon.ico"),
+                Path.Combine(destRoot, "appicon.png"),
+                manifestPath
+            };
+            for (int i = 0; i < extras.Length; i++)
+            {
+                try { if (File.Exists(extras[i])) File.Delete(extras[i]); } catch { }
+            }
+
+            RemoveShortcuts();
+            RemoveEmptyDirs(destRoot);
+            try
+            {
+                if (Directory.Exists(destRoot) && Directory.GetFileSystemEntries(destRoot).Length == 0)
+                {
+                    Directory.Delete(destRoot, false);
+                }
+            }
+            catch { }
+
+            if (onProgress != null) onProgress(100, "Desinstalacao concluida. Documentos do usuario foram preservados.");
+            return true;
+        }
+
+        private static string FormatManifestEntry(string relPath, long size, string sha)
+        {
+            return string.Format(
+                "{{ \"RelativePath\": \"{0}\", \"SizeBytes\": {1}, \"Sha256\": \"{2}\" }}",
+                EscapeJson(relPath), size, sha);
+        }
+
+        private static string EscapeJson(string s)
+        {
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+
+        private static string UnescapeJson(string s)
+        {
+            return s.Replace("\\\"", "\"").Replace("\\\\", "\\");
+        }
+
+        private static void CreateShortcuts(string exePath, string icoPath, string workDir, bool desktop, bool startMenu)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                if (t == null) return;
+                object shell = Activator.CreateInstance(t);
+                try
+                {
+                    if (desktop)
+                    {
+                        string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                        if (!string.IsNullOrEmpty(desk) && Directory.Exists(desk))
+                        {
+                            WriteShortcut(t, shell, Path.Combine(desk, "PDF Studio Local.lnk"), exePath, icoPath, workDir);
+                        }
+                    }
+                    if (startMenu)
+                    {
+                        string sm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "PDF Studio Local");
+                        Directory.CreateDirectory(sm);
+                        WriteShortcut(t, shell, Path.Combine(sm, "PDF Studio Local.lnk"), exePath, icoPath, workDir);
+                    }
+                }
+                finally
+                {
+                    if (System.Runtime.InteropServices.Marshal.IsComObject(shell))
+                    {
+                        System.Runtime.InteropServices.Marshal.ReleaseComObject(shell);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void WriteShortcut(Type shellType, object shell, string lnkPath, string exePath, string icoPath, string workDir)
+        {
+            object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
+            Type scType = sc.GetType();
+            scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exePath });
+            scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { workDir });
+            scType.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "PDF Studio Local - Editor PDF Privado" });
+            if (File.Exists(icoPath))
+            {
+                scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { icoPath + ",0" });
+            }
+            scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+        }
+
+        private static void RemoveShortcuts()
+        {
+            try
+            {
+                string desk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "PDF Studio Local.lnk");
+                if (File.Exists(desk)) File.Delete(desk);
+                string sm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "PDF Studio Local");
+                if (Directory.Exists(sm)) Directory.Delete(sm, true);
+            }
+            catch { }
+        }
+
+        private static void RemoveEmptyDirs(string root)
+        {
+            try
+            {
+                string[] dirs = Directory.GetDirectories(root, "*", SearchOption.AllDirectories);
+                Array.Sort(dirs, delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    if (Directory.Exists(dirs[i]) && Directory.GetFileSystemEntries(dirs[i]).Length == 0)
+                    {
+                        Directory.Delete(dirs[i], false);
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
+    public sealed class SetupWindow : Window
+    {
+        private readonly ComboBox _cmbTheme;
+        private readonly TextBox _txtBadge;
+        private readonly TextBox _txtPrimaryHex;
+        private readonly TextBox _txtAccentHex;
+        private readonly CheckBox _chkPen;
+        private readonly System.Windows.Controls.Image _imgPreview;
+        private readonly Border _headerBadgeBorder;
+        private readonly TextBlock _headerBadgeText;
+        private readonly TextBox _txtTarget;
+        private readonly CheckBox _chkDesktop;
+        private readonly CheckBox _chkStartMenu;
+        private readonly ProgressBar _progressBar;
+        private readonly TextBlock _lblStatus;
+        private readonly Button _btnInstall;
+        private readonly Button _btnCancel;
+        private readonly Button _btnUninstall;
+        private readonly Button _btnLaunch;
+
+        private CancellationTokenSource _cts;
+        private string _lastInstalledExe;
+        private bool _updatingInputs;
+
+        public SetupWindow(IconOptions initialOpt, string initialTarget)
+        {
+            Title = "PDF Studio Local v2.0 — Instalador e Ícone Personalizável";
+            Width = 610;
+            Height = 540;
+            ResizeMode = ResizeMode.CanMinimize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF6));
+
+            var root = new DockPanel();
+
+            // Cabecalho Adobe Acrobat Pro DC
+            var header = new Border();
+            header.Background = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x2C));
+            header.Padding = new Thickness(18, 14, 18, 14);
+            DockPanel.SetDock(header, Dock.Top);
+
+            var headerStack = new StackPanel();
+            headerStack.Orientation = Orientation.Horizontal;
+
+            _headerBadgeBorder = new Border();
+            _headerBadgeBorder.Background = new SolidColorBrush(Color.FromRgb(0xE1, 0x25, 0x1B));
+            _headerBadgeBorder.CornerRadius = new CornerRadius(5);
+            _headerBadgeBorder.Padding = new Thickness(10, 5, 10, 5);
+            _headerBadgeBorder.Margin = new Thickness(0, 0, 12, 0);
+            _headerBadgeBorder.VerticalAlignment = VerticalAlignment.Center;
+
+            _headerBadgeText = new TextBlock();
+            _headerBadgeText.Text = initialOpt.BadgeText;
+            _headerBadgeText.Foreground = Brushes.White;
+            _headerBadgeText.FontWeight = FontWeights.ExtraBold;
+            _headerBadgeText.FontSize = 15;
+            _headerBadgeBorder.Child = _headerBadgeText;
+            headerStack.Children.Add(_headerBadgeBorder);
+
+            var titleStack = new StackPanel();
+            var lblTitle = new TextBlock();
+            lblTitle.Text = "PDF Studio Local v2.0 — Setup";
+            lblTitle.Foreground = Brushes.White;
+            lblTitle.FontSize = 17;
+            lblTitle.FontWeight = FontWeights.Bold;
+            var lblSub = new TextBlock();
+            lblSub.Text = InstallEngine.HasEmbeddedPayload()
+                ? "Pacote Completo Offline • Sem Admin (UAC) • Ícone Personalizável"
+                : "Instalador Mini Offline • Usa Build Local/Compacta • Ícone Personalizável";
+            lblSub.Foreground = new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xD0));
+            lblSub.FontSize = 11.5;
+            titleStack.Children.Add(lblTitle);
+            titleStack.Children.Add(lblSub);
+            headerStack.Children.Add(titleStack);
+            header.Child = headerStack;
+            root.Children.Add(header);
+
+            // Rodape com barra de progresso e acoes
+            var footer = new Border();
+            footer.Background = Brushes.White;
+            footer.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDA, 0xDA, 0xE0));
+            footer.BorderThickness = new Thickness(0, 1, 0, 0);
+            footer.Padding = new Thickness(18, 12, 18, 14);
+            DockPanel.SetDock(footer, Dock.Bottom);
+
+            var footerStack = new StackPanel();
+            _progressBar = new ProgressBar();
+            _progressBar.Minimum = 0;
+            _progressBar.Maximum = 100;
+            _progressBar.Height = 14;
+            _progressBar.Value = 0;
+            footerStack.Children.Add(_progressBar);
+
+            _lblStatus = new TextBlock();
+            _lblStatus.Text = "Pronto para personalizar o ícone e instalar localmente.";
+            _lblStatus.FontSize = 11.5;
+            _lblStatus.Margin = new Thickness(0, 6, 0, 10);
+            _lblStatus.TextTrimming = TextTrimming.CharacterEllipsis;
+            footerStack.Children.Add(_lblStatus);
+
+            var btnRow = new DockPanel();
+            var leftBtns = new StackPanel();
+            leftBtns.Orientation = Orientation.Horizontal;
+            DockPanel.SetDock(leftBtns, Dock.Left);
+
+            _btnUninstall = new Button();
+            _btnUninstall.Content = "Desinstalar";
+            _btnUninstall.Padding = new Thickness(12, 7, 12, 7);
+            _btnUninstall.Margin = new Thickness(0, 0, 8, 0);
+            _btnUninstall.Click += OnUninstallClick;
+            leftBtns.Children.Add(_btnUninstall);
+
+            _btnCancel = new Button();
+            _btnCancel.Content = "Cancelar";
+            _btnCancel.Padding = new Thickness(12, 7, 12, 7);
+            _btnCancel.IsEnabled = false;
+            _btnCancel.Click += OnCancelClick;
+            leftBtns.Children.Add(_btnCancel);
+            btnRow.Children.Add(leftBtns);
+
+            var rightBtns = new StackPanel();
+            rightBtns.Orientation = Orientation.Horizontal;
+            rightBtns.HorizontalAlignment = HorizontalAlignment.Right;
+
+            _btnLaunch = new Button();
+            _btnLaunch.Content = "▶ Abrir App";
+            _btnLaunch.Padding = new Thickness(14, 7, 14, 7);
+            _btnLaunch.Margin = new Thickness(0, 0, 8, 0);
+            _btnLaunch.IsEnabled = false;
+            _btnLaunch.Click += OnLaunchClick;
+            rightBtns.Children.Add(_btnLaunch);
+
+            _btnInstall = new Button();
+            _btnInstall.Content = "⚡ Instalar Agora";
+            _btnInstall.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x73, 0xE6));
+            _btnInstall.Foreground = Brushes.White;
+            _btnInstall.BorderThickness = new Thickness(0);
+            _btnInstall.FontWeight = FontWeights.Bold;
+            _btnInstall.Padding = new Thickness(18, 8, 18, 8);
+            _btnInstall.Click += OnInstallClick;
+            rightBtns.Children.Add(_btnInstall);
+            btnRow.Children.Add(rightBtns);
+            footerStack.Children.Add(btnRow);
+            footer.Child = footerStack;
+            root.Children.Add(footer);
+
+            // Corpo principal
+            var body = new StackPanel();
+            body.Margin = new Thickness(18, 14, 18, 14);
+
+            // Card 1: Estudio de Icone Personalizavel
+            var iconCard = new Border();
+            iconCard.Background = Brushes.White;
+            iconCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDC, 0xDC, 0xE2));
+            iconCard.BorderThickness = new Thickness(1);
+            iconCard.CornerRadius = new CornerRadius(6);
+            iconCard.Padding = new Thickness(14);
+            iconCard.Margin = new Thickness(0, 0, 0, 12);
+
+            var iconGrid = new Grid();
+            var col0 = new ColumnDefinition();
+            col0.Width = new GridLength(120);
+            var col1 = new ColumnDefinition();
+            col1.Width = new GridLength(1, GridUnitType.Star);
+            iconGrid.ColumnDefinitions.Add(col0);
+            iconGrid.ColumnDefinitions.Add(col1);
+
+            var previewPanel = new StackPanel();
+            previewPanel.VerticalAlignment = VerticalAlignment.Center;
+            _imgPreview = new System.Windows.Controls.Image();
+            _imgPreview.Width = 96;
+            _imgPreview.Height = 96;
+            previewPanel.Children.Add(_imgPreview);
+            var btnExportIcon = new Button();
+            btnExportIcon.Content = "Salvar .ICO...";
+            btnExportIcon.Margin = new Thickness(0, 8, 0, 0);
+            btnExportIcon.Padding = new Thickness(8, 4, 8, 4);
+            btnExportIcon.FontSize = 11;
+            btnExportIcon.Click += OnExportIconClick;
+            previewPanel.Children.Add(btnExportIcon);
+            Grid.SetColumn(previewPanel, 0);
+            iconGrid.Children.Add(previewPanel);
+
+            var iconControls = new StackPanel();
+            iconControls.Margin = new Thickness(12, 0, 0, 0);
+            var iconHeader = new TextBlock();
+            iconHeader.Text = "ÍCONE PERSONALIZÁVEL DO APLICATIVO E ATALHOS";
+            iconHeader.FontWeight = FontWeights.Bold;
+            iconHeader.FontSize = 11;
+            iconHeader.Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x62));
+            iconHeader.Margin = new Thickness(0, 0, 0, 8);
+            iconControls.Children.Add(iconHeader);
+
+            var row1 = new WrapPanel();
+            row1.Margin = new Thickness(0, 0, 0, 8);
+            row1.Children.Add(MakeLabel("Tema:"));
+            _cmbTheme = new ComboBox();
+            _cmbTheme.Width = 155;
+            _cmbTheme.Margin = new Thickness(4, 0, 12, 0);
+            for (int i = 0; i < IconFactory.Presets.Length; i++)
+            {
+                _cmbTheme.Items.Add(IconFactory.Presets[i]);
+            }
+            _cmbTheme.SelectedItem = IconFactory.FindPreset(initialOpt.ThemeKey);
+            _cmbTheme.SelectionChanged += OnThemeChanged;
+            row1.Children.Add(_cmbTheme);
+
+            row1.Children.Add(MakeLabel("Selo (1-4):"));
+            _txtBadge = new TextBox();
+            _txtBadge.Width = 64;
+            _txtBadge.MaxLength = 4;
+            _txtBadge.Text = initialOpt.BadgeText;
+            _txtBadge.Padding = new Thickness(5, 3, 5, 3);
+            _txtBadge.Margin = new Thickness(4, 0, 0, 0);
+            _txtBadge.TextChanged += OnBadgeOrColorChanged;
+            row1.Children.Add(_txtBadge);
+            iconControls.Children.Add(row1);
+
+            var row2 = new WrapPanel();
+            row2.Margin = new Thickness(0, 0, 0, 6);
+            row2.Children.Add(MakeLabel("Cor Primária:"));
+            _txtPrimaryHex = new TextBox();
+            _txtPrimaryHex.Width = 76;
+            _txtPrimaryHex.Text = initialOpt.PrimaryHex;
+            _txtPrimaryHex.Padding = new Thickness(5, 3, 5, 3);
+            _txtPrimaryHex.Margin = new Thickness(4, 0, 10, 0);
+            _txtPrimaryHex.TextChanged += OnBadgeOrColorChanged;
+            row2.Children.Add(_txtPrimaryHex);
+
+            row2.Children.Add(MakeLabel("Destaque:"));
+            _txtAccentHex = new TextBox();
+            _txtAccentHex.Width = 76;
+            _txtAccentHex.Text = initialOpt.AccentHex;
+            _txtAccentHex.Padding = new Thickness(5, 3, 5, 3);
+            _txtAccentHex.Margin = new Thickness(4, 0, 0, 0);
+            _txtAccentHex.TextChanged += OnBadgeOrColorChanged;
+            row2.Children.Add(_txtAccentHex);
+            iconControls.Children.Add(row2);
+
+            _chkPen = new CheckBox();
+            _chkPen.Content = "Incluir caneta de edição no ícone";
+            _chkPen.IsChecked = initialOpt.ShowPen;
+            _chkPen.Checked += OnPenChanged;
+            _chkPen.Unchecked += OnPenChanged;
+            iconControls.Children.Add(_chkPen);
+
+            Grid.SetColumn(iconControls, 1);
+            iconGrid.Children.Add(iconControls);
+            iconCard.Child = iconGrid;
+            body.Children.Add(iconCard);
+
+            // Card 2: Destino e Atalhos
+            var destCard = new Border();
+            destCard.Background = Brushes.White;
+            destCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDC, 0xDC, 0xE2));
+            destCard.BorderThickness = new Thickness(1);
+            destCard.CornerRadius = new CornerRadius(6);
+            destCard.Padding = new Thickness(14);
+
+            var destStack = new StackPanel();
+            var destHeader = new TextBlock();
+            destHeader.Text = "DESTINO DA INSTALAÇÃO LOCAL (SEM PRIVILÉGIOS DE ADMINISTRADOR)";
+            destHeader.FontWeight = FontWeights.Bold;
+            destHeader.FontSize = 11;
+            destHeader.Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x62));
+            destHeader.Margin = new Thickness(0, 0, 0, 8);
+            destStack.Children.Add(destHeader);
+
+            var destRow = new DockPanel();
+            var btnBrowse = new Button();
+            btnBrowse.Content = "Procurar...";
+            btnBrowse.Padding = new Thickness(10, 4, 10, 4);
+            btnBrowse.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(btnBrowse, Dock.Right);
+            btnBrowse.Click += OnBrowseTargetClick;
+            destRow.Children.Add(btnBrowse);
+
+            _txtTarget = new TextBox();
+            _txtTarget.Text = initialTarget;
+            _txtTarget.Padding = new Thickness(6, 4, 6, 4);
+            destRow.Children.Add(_txtTarget);
+            destStack.Children.Add(destRow);
+
+            var scPanel = new StackPanel();
+            scPanel.Orientation = Orientation.Horizontal;
+            scPanel.Margin = new Thickness(0, 10, 0, 0);
+            _chkDesktop = new CheckBox();
+            _chkDesktop.Content = "Atalho na Área de Trabalho (com ícone personalizado)";
+            _chkDesktop.IsChecked = true;
+            _chkDesktop.Margin = new Thickness(0, 0, 16, 0);
+            _chkStartMenu = new CheckBox();
+            _chkStartMenu.Content = "Menu Iniciar";
+            _chkStartMenu.IsChecked = true;
+            scPanel.Children.Add(_chkDesktop);
+            scPanel.Children.Add(_chkStartMenu);
+            destStack.Children.Add(scPanel);
+
+            destCard.Child = destStack;
+            body.Children.Add(destCard);
+
+            root.Children.Add(body);
+            Content = root;
+
+            RefreshIconPreview();
+        }
+
+        private static TextBlock MakeLabel(string text)
+        {
+            var tb = new TextBlock();
+            tb.Text = text;
+            tb.VerticalAlignment = VerticalAlignment.Center;
+            tb.FontSize = 12;
+            return tb;
+        }
+
+        private IconOptions ReadOptions()
+        {
+            IconPreset p = _cmbTheme.SelectedItem as IconPreset;
+            var opt = new IconOptions();
+            opt.ThemeKey = p != null ? p.Key : "AcrobatCrimson";
+            opt.BadgeText = IconFactory.NormalizeBadge(_txtBadge.Text);
+            opt.PrimaryHex = _txtPrimaryHex.Text;
+            opt.AccentHex = _txtAccentHex.Text;
+            opt.ShowPen = _chkPen.IsChecked == true;
+            return opt;
+        }
+
+        private void RefreshIconPreview()
+        {
+            try
+            {
+                IconOptions opt = ReadOptions();
+                byte[] png = IconFactory.RenderPngBytes(opt, 256);
+                using (var ms = new MemoryStream(png))
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    _imgPreview.Source = bmp;
+                    Icon = bmp;
+                }
+
+                SD.Color prim = IconFactory.ParseHex(opt.PrimaryHex, SD.Color.FromArgb(0xE1, 0x25, 0x1B));
+                _headerBadgeBorder.Background = new SolidColorBrush(Color.FromRgb(prim.R, prim.G, prim.B));
+                _headerBadgeText.Text = IconFactory.NormalizeBadge(opt.BadgeText);
+            }
+            catch { }
+        }
+
+        private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
+        {
+            IconPreset p = _cmbTheme.SelectedItem as IconPreset;
+            if (p == null) return;
+            _updatingInputs = true;
+            _txtBadge.Text = p.DefaultBadge;
+            _txtPrimaryHex.Text = p.PrimaryHex;
+            _txtAccentHex.Text = p.AccentHex;
+            _updatingInputs = false;
+            RefreshIconPreview();
+        }
+
+        private void OnBadgeOrColorChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!_updatingInputs) RefreshIconPreview();
+        }
+
+        private void OnPenChanged(object sender, RoutedEventArgs e)
+        {
+            RefreshIconPreview();
+        }
+
+        private void OnBrowseTargetClick(object sender, RoutedEventArgs e)
+        {
+            var dlg = new SaveFileDialog();
+            dlg.Title = "Escolha a pasta de destino para instalação";
+            dlg.FileName = "PDFStudioLocal";
+            dlg.CheckFileExists = false;
+            dlg.CheckPathExists = true;
+            dlg.ValidateNames = false;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(_txtTarget.Text))
+                {
+                    string parent = Path.GetDirectoryName(_txtTarget.Text.Trim());
+                    if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                    {
+                        dlg.InitialDirectory = parent;
+                    }
+                }
+            }
+            catch { }
+            if (dlg.ShowDialog() == true)
+            {
+                string dir = Path.GetDirectoryName(dlg.FileName);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    _txtTarget.Text = Path.Combine(dir, "PDFStudioLocal");
+                }
+            }
+        }
+
+        private void OnExportIconClick(object sender, RoutedEventArgs e)
+        {
+            var dlg = new SaveFileDialog();
+            dlg.Title = "Exportar Ícone Personalizado (.ICO)";
+            dlg.Filter = "Ícone Windows (*.ico)|*.ico";
+            dlg.FileName = "pdfstudio-custom.ico";
+            if (dlg.ShowDialog() == true)
+            {
+                IconOptions opt = ReadOptions();
+                string icoPath = dlg.FileName;
+                string pngPath = Path.ChangeExtension(icoPath, ".png");
+                IconFactory.SaveIconFiles(icoPath, pngPath, opt);
+                _lblStatus.Text = "Ícone salvo em " + icoPath;
+            }
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _btnInstall.IsEnabled = !busy;
+            _btnUninstall.IsEnabled = !busy;
+            _btnCancel.IsEnabled = busy;
+            _cmbTheme.IsEnabled = !busy;
+            _txtBadge.IsEnabled = !busy;
+            _txtTarget.IsEnabled = !busy;
+        }
+
+        private void OnInstallClick(object sender, RoutedEventArgs e)
+        {
+            string target = _txtTarget.Text;
+            IconOptions opt = ReadOptions();
+            bool desk = _chkDesktop.IsChecked == true;
+            bool menu = _chkStartMenu.IsChecked == true;
+
+            _cts = new CancellationTokenSource();
+            SetBusy(true);
+            _btnLaunch.IsEnabled = false;
+            _progressBar.Value = 2;
+            _lblStatus.Text = "Preparando instalação...";
+
+            CancellationToken token = _cts.Token;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    InstallResult res = InstallEngine.Install(
+                        target,
+                        null,
+                        opt,
+                        desk,
+                        menu,
+                        delegate(int pct, string msg)
+                        {
+                            Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                _progressBar.Value = pct;
+                                _lblStatus.Text = msg;
+                            }));
+                        },
+                        token);
+
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _lastInstalledExe = res.ExecutablePath;
+                        _progressBar.Value = 100;
+                        _lblStatus.Text = res.Summary;
+                        _btnLaunch.IsEnabled = File.Exists(res.ExecutablePath);
+                        SetBusy(false);
+                    }));
+                }
+                catch (OperationCanceledException)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _progressBar.Value = 0;
+                        _lblStatus.Text = "Instalação cancelada pelo usuário.";
+                        SetBusy(false);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _progressBar.Value = 0;
+                        _lblStatus.Text = "Erro: " + ex.Message;
+                        SetBusy(false);
+                        MessageBox.Show(ex.Message, "PDF Studio Local Setup", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }));
+                }
+            });
+        }
+
+        private void OnCancelClick(object sender, RoutedEventArgs e)
+        {
+            if (_cts != null)
+            {
+                _cts.Cancel();
+            }
+        }
+
+        private void OnUninstallClick(object sender, RoutedEventArgs e)
+        {
+            string target = _txtTarget.Text;
+            SetBusy(true);
+            _btnLaunch.IsEnabled = false;
+            _progressBar.Value = 10;
+            _lblStatus.Text = "Desinstalando arquivos...";
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    bool removed = InstallEngine.Uninstall(target, delegate(int pct, string msg)
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            _progressBar.Value = pct;
+                            _lblStatus.Text = msg;
+                        }));
+                    });
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _progressBar.Value = removed ? 100 : 0;
+                        _lblStatus.Text = removed
+                            ? "Desinstalado com sucesso."
+                            : "Nenhuma instalação encontrada na pasta selecionada.";
+                        SetBusy(false);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _lblStatus.Text = "Falha ao desinstalar: " + ex.Message;
+                        SetBusy(false);
+                    }));
+                }
+            });
+        }
+
+        private void OnLaunchClick(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrEmpty(_lastInstalledExe) && File.Exists(_lastInstalledExe))
+            {
+                Process.Start(new ProcessStartInfo(_lastInstalledExe) { UseShellExecute = true });
+                Close();
+            }
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        internal static int Main(string[] args)
+        {
+            bool silent = false;
+            bool uninstall = false;
+            bool desk = false;
+            bool menu = false;
+            string target = InstallEngine.GetDefaultTargetDir();
+            string source = null;
+            string exportIcon = null;
+            var opt = new IconOptions();
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase))
+                {
+                    silent = true;
+                }
+                else if (string.Equals(a, "--uninstall", StringComparison.OrdinalIgnoreCase))
+                {
+                    uninstall = true;
+                }
+                else if (string.Equals(a, "--desktop-shortcut", StringComparison.OrdinalIgnoreCase))
+                {
+                    desk = true;
+                }
+                else if (string.Equals(a, "--startmenu-shortcut", StringComparison.OrdinalIgnoreCase))
+                {
+                    menu = true;
+                }
+                else if (string.Equals(a, "--no-pen", StringComparison.OrdinalIgnoreCase))
+                {
+                    opt.ShowPen = false;
+                }
+                else if (a.StartsWith("--target=", StringComparison.OrdinalIgnoreCase))
+                {
+                    target = a.Substring("--target=".Length).Trim('"');
+                }
+                else if (a.StartsWith("--source=", StringComparison.OrdinalIgnoreCase))
+                {
+                    source = a.Substring("--source=".Length).Trim('"');
+                }
+                else if (a.StartsWith("--theme=", StringComparison.OrdinalIgnoreCase))
+                {
+                    opt.ThemeKey = a.Substring("--theme=".Length).Trim('"');
+                    IconPreset p = IconFactory.FindPreset(opt.ThemeKey);
+                    opt.PrimaryHex = p.PrimaryHex;
+                    opt.AccentHex = p.AccentHex;
+                }
+                else if (a.StartsWith("--badge=", StringComparison.OrdinalIgnoreCase))
+                {
+                    opt.BadgeText = a.Substring("--badge=".Length).Trim('"');
+                }
+                else if (a.StartsWith("--primary=", StringComparison.OrdinalIgnoreCase))
+                {
+                    opt.PrimaryHex = a.Substring("--primary=".Length).Trim('"');
+                }
+                else if (a.StartsWith("--accent=", StringComparison.OrdinalIgnoreCase))
+                {
+                    opt.AccentHex = a.Substring("--accent=".Length).Trim('"');
+                }
+                else if (a.StartsWith("--export-icon=", StringComparison.OrdinalIgnoreCase))
+                {
+                    exportIcon = a.Substring("--export-icon=".Length).Trim('"');
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(exportIcon))
+            {
+                IconFactory.SaveIconFiles(exportIcon, Path.ChangeExtension(exportIcon, ".png"), opt);
+                if (silent || (!uninstall && args.Length == 1))
+                {
+                    return 0;
+                }
+            }
+
+            if (silent)
+            {
+                try
+                {
+                    if (uninstall)
+                    {
+                        return InstallEngine.Uninstall(target, null) ? 0 : 1;
+                    }
+                    InstallEngine.Install(target, source, opt, desk, menu, null, CancellationToken.None);
+                    return 0;
+                }
+                catch
+                {
+                    return 2;
+                }
+            }
+
+            var app = new Application();
+            var win = new SetupWindow(opt, target);
+            app.Run(win);
+            return 0;
+        }
+    }
+}
+'@
+
+    Set-Content -LiteralPath $SetupCsPath -Value $SetupSource -Encoding UTF8
+
+    $Refs = @(
+        "/reference:$FxDir\System.dll"
+        "/reference:$FxDir\System.Core.dll"
+        "/reference:$FxDir\System.Drawing.dll"
+        "/reference:$FxDir\System.IO.Compression.dll"
+        "/reference:$FxDir\System.IO.Compression.FileSystem.dll"
+        "/reference:$FxDir\System.Xaml.dll"
+        "/reference:$WpfDir\PresentationCore.dll"
+        "/reference:$WpfDir\PresentationFramework.dll"
+        "/reference:$WpfDir\WindowsBase.dll"
+    )
+
+    # 3. Compilar primeiro versao Mini (<100 KB) e usa-la para gerar o icone personalizado default Acrobat Red
+    $MiniExe = Join-Path $OutFull "PDFStudioLocal-Setup-Mini.exe"
+    $FallbackIcon = Join-Path $RepoRoot "src\PDFStudio.App\appicon.ico"
+    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$FallbackIcon" "/out:$MiniExe" @Refs $SetupCsPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Falha ao compilar PDFStudioLocal-Setup-Mini.exe ($LASTEXITCODE)"
+    }
+
+    $GeneratedIco = Join-Path $OutFull "appicon-custom.ico"
+    & $MiniExe "--theme=$Theme" "--badge=$Badge" "--export-icon=$GeneratedIco" --silent | Out-Null
+    $SetupIconToEmbed = if (Test-Path $GeneratedIco) { $GeneratedIco } else { $FallbackIcon }
+
+    # Recompilar Mini com o novo icone multi-resolucao Acrobat/Personalizado
+    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$SetupIconToEmbed" "/out:$MiniExe" @Refs $SetupCsPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Falha ao recompilar PDFStudioLocal-Setup-Mini.exe com icone ($LASTEXITCODE)"
+    }
+
+    # 4. Montar payload compacto (exclui simbolos .pdb/.lib e satelites de idiomas nao usados)
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $PayloadStage = Join-Path $TempDir "payload"
+    New-Item -ItemType Directory -Force -Path $PayloadStage | Out-Null
+
+    $ExcludedCultures = @("cs", "de", "es", "fr", "it", "ja", "ko", "pl", "ru", "tr", "zh-Hans", "zh-Hant")
+    $AllPayloadFiles = Get-ChildItem -LiteralPath $PublishFull -File -Recurse | Where-Object {
+        $_.Extension -notin @(".pdb", ".lib")
+    }
+
+    foreach ($file in $AllPayloadFiles) {
+        $rel = $file.FullName.Substring($PublishFull.Length).TrimStart('\', '/')
+        $firstSegment = ($rel -split '[\\/]')[0]
+        if ($ExcludedCultures -contains $firstSegment) {
+            continue
+        }
+        $destFile = Join-Path $PayloadStage $rel
+        $destDir = [System.IO.Path]::GetDirectoryName($destFile)
+        if (-not (Test-Path $destDir)) {
+            New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+        }
+        [System.IO.File]::Copy($file.FullName, $destFile, $true)
+    }
+
+    $PayloadZipPath = Join-Path $TempDir "payload.zip"
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $PayloadStage,
+        $PayloadZipPath,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $false)
+
+    $CompactBundlePath = Join-Path $OutFull "PDFStudioLocal-Setup-Compact.zip"
+    Copy-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
+
+    # 5. Compilar o instalador executavel unico completo (PDFStudioLocal-Setup.exe) com payload embutido
+    $SetupExe = Join-Path $OutFull "PDFStudioLocal-Setup.exe"
+    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ `
+        "/win32icon:$SetupIconToEmbed" `
+        "/resource:$PayloadZipPath,PDFStudioSetup.payload.zip" `
+        "/out:$SetupExe" @Refs $SetupCsPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Falha ao compilar PDFStudioLocal-Setup.exe ($LASTEXITCODE)"
+    }
+
+    # Copia tambem na raiz do repositorio para acesso imediato
+    $RootExeCopy = Join-Path $WorkspaceRoot "PDFStudioLocal-Setup.exe"
+    Copy-Item -LiteralPath $SetupExe -Destination $RootExeCopy -Force
+
+    # Opcional: se Inno Setup estiver disponivel, gera tambem a variante Inno
+    $Iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+    if ($null -ne $Iscc) {
+        & $Iscc "/DPublishDir=$PublishFull" "/O$OutFull" (Join-Path $RepoRoot "installer\setup.iss")
+    }
+
+    $SetupMb = [Math]::Round(((Get-Item $SetupExe).Length / 1MB), 2)
+    $MiniKb = [Math]::Round(((Get-Item $MiniExe).Length / 1KB), 1)
+    Write-Host "Instaladores gerados com sucesso:" -ForegroundColor Green
+    Write-Host "  - $SetupExe ($SetupMb MB, autossuficiente offline + icone personalizavel)" -ForegroundColor Green
+    Write-Host "  - $MiniExe ($MiniKb KB, mini instalador GUI + estudio de icone)" -ForegroundColor Green
+    Write-Host "  - $RootExeCopy ($SetupMb MB)" -ForegroundColor Green
+}
+finally {
+    try { Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+}
