@@ -6,8 +6,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Analysis;
 using PDFStudio.App.Services;
-using PDFStudio.Core.Pdf;
+using PDFStudio.Core.Annotations;
 using PDFStudio.Core.Editing;
+using PDFStudio.Core.Editing.Commands;
+using PDFStudio.Core.Outlines;
+using PDFStudio.Core.PageStamping;
+using PDFStudio.Core.Pdf;
 using PDFStudio.DocumentModel;
 using PDFStudio.Imaging;
 using PDFStudio.OCR;
@@ -107,6 +111,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     private int _activeInspectorTabIndex;
     private bool _isDarkMode;
     private bool _isSmartPageInvert;
+    private string _activeShellView = "Inicio";
+    private int _activeLeftRailTabIndex;
+    private bool _isCommentsPaneOpen;
+    private bool _outlinesDirty;
+    private string _newBookmarkTitle = string.Empty;
+    private string _stampText = "APROVADO";
+    private string _stickyNoteText = "Revisar este item";
+    private string _watermarkText = "CONFIDENCIAL";
+    private string _headerCenterText = string.Empty;
+    private string _footerCenterText = "Página {page} de {total}";
+    private string _batesPrefix = "DOC-";
+    private int _batesStartNumber = 1;
+    private double _cropMarginPt = 36.0;
     private IReadOnlyList<CommandPaletteItem> _allPaletteItems = Array.Empty<CommandPaletteItem>();
     private IReadOnlyList<CommandPaletteItem> _filteredPaletteItems = Array.Empty<CommandPaletteItem>();
     private System.Windows.Threading.DispatcherTimer? _livePreviewTimer;
@@ -376,6 +393,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         ToggleDarkModeCommand = new RelayCommand(ToggleDarkMode);
         ToggleSmartPageInvertCommand = new RelayCommand(ToggleSmartPageInvert);
 
+        ShowHomeViewCommand = new RelayCommand(() => ActiveShellView = "Inicio");
+        ShowToolsCenterCommand = new RelayCommand(() => ActiveShellView = "Ferramentas");
+        ShowDocumentViewCommand = new RelayCommand(() => ActiveShellView = "Documento", () => HasDocument);
+        SelectLeftRailTabCommand = new RelayCommand<object?>(SelectLeftRailTab);
+        OpenInspectorTabCommand = new RelayCommand<string?>(OpenInspectorTab, _ => HasDocument);
+
+        AddBookmarkCommand = new RelayCommand(AddCurrentPageBookmark, () => HasDocument);
+        RemoveBookmarkCommand = new RelayCommand<PdfBookmarkNode?>(RemoveBookmark, b => b is not null && HasDocument);
+        NavigateToBookmarkCommand = new RelayCommand<PdfBookmarkNode?>(NavigateToBookmark, b => b is not null && HasDocument);
+
+        AddHighlightCommand = new RelayCommand(AddHighlightAnnotation, () => HasDocument);
+        AddUnderlineCommand = new RelayCommand(AddUnderlineAnnotation, () => HasDocument);
+        AddStrikeOutCommand = new RelayCommand(AddStrikeOutAnnotation, () => HasDocument);
+        AddStickyNoteCommand = new RelayCommand(AddStickyNoteAnnotation, () => HasDocument);
+        AddStampCommand = new RelayCommand<string?>(AddStampAnnotation, _ => HasDocument);
+        AddRectangleAnnotationCommand = new RelayCommand(AddRectangleAnnotation, () => HasDocument);
+        RemoveAnnotationCommand = new RelayCommand<PdfAnnotationItem?>(RemoveAnnotationItem, a => a is not null && HasDocument);
+
+        ApplyHeaderFooterCommand = new RelayCommand(ApplyHeaderFooter, () => HasDocument);
+        ApplyWatermarkCommand = new RelayCommand(ApplyWatermark, () => HasDocument);
+        ApplyBatesNumberingCommand = new RelayCommand(ApplyBatesNumbering, () => HasDocument);
+        ApplyCropCurrentPageCommand = new RelayCommand(ApplyCropCurrentPage, () => HasDocument);
+        ResetCropCurrentPageCommand = new RelayCommand(ResetCropCurrentPage, () => HasDocument);
+
         _allPaletteItems = BuildCommandPaletteItems();
         _filteredPaletteItems = CommandPaletteFilter.Filter(_allPaletteItems, null);
     }
@@ -431,9 +472,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             return false;
         }
         var plans = _viewer.GetDirtyEditPlans();
+        var overlayPages = _viewer.GetOverlayPages();
         var hasPageWork = _pages is not null && _pages.HasChanges;
+        var hasOverlayOrOutlineWork = overlayPages.Count > 0 || _outlinesDirty;
         var temCamadasOcr = _viewer.HasPendingScannedLayers;
-        if (plans.Count == 0 && !hasPageWork && !temCamadasOcr && !_armazemS20c.TemDecisoes && !(_session?.IsDirtyRelativeToDisk == true))
+        if (plans.Count == 0 && !hasPageWork && !hasOverlayOrOutlineWork && !temCamadasOcr && !_armazemS20c.TemDecisoes && !(_session?.IsDirtyRelativeToDisk == true))
         {
             StatusText = "Nenhuma edicao aplicavel para salvar";
             return false;
@@ -866,6 +909,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             var recoveryDirectory = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "published");
             Directory.CreateDirectory(recoveryDirectory);
             recovery = Path.Combine(recoveryDirectory, $"{Guid.NewGuid():N}.pdf");
+            var overlayPages = _viewer?.GetOverlayPages() ?? [];
+            var bookmarksSnapshot = Bookmarks.ToList();
+            var writeOutlines = _outlinesDirty;
             var expected = string.Equals(Path.GetFullPath(outputPath), Path.GetFullPath(_viewer!.FilePath), StringComparison.OrdinalIgnoreCase)
                 ? (_lastKnownDiskSha256 ?? _viewer.SourceSha256) : null;
             await Task.Run(() => new DocumentSaveTransaction().Save(
@@ -875,7 +921,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                     using var check = _documentService.Open(staged);
                     File.Copy(staged, recovery);
                     recoveryProtection = new FileStream(recovery, FileMode.Open, FileAccess.Read, FileShare.Read);
-                }, expected, _assinaturaConfirmada))
+                }, expected, _assinaturaConfirmada, overlayPages, bookmarksSnapshot, writeOutlines))
                 .ConfigureAwait(true);
 
             _publishedRevision = new PublishedRevisionState(Path.GetFullPath(outputPath), recovery, recoveryProtection!);
@@ -1008,7 +1054,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     public IRelayCommand ToggleDarkModeCommand { get; }
     public IRelayCommand ToggleSmartPageInvertCommand { get; }
 
+    public IRelayCommand ShowHomeViewCommand { get; }
+    public IRelayCommand ShowToolsCenterCommand { get; }
+    public IRelayCommand ShowDocumentViewCommand { get; }
+    public IRelayCommand<object?> SelectLeftRailTabCommand { get; }
+    public IRelayCommand<string?> OpenInspectorTabCommand { get; }
+
+    public IRelayCommand AddBookmarkCommand { get; }
+    public IRelayCommand<PdfBookmarkNode?> RemoveBookmarkCommand { get; }
+    public IRelayCommand<PdfBookmarkNode?> NavigateToBookmarkCommand { get; }
+
+    public IRelayCommand AddHighlightCommand { get; }
+    public IRelayCommand AddUnderlineCommand { get; }
+    public IRelayCommand AddStrikeOutCommand { get; }
+    public IRelayCommand AddStickyNoteCommand { get; }
+    public IRelayCommand<string?> AddStampCommand { get; }
+    public IRelayCommand AddRectangleAnnotationCommand { get; }
+    public IRelayCommand<PdfAnnotationItem?> RemoveAnnotationCommand { get; }
+
+    public IRelayCommand ApplyHeaderFooterCommand { get; }
+    public IRelayCommand ApplyWatermarkCommand { get; }
+    public IRelayCommand ApplyBatesNumberingCommand { get; }
+    public IRelayCommand ApplyCropCurrentPageCommand { get; }
+    public IRelayCommand ResetCropCurrentPageCommand { get; }
+
     public ObservableCollection<DocumentTabItem> Tabs { get; } = [];
+    public ObservableCollection<PdfBookmarkNode> Bookmarks { get; } = [];
+    public ObservableCollection<PdfAnnotationItem> PageAnnotations { get; } = [];
 
     public DocumentTabItem? ActiveTab
     {
@@ -1083,7 +1155,117 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
     }
 
-    public bool IsLeftRailVisible => HasDocument && _isLeftRailExpanded;
+    public bool IsLeftRailVisible => HasDocument && _isLeftRailExpanded && IsDocumentViewActive;
+
+    public string ActiveShellView
+    {
+        get => _activeShellView;
+        set
+        {
+            if (SetProperty(ref _activeShellView, value))
+            {
+                OnPropertyChanged(nameof(IsHomeViewActive));
+                OnPropertyChanged(nameof(IsToolsViewActive));
+                OnPropertyChanged(nameof(IsDocumentViewActive));
+                OnPropertyChanged(nameof(IsLeftRailVisible));
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+            }
+        }
+    }
+
+    public bool IsHomeViewActive => string.Equals(_activeShellView, "Inicio", StringComparison.Ordinal);
+
+    public bool IsToolsViewActive => string.Equals(_activeShellView, "Ferramentas", StringComparison.Ordinal);
+
+    public bool IsDocumentViewActive => HasDocument && string.Equals(_activeShellView, "Documento", StringComparison.Ordinal);
+
+    public int ActiveLeftRailTabIndex
+    {
+        get => _activeLeftRailTabIndex;
+        set
+        {
+            if (SetProperty(ref _activeLeftRailTabIndex, value))
+            {
+                OnPropertyChanged(nameof(IsLeftRailThumbnailsTab));
+                OnPropertyChanged(nameof(IsLeftRailBookmarksTab));
+                OnPropertyChanged(nameof(IsLeftRailCommentsTab));
+            }
+        }
+    }
+
+    public bool IsLeftRailThumbnailsTab => _activeLeftRailTabIndex == 0;
+    public bool IsLeftRailBookmarksTab => _activeLeftRailTabIndex == 1;
+    public bool IsLeftRailCommentsTab => _activeLeftRailTabIndex == 2;
+
+    public bool IsCommentsPaneOpen
+    {
+        get => _isCommentsPaneOpen;
+        set
+        {
+            if (SetProperty(ref _isCommentsPaneOpen, value))
+            {
+                OnPropertyChanged(nameof(IsRightInspectorVisible));
+                if (value)
+                {
+                    ActiveInspectorTabIndex = 4;
+                }
+            }
+        }
+    }
+
+    public string NewBookmarkTitle
+    {
+        get => _newBookmarkTitle;
+        set => SetProperty(ref _newBookmarkTitle, value);
+    }
+
+    public string StampText
+    {
+        get => _stampText;
+        set => SetProperty(ref _stampText, value);
+    }
+
+    public string StickyNoteText
+    {
+        get => _stickyNoteText;
+        set => SetProperty(ref _stickyNoteText, value);
+    }
+
+    public string WatermarkText
+    {
+        get => _watermarkText;
+        set => SetProperty(ref _watermarkText, value);
+    }
+
+    public string HeaderCenterText
+    {
+        get => _headerCenterText;
+        set => SetProperty(ref _headerCenterText, value);
+    }
+
+    public string FooterCenterText
+    {
+        get => _footerCenterText;
+        set => SetProperty(ref _footerCenterText, value);
+    }
+
+    public string BatesPrefix
+    {
+        get => _batesPrefix;
+        set => SetProperty(ref _batesPrefix, value);
+    }
+
+    public int BatesStartNumber
+    {
+        get => _batesStartNumber;
+        set => SetProperty(ref _batesStartNumber, value);
+    }
+
+    public double CropMarginPt
+    {
+        get => _cropMarginPt;
+        set => SetProperty(ref _cropMarginPt, value);
+    }
 
     public int ActiveInspectorTabIndex
     {
@@ -1092,10 +1274,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
     }
 
     public bool IsRightInspectorVisible =>
-        HasDocument && (_viewer?.IsEditMode == true
+        IsDocumentViewActive && (_viewer?.IsEditMode == true
             || _viewer?.IsInsertMode == true
             || IsDiagnosticsVisible
-            || IsPainelRegioesVisivel);
+            || IsPainelRegioesVisivel
+            || _isCommentsPaneOpen);
 
     public bool IsDarkMode
     {
@@ -1123,7 +1306,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
     /// <summary>Verdadeiro quando ha edicao ainda nao gravada (S12b).</summary>
     public bool HasUnsavedEdits => _publishedRevision is null && (_viewer?.HasUnsavedEdits == true
-        || _pages?.HasChanges == true || _armazemS20c.TemDecisoes || _session?.IsDirtyRelativeToDisk == true);
+        || _pages?.HasChanges == true || _outlinesDirty || _armazemS20c.TemDecisoes || _session?.IsDirtyRelativeToDisk == true);
 
     private async Task<bool> RetryPublishedOpenAsync()
     {
@@ -1351,6 +1534,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             _session?.InvalidateFutureCheckpoints();
         }
         _thumbnails?.RefreshPageSequence();
+        RefreshPageAnnotationsList();
         if (!_suppressSessionChange)
         {
             ScheduleLivePreview();
@@ -1380,6 +1564,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         SelectTabCommand.NotifyCanExecuteChanged();
         CloseTabCommand.NotifyCanExecuteChanged();
         ToggleSplitViewCommand.NotifyCanExecuteChanged();
+        ShowDocumentViewCommand.NotifyCanExecuteChanged();
+        OpenInspectorTabCommand.NotifyCanExecuteChanged();
+        AddBookmarkCommand.NotifyCanExecuteChanged();
+        RemoveBookmarkCommand.NotifyCanExecuteChanged();
+        NavigateToBookmarkCommand.NotifyCanExecuteChanged();
+        AddHighlightCommand.NotifyCanExecuteChanged();
+        AddUnderlineCommand.NotifyCanExecuteChanged();
+        AddStrikeOutCommand.NotifyCanExecuteChanged();
+        AddStickyNoteCommand.NotifyCanExecuteChanged();
+        AddStampCommand.NotifyCanExecuteChanged();
+        AddRectangleAnnotationCommand.NotifyCanExecuteChanged();
+        RemoveAnnotationCommand.NotifyCanExecuteChanged();
+        ApplyHeaderFooterCommand.NotifyCanExecuteChanged();
+        ApplyWatermarkCommand.NotifyCanExecuteChanged();
+        ApplyBatesNumberingCommand.NotifyCanExecuteChanged();
+        ApplyCropCurrentPageCommand.NotifyCanExecuteChanged();
+        ResetCropCurrentPageCommand.NotifyCanExecuteChanged();
         _activeTab?.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
         if (_isCommandPaletteOpen)
         {
@@ -1531,7 +1732,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             if (SetProperty(ref _viewer, value))
             {
                 OnPropertyChanged(nameof(HasDocument));
-        OnPropertyChanged(nameof(IsLeftRailVisible));
+                OnPropertyChanged(nameof(IsDocumentViewActive));
+                OnPropertyChanged(nameof(IsHomeViewActive));
+                OnPropertyChanged(nameof(IsToolsViewActive));
                 OnPropertyChanged(nameof(IsLeftRailVisible));
                 OnPropertyChanged(nameof(IsRightInspectorVisible));
                 ToggleDiagnosticsCommand.NotifyCanExecuteChanged();
@@ -1546,6 +1749,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 {
                     // Sem documento nao ha diagnostico: fecha o painel.
                     IsDiagnosticsVisible = false;
+                    IsCommentsPaneOpen = false;
+                    Bookmarks.Clear();
+                    PageAnnotations.Clear();
+                    _outlinesDirty = false;
                 }
             }
         }
@@ -1754,6 +1961,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             thumbnails = null;
             document = null;
             OnPropertyChanged(nameof(OcrTooltip));
+            ActiveShellView = "Documento";
+            LoadDocumentBookmarks(_viewer!.SourcePath);
+            RefreshPageAnnotationsList();
             StartSearchIndex(_viewer!.SourcePath, _viewer.PageCount, _viewer);
             StartClassification(_viewer.SourcePath);
             DetectarAssinatura(_viewer.SourcePath);
@@ -2290,6 +2500,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 // fecha (armadilha 6: pendÃªncia de uma pÃ¡gina nÃ£o pode ser
                 // editada como se fosse da outra).
                 _painelRegioes.Fechar();
+                RefreshPageAnnotationsList();
             }
         }
 
@@ -2857,14 +3068,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         }
     }
 
-    private static int[] ResolveDirtyPageIndices(IReadOnlyList<TextEditPlan> plans)
+    private static int[] ResolveDirtyPageIndices(
+        IReadOnlyList<TextEditPlan> plans,
+        IReadOnlyList<PageModel> overlayPages,
+        PageSequence? pages)
     {
-        if (plans.Count == 0)
+        if (pages is { HasChanges: true })
         {
             return Array.Empty<int>();
         }
 
-        var pages = new HashSet<int>();
+        if (plans.Count == 0 && overlayPages.Count == 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        var result = new HashSet<int>();
+        foreach (var overlay in overlayPages)
+        {
+            result.Add(overlay.PageIndex);
+        }
+
         foreach (var plan in plans)
         {
             var pageIndex = plan.Insertion?.PageIndex
@@ -2880,10 +3104,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
                 return Array.Empty<int>();
             }
 
-            pages.Add(pageIndex);
+            result.Add(pageIndex);
         }
 
-        return pages.ToArray();
+        return result.ToArray();
     }
 
     private static int TryParsePageIndexFromId(string? id)
@@ -2915,7 +3139,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         var session = _session;
         var filePath = viewer.FilePath;
         var plans = viewer.GetDirtyEditPlans();
-        var dirtyPages = ResolveDirtyPageIndices(plans);
+        var overlayPages = viewer.GetOverlayPages();
+        var pages = _pages;
+        var dirtyPages = ResolveDirtyPageIndices(plans, overlayPages, pages);
 
         CancelLivePreview();
         var cts = new CancellationTokenSource();
@@ -2923,11 +3149,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
 
         try
         {
-            var shouldPersistAutosave = plans.Count > 0 || session.IsDirtyRelativeToDisk;
+            var shouldPersistAutosave = plans.Count > 0 || overlayPages.Count > 0 || pages is { HasChanges: true } || session.IsDirtyRelativeToDisk;
             var previewDoc = await Task.Run(() =>
             {
                 cts.Token.ThrowIfCancellationRequested();
-                var revisionPath = session.MaterializeWorkingRevision(plans, allowSignatureLoss: true);
+                var revisionPath = session.MaterializeWorkingRevision(plans, allowSignatureLoss: true, overlayPages, pages);
                 cts.Token.ThrowIfCancellationRequested();
                 if (shouldPersistAutosave)
                 {
@@ -3023,6 +3249,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         new("export-excel", "Exportar tabelas para Excel (.xlsx)", "Exportar", string.Empty, ExportExcelCommand),
         new("export-ppt-fidelity", "Exportar para PowerPoint (.pptx) — Alta fidelidade", "Exportar", string.Empty, ExportPowerPointCommand),
         new("export-ppt-edit", "Exportar para PowerPoint (.pptx) — Editável", "Exportar", string.Empty, ExportPowerPointEditableCommand),
+        new("view-home", "Acrobat Início", "Navegação", string.Empty, ShowHomeViewCommand),
+        new("view-tools", "Central de Ferramentas", "Navegação", string.Empty, ShowToolsCenterCommand),
+        new("ann-highlight", "Destacar seleção / trecho", "Anotações", string.Empty, AddHighlightCommand),
+        new("ann-underline", "Sublinhar seleção / trecho", "Anotações", string.Empty, AddUnderlineCommand),
+        new("ann-strikeout", "Tachar seleção / trecho", "Anotações", string.Empty, AddStrikeOutCommand),
+        new("ann-note", "Inserir Nota Adesiva", "Anotações", string.Empty, AddStickyNoteCommand),
+        new("ann-stamp", "Carimbar página (Aprovado / Confidencial)", "Anotações", string.Empty, AddStampCommand),
+        new("ann-rect", "Desenhar caixa de anotação", "Anotações", string.Empty, AddRectangleAnnotationCommand),
+        new("bookmark-add", "Adicionar Marcador na página atual", "Marcadores", string.Empty, AddBookmarkCommand),
+        new("stamp-headerfooter", "Aplicar Cabeçalho e Rodapé...", "Páginas", string.Empty, ApplyHeaderFooterCommand),
+        new("stamp-watermark", "Aplicar Marca d'Água...", "Páginas", string.Empty, ApplyWatermarkCommand),
+        new("stamp-bates", "Aplicar Numeração Bates...", "Páginas", string.Empty, ApplyBatesNumberingCommand),
+        new("page-crop", "Recortar página (CropBox)", "Páginas", string.Empty, ApplyCropCurrentPageCommand),
     ];
 
     private void ToggleCommandPalette()
@@ -3216,6 +3455,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         tab.IsClassifying = _isClassifying;
         tab.IsIndexing = _isIndexing;
         tab.IndexProgress = _indexProgress;
+        tab.Bookmarks = Bookmarks.ToList();
+        tab.OutlinesDirty = _outlinesDirty;
         tab.SyncMetadata(_viewer?.FilePath, HasUnsavedEdits);
 
         if (_stack is not null)
@@ -3228,6 +3469,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         _viewer.ScannedPagePointClicked -= OnViewerScannedPagePointClicked;
         }
         _painelRegioes.Fechar();
+        Bookmarks.Clear();
+        PageAnnotations.Clear();
+        _outlinesDirty = false;
 
         _viewer = null;
         _thumbnails = null;
@@ -3282,6 +3526,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         _isClassifying = tab.IsClassifying;
         _isIndexing = tab.IsIndexing;
         _indexProgress = tab.IndexProgress;
+        Bookmarks.Clear();
+        foreach (var bm in tab.Bookmarks)
+        {
+            Bookmarks.Add(bm);
+        }
+        _outlinesDirty = tab.OutlinesDirty;
+        RefreshPageAnnotationsList();
+        ActiveShellView = "Documento";
 
         if (_stack is not null)
         {
@@ -3465,9 +3717,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
             return;
         }
 
-        resources["ShellBackgroundBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x1E, 0x1E, 0x22) : Color.FromRgb(0xF5, 0xF5, 0xF5));
+        resources["ShellBackgroundBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x25, 0x25, 0x26) : Color.FromRgb(0xF4, 0xF4, 0xF4));
+        resources["ShellSurfaceBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x2D, 0x2D, 0x30) : Color.FromRgb(0xFF, 0xFF, 0xFF));
+        resources["ShellCanvasBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x1E, 0x1F, 0x22) : Color.FromRgb(0x52, 0x56, 0x59));
+        resources["ShellHeaderBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x18, 0x18, 0x1A) : Color.FromRgb(0x2C, 0x2C, 0x2C));
+        resources["ShellHeaderForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xF5, 0xF5, 0xF5));
         resources["ShellForegroundBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0xEA, 0xEA, 0xEA) : Color.FromRgb(0x1F, 0x1F, 0x1F));
-        resources["ShellBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x3C, 0x3C, 0x44) : Color.FromRgb(0xD0, 0xD0, 0xD0));
+        resources["ShellSecondaryTextBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0xB0, 0xB0, 0xB8) : Color.FromRgb(0x5A, 0x5A, 0x62));
+        resources["ShellBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0x3C, 0x3C, 0x44) : Color.FromRgb(0xD2, 0xD2, 0xD2));
     }
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
@@ -3475,5 +3732,389 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IAsyncDisposa
         var brush = new SolidColorBrush(color);
         brush.Freeze();
         return brush;
+    }
+
+    // ----------------------------------------- Adobe Acrobat Pro DC Shell & Fase 4 ----
+
+    private void SelectLeftRailTab(object? parameter)
+    {
+        var index = parameter switch
+        {
+            int i => i,
+            string s when int.TryParse(s, out var parsed) => parsed,
+            _ => 0,
+        };
+
+        index = Math.Clamp(index, 0, 2);
+        if (_activeLeftRailTabIndex == index && IsLeftRailExpanded)
+        {
+            IsLeftRailExpanded = false;
+            return;
+        }
+
+        ActiveLeftRailTabIndex = index;
+        IsLeftRailExpanded = true;
+    }
+
+    private void OpenInspectorTab(string? target)
+    {
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        ActiveShellView = "Documento";
+        switch (target)
+        {
+            case "Objeto":
+                _viewer.IsEditMode = true;
+                ActiveInspectorTabIndex = 0;
+                break;
+            case "Inserir":
+                _viewer.IsEditMode = true;
+                _viewer.IsInsertMode = true;
+                ActiveInspectorTabIndex = 1;
+                break;
+            case "Diagnostico":
+                if (!IsDiagnosticsVisible)
+                {
+                    ToggleDiagnostics();
+                }
+                ActiveInspectorTabIndex = 2;
+                break;
+            case "OCR":
+                _painelRegioes.Abrir((_viewer.CurrentPage) - 1);
+                ActiveInspectorTabIndex = 3;
+                break;
+            case "Comentar":
+                IsCommentsPaneOpen = true;
+                ActiveInspectorTabIndex = 4;
+                RefreshPageAnnotationsList();
+                break;
+        }
+    }
+
+    private void LoadDocumentBookmarks(string sourcePath)
+    {
+        Bookmarks.Clear();
+        _outlinesDirty = false;
+        try
+        {
+            foreach (var node in PdfOutlineEngine.ReadBookmarks(sourcePath))
+            {
+                Bookmarks.Add(node);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Falha não crítica ao ler marcadores de {Arquivo}.", sourcePath);
+        }
+    }
+
+    private void AddCurrentPageBookmark()
+    {
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        var pageIndex = Math.Max(0, _viewer.CurrentPage - 1);
+        var title = string.IsNullOrWhiteSpace(_newBookmarkTitle)
+            ? $"Página {_viewer.CurrentPage}"
+            : _newBookmarkTitle.Trim();
+
+        Bookmarks.Add(new PdfBookmarkNode
+        {
+            Title = title,
+            PageIndex = pageIndex,
+            Level = 1,
+        });
+        NewBookmarkTitle = string.Empty;
+        _outlinesDirty = true;
+        ActiveLeftRailTabIndex = 1;
+        IsLeftRailExpanded = true;
+        StatusText = $"Marcador adicionado: '{title}' (Pág. {_viewer.CurrentPage})";
+        NotifySessionCommands();
+    }
+
+    private void RemoveBookmark(PdfBookmarkNode? bookmark)
+    {
+        if (bookmark is null)
+        {
+            return;
+        }
+
+        if (Bookmarks.Remove(bookmark))
+        {
+            _outlinesDirty = true;
+            StatusText = $"Marcador removido: '{bookmark.Title}'";
+            NotifySessionCommands();
+        }
+    }
+
+    private void NavigateToBookmark(PdfBookmarkNode? bookmark)
+    {
+        if (bookmark is null || _viewer is null)
+        {
+            return;
+        }
+
+        ActiveShellView = "Documento";
+        _viewer.GoToPage(bookmark.OneBasedPage);
+    }
+
+    private void RefreshPageAnnotationsList()
+    {
+        PageAnnotations.Clear();
+        if (_viewer is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _viewer.PageCount; i++)
+        {
+            var page = _viewer.GetPageModel(i);
+            if (page is null)
+            {
+                continue;
+            }
+
+            foreach (var ann in page.Annotations)
+            {
+                PageAnnotations.Add(ann);
+            }
+        }
+    }
+
+    private (PageModel? Page, ModelBounds TargetBounds) ResolveTargetAnnotationRegion()
+    {
+        if (_viewer is null)
+        {
+            return (null, default);
+        }
+
+        var pageIndex = Math.Max(0, _viewer.CurrentPage - 1);
+        var page = _viewer.GetPageModel(pageIndex);
+        if (page is null)
+        {
+            return (null, default);
+        }
+
+        if (_viewer.SelectedObject is { } selected && selected.PageIndex == pageIndex && selected.BoundingBox.Width > 0)
+        {
+            return (page, selected.BoundingBox);
+        }
+
+        var w = Math.Max(140, Math.Min(260, page.WidthPt * 0.45));
+        var h = 24.0;
+        var x = Math.Max(36, (page.WidthPt - w) * 0.5);
+        var y = Math.Max(48, page.HeightPt * 0.65);
+        return (page, new ModelBounds(x, y, w, h));
+    }
+
+    private void AddHighlightAnnotation()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var item = PdfAnnotationEngine.CreateHighlight(page.PageIndex, bounds);
+        if (_viewer.AddAnnotationItem(item, "Destacar texto"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Destaque adicionado na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddUnderlineAnnotation()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var item = PdfAnnotationEngine.CreateUnderline(page.PageIndex, bounds);
+        if (_viewer.AddAnnotationItem(item, "Sublinhar"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Sublinhado adicionado na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddStrikeOutAnnotation()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var item = PdfAnnotationEngine.CreateStrikeOut(page.PageIndex, bounds);
+        if (_viewer.AddAnnotationItem(item, "Tachar texto"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Tachado adicionado na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddStickyNoteAnnotation()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var note = string.IsNullOrWhiteSpace(_stickyNoteText) ? "Comentário" : _stickyNoteText;
+        var item = PdfAnnotationEngine.CreateStickyNote(page.PageIndex, bounds.Left, bounds.Top + 6, note);
+        if (_viewer.AddAnnotationItem(item, "Nota adesiva"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Nota adesiva adicionada na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddStampAnnotation(string? labelParameter)
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var label = !string.IsNullOrWhiteSpace(labelParameter) ? labelParameter : _stampText;
+        var stampBounds = new ModelBounds(
+            Math.Max(36, page.WidthPt - 190),
+            Math.Max(36, page.HeightPt - 90),
+            150,
+            40);
+        var item = PdfAnnotationEngine.CreateStamp(page.PageIndex, stampBounds, label);
+        if (_viewer.AddAnnotationItem(item, $"Carimbo '{item.Text}'"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Carimbo '{item.Text}' aplicado na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void AddRectangleAnnotation()
+    {
+        var (page, bounds) = ResolveTargetAnnotationRegion();
+        if (page is null || _viewer is null) return;
+        var item = PdfAnnotationEngine.CreateRectangle(page.PageIndex, bounds);
+        if (_viewer.AddAnnotationItem(item, "Retângulo de anotação"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Retângulo adicionado na pág. {page.PageIndex + 1}";
+        }
+    }
+
+    private void RemoveAnnotationItem(PdfAnnotationItem? item)
+    {
+        if (item is null || _viewer is null)
+        {
+            return;
+        }
+
+        if (_viewer.RemoveAnnotationItem(item))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Anotação removida da pág. {item.PageIndex + 1}";
+        }
+    }
+
+    private IReadOnlyList<PageModel> CollectAllPageModels()
+    {
+        if (_viewer is null)
+        {
+            return [];
+        }
+
+        var list = new List<PageModel>(_viewer.PageCount);
+        for (var i = 0; i < _viewer.PageCount; i++)
+        {
+            var page = _viewer.GetPageModel(i);
+            if (page is not null)
+            {
+                list.Add(page);
+            }
+        }
+        return list;
+    }
+
+    private void ApplyHeaderFooter()
+    {
+        var pages = CollectAllPageModels();
+        if (_viewer is null || pages.Count == 0) return;
+
+        var items = PageStampingEngine.BuildHeaderFooterItems(
+            pages,
+            new HeaderFooterOptions(
+                HeaderLeft: null,
+                HeaderCenter: _headerCenterText,
+                HeaderRight: null,
+                FooterLeft: null,
+                FooterCenter: _footerCenterText,
+                FooterRight: null));
+        if (items.Count == 0)
+        {
+            StatusText = "Informe texto de cabeçalho ou rodapé antes de aplicar.";
+            return;
+        }
+
+        if (_viewer.AddAnnotationBatch(items, "Cabeçalho e Rodapé"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Cabeçalho/Rodapé aplicado em {pages.Count} página(s)";
+        }
+    }
+
+    private void ApplyWatermark()
+    {
+        var pages = CollectAllPageModels();
+        if (_viewer is null || pages.Count == 0 || string.IsNullOrWhiteSpace(_watermarkText)) return;
+
+        var items = PageStampingEngine.BuildWatermarkItems(
+            pages,
+            new WatermarkOptions(_watermarkText));
+        if (_viewer.AddAnnotationBatch(items, $"Marca d'água '{_watermarkText.Trim()}'"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Marca d'água aplicada em {pages.Count} página(s)";
+        }
+    }
+
+    private void ApplyBatesNumbering()
+    {
+        var pages = CollectAllPageModels();
+        if (_viewer is null || pages.Count == 0) return;
+
+        var items = PageStampingEngine.BuildBatesItems(
+            pages,
+            new BatesOptions(
+                Prefix: _batesPrefix ?? string.Empty,
+                StartNumber: Math.Max(1, _batesStartNumber)));
+        if (_viewer.AddAnnotationBatch(items, "Numeração Bates"))
+        {
+            RefreshPageAnnotationsList();
+            StatusText = $"Numeração Bates ({_batesPrefix}{_batesStartNumber:D6}) aplicada em {pages.Count} página(s)";
+        }
+    }
+
+    private void ApplyCropCurrentPage()
+    {
+        if (_viewer is null || _pages is null || _stack is null) return;
+        var pageIndex = Math.Max(0, _viewer.CurrentPage - 1);
+        if (pageIndex >= _pages.VisibleCount) return;
+
+        var page = _viewer.GetPageModel(pageIndex);
+        if (page is null) return;
+
+        try
+        {
+            var cropBox = PageStampingEngine.ComputeCropBox(
+                page,
+                new CropMarginsOptions(_cropMarginPt, _cropMarginPt, _cropMarginPt, _cropMarginPt));
+            var entryId = _pages.Visible[pageIndex].Id;
+            _stack.Push(new CropPageCommand(_pages, [entryId], cropBox));
+            StatusText = $"Página {_viewer.CurrentPage} recortada ({_cropMarginPt:0.#} pt por lado)";
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    private void ResetCropCurrentPage()
+    {
+        if (_viewer is null || _pages is null || _stack is null) return;
+        var pageIndex = Math.Max(0, _viewer.CurrentPage - 1);
+        if (pageIndex >= _pages.VisibleCount) return;
+
+        var entryId = _pages.Visible[pageIndex].Id;
+        _stack.Push(new CropPageCommand(_pages, [entryId], null));
+        StatusText = $"Recorte da página {_viewer.CurrentPage} restaurado";
     }
 }

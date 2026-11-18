@@ -4,9 +4,16 @@
 
     <!-- Tema base do shell. Cresce conforme as sessoes de UI (S04+). -->
 
-    <SolidColorBrush x:Key="ShellBackgroundBrush" Color="#F5F5F5" />
+    <SolidColorBrush x:Key="ShellBackgroundBrush" Color="#F4F4F4" />
+    <SolidColorBrush x:Key="ShellSurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ShellCanvasBrush" Color="#525659" />
+    <SolidColorBrush x:Key="ShellHeaderBrush" Color="#2C2C2C" />
+    <SolidColorBrush x:Key="ShellHeaderForegroundBrush" Color="#F5F5F5" />
     <SolidColorBrush x:Key="ShellForegroundBrush" Color="#1F1F1F" />
-    <SolidColorBrush x:Key="ShellBorderBrush" Color="#D0D0D0" />
+    <SolidColorBrush x:Key="ShellSecondaryTextBrush" Color="#5A5A62" />
+    <SolidColorBrush x:Key="ShellBorderBrush" Color="#D2D2D2" />
+    <SolidColorBrush x:Key="AcrobatRedBrush" Color="#E1251B" />
+    <SolidColorBrush x:Key="AcrobatBlueBrush" Color="#1473E6" />
 
     <Style x:Key="ShellStatusBarStyle" TargetType="StatusBar">
         <Setter Property="Background" Value="{StaticResource ShellBackgroundBrush}" />

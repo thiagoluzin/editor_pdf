@@ -113,14 +113,21 @@ public sealed class PdfDocumentSession : IDisposable
     /// <see cref="ActiveBaselinePath"/>, sem alterar o arquivo original em disco.
     /// Quando <paramref name="plans"/> está vazio, devolve o próprio arquivo base.
     /// </summary>
-    public string MaterializeWorkingRevision(IReadOnlyList<TextEditPlan> plans, bool allowSignatureLoss = true)
+    public string MaterializeWorkingRevision(
+        IReadOnlyList<TextEditPlan> plans,
+        bool allowSignatureLoss = true,
+        IReadOnlyList<PageModel>? overlayPages = null,
+        PageSequence? pageSequence = null)
     {
         ArgumentNullException.ThrowIfNull(plans);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        var hasOverlays = overlayPages is { Count: > 0 } && overlayPages.Any(p => p.Annotations.Count > 0);
+        var hasPageChanges = pageSequence is { HasChanges: true };
+
         lock (_revisionLock)
         {
-            if (plans.Count == 0)
+            if (plans.Count == 0 && !hasOverlays && !hasPageChanges)
             {
                 TryDeleteFile(_lastPreviewFile);
                 _lastPreviewFile = null;
@@ -131,10 +138,30 @@ public sealed class PdfDocumentSession : IDisposable
             File.Copy(ActiveSegment.BaselinePdfPath, previewPath, overwrite: true);
 
             var writer = new IncrementalPatchWriter();
-            GravadorComResgate.Aplicar(
-                previewPath,
-                input => writer.Apply(input, previewPath, plans, null, allowSignatureLoss),
-                permitirPerdaDeAssinatura: allowSignatureLoss);
+            if (plans.Count > 0)
+            {
+                GravadorComResgate.Aplicar(
+                    previewPath,
+                    input => writer.Apply(input, previewPath, plans, null, allowSignatureLoss),
+                    permitirPerdaDeAssinatura: allowSignatureLoss);
+            }
+
+            if (hasOverlays)
+            {
+                GravadorComResgate.Aplicar(
+                    previewPath,
+                    input => writer.ApplyPageOverlaysAndOutlines(
+                        input, previewPath, overlayPages!, bookmarks: null, writeOutlines: false, allowSignatureLoss),
+                    permitirPerdaDeAssinatura: allowSignatureLoss);
+            }
+
+            if (hasPageChanges)
+            {
+                GravadorComResgate.Aplicar(
+                    previewPath,
+                    input => writer.Apply(input, previewPath, [], pageSequence, allowSignatureLoss),
+                    permitirPerdaDeAssinatura: allowSignatureLoss);
+            }
 
             TryDeleteFile(_lastPreviewFile);
             _lastPreviewFile = previewPath;

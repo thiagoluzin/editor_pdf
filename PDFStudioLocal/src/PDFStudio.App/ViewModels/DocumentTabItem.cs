@@ -78,6 +78,8 @@ public sealed class DocumentTabItem : ObservableObject
     internal bool IsClassifying { get; set; }
     internal bool IsIndexing { get; set; }
     internal string IndexProgress { get; set; } = string.Empty;
+    internal List<PdfBookmarkNode> Bookmarks { get; set; } = [];
+    internal bool OutlinesDirty { get; set; }
 
     public void SyncMetadata(string? filePath, bool isDirty)
     {

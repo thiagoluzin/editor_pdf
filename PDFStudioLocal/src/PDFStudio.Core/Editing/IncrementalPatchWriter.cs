@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Text;
+using PDFStudio.Core.Annotations;
+using PDFStudio.Core.Outlines;
 using PDFStudio.DocumentModel;
 
 namespace PDFStudio.Core.Editing;
@@ -215,6 +217,264 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         {
             File.Move(tmpPath, outputPath);
         }
+    }
+
+    // ===================================================================
+    //  Fase 4 — anotações (/Annots + aparência visual) e /Outlines
+    // ===================================================================
+
+    private const string OverlayFontDictionary =
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+
+    private const string HighlightExtGStateDictionary =
+        "<< /Type /ExtGState /ca 0.35 /CA 0.35 >>";
+
+    private const string WatermarkExtGStateDictionary =
+        "<< /Type /ExtGState /ca 0.22 /CA 0.22 >>";
+
+    /// <summary>
+    /// Grava anotações/marcações da sessão (destaques, notas, carimbos, marca d'água,
+    /// cabeçalho/rodapé, Bates) e opcionalmente atualiza a árvore de marcadores (<c>/Outlines</c>)
+    /// no catálogo em um único incremental update.
+    /// </summary>
+    public void ApplyPageOverlaysAndOutlines(
+        string sourcePath,
+        string outputPath,
+        IReadOnlyList<PageModel> pages,
+        IReadOnlyList<PdfBookmarkNode>? bookmarks = null,
+        bool writeOutlines = false,
+        bool permitirPerdaDeAssinatura = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        ArgumentNullException.ThrowIfNull(pages);
+
+        var pagesWithAnnotations = pages.Where(p => p.Annotations.Count > 0).ToList();
+        if (pagesWithAnnotations.Count == 0 && !writeOutlines)
+        {
+            return;
+        }
+
+        var sourceBytes = File.ReadAllBytes(sourcePath);
+        var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
+        RejectUnsupportedFeatures(sourceBytes, permitirPerdaDeAssinatura);
+
+        var objectMap = BuildObjectMap(sourceBytes, lastXrefOffset);
+        if (objectMap.Count == 0)
+        {
+            throw new InvalidDataException("Nao foi possivel construir o mapa de objetos do PDF.");
+        }
+
+        var allocator = new ObjectNumberAllocator(objectMap.Keys.Max());
+        var fonts = new FontPlanSet();
+        var appended = new List<AppendedObject>();
+
+        if (pagesWithAnnotations.Count > 0)
+        {
+            var fontObjectNumber = allocator.Next();
+            var hlGsObjectNumber = allocator.Next();
+            var wmGsObjectNumber = allocator.Next();
+
+            appended.Add(new AppendedObject(fontObjectNumber, BuildDictionaryObject(fontObjectNumber, OverlayFontDictionary)));
+            appended.Add(new AppendedObject(hlGsObjectNumber, BuildDictionaryObject(hlGsObjectNumber, HighlightExtGStateDictionary)));
+            appended.Add(new AppendedObject(wmGsObjectNumber, BuildDictionaryObject(wmGsObjectNumber, WatermarkExtGStateDictionary)));
+
+            foreach (var page in pagesWithAnnotations)
+            {
+                var pageObjectNumber = ResolvePageObjectNumber(sourceBytes, objectMap, page.PageIndex);
+                if (pageObjectNumber < 0)
+                {
+                    continue;
+                }
+
+                var owner = LocateOwnerResources(sourceBytes, objectMap, fonts, pageObjectNumber, pageObjectNumber);
+                var fontName = string.Empty;
+                var hlGsName = string.Empty;
+                var wmGsName = string.Empty;
+
+                var resourcesDict = InsertNamedResourceEntries(
+                    sourceBytes,
+                    objectMap,
+                    fonts,
+                    owner.ResourcesDict,
+                    subKey: "Font",
+                    prefix: "PSF",
+                    [fontObjectNumber],
+                    (_, chosen) => fontName = chosen);
+
+                resourcesDict = InsertNamedResourceEntries(
+                    sourceBytes,
+                    objectMap,
+                    fonts,
+                    resourcesDict,
+                    subKey: "ExtGState",
+                    prefix: "PSGS",
+                    [hlGsObjectNumber, wmGsObjectNumber],
+                    (index, chosen) =>
+                    {
+                        if (index == 0) hlGsName = chosen;
+                        else wmGsName = chosen;
+                    });
+
+                WriteOwnerResources(fonts, owner, pageObjectNumber, resourcesDict);
+
+                var displayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber);
+                var overlayBytes = PdfAnnotationEngine.BuildOverlayContentStream(
+                    page.Annotations,
+                    fontName,
+                    hlGsName,
+                    wmGsName,
+                    displayFrameCm);
+
+                var contentObjectNumber = allocator.Next();
+                appended.Add(new AppendedObject(
+                    contentObjectNumber,
+                    BuildStreamObject(contentObjectNumber, $"<< /Length {LengthPlaceholder} >>", overlayBytes)));
+                AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, contentObjectNumber);
+
+                var pageAnnotNumbers = new List<int>();
+                foreach (var ann in page.Annotations)
+                {
+                    var annDict = PdfAnnotationEngine.BuildAnnotationDictionary(ann);
+                    if (annDict is null)
+                    {
+                        continue;
+                    }
+
+                    var annObjNum = allocator.Next();
+                    appended.Add(new AppendedObject(annObjNum, BuildDictionaryObject(annObjNum, annDict)));
+                    pageAnnotNumbers.Add(annObjNum);
+                }
+
+                if (pageAnnotNumbers.Count > 0)
+                {
+                    AddAnnotReferences(sourceBytes, objectMap, fonts, pageObjectNumber, pageAnnotNumbers);
+                }
+            }
+        }
+
+        if (writeOutlines)
+        {
+            var pagesRoot = ReadPagesRoot(sourceBytes, objectMap);
+            var tree = PdfPageTree.Read(pagesRoot, new SourceObjectReader(sourceBytes, objectMap, null));
+            var (outlinesRootObj, outlineObjects) = PdfOutlineEngine.BuildOutlines(
+                bookmarks ?? [],
+                tree.PageOrder,
+                allocator.Next);
+
+            foreach (var obj in outlineObjects)
+            {
+                appended.Add(new AppendedObject(obj.ObjectNumber, BuildDictionaryObject(obj.ObjectNumber, obj.Dictionary)));
+            }
+
+            var (rootObjNum, _) = ReadRootAndInfo(sourceBytes);
+            if (rootObjNum > 0 && objectMap.ContainsKey(rootObjNum))
+            {
+                var catalogDict = PendingDictionary(sourceBytes, objectMap, fonts, rootObjNum)
+                    ?? throw new InvalidDataException("Catálogo do documento sem dicionário legível.");
+                var at = PdfDictionaryText.FindTopLevelKey(catalogDict, "Outlines");
+                var refText = PdfDictionaryText.Reference(outlinesRootObj);
+                string updatedCatalog;
+                if (at < 0)
+                {
+                    updatedCatalog = PdfDictionaryText.InsertEntry(
+                        catalogDict,
+                        PdfDictionaryText.EndOfDictionary(catalogDict, 0),
+                        "Outlines",
+                        refText);
+                }
+                else
+                {
+                    var valStart = PdfDictionaryText.SkipWhitespace(catalogDict, at);
+                    var valEnd = PdfDictionaryText.SkipValue(catalogDict, valStart);
+                    updatedCatalog = ReplaceRange(catalogDict, valStart, valEnd, refText);
+                }
+
+                fonts.DictionaryPatches[rootObjNum] = updatedCatalog;
+            }
+        }
+
+        foreach (var patch in fonts.DictionaryPatches)
+        {
+            appended.Add(new AppendedObject(patch.Key, BuildDictionaryObject(patch.Key, patch.Value)));
+        }
+
+        var output = BuildOutput(sourceBytes, objectMap, appended, lastXrefOffset);
+        var tmpPath = outputPath + ".tmp";
+        File.WriteAllBytes(tmpPath, output);
+        if (File.Exists(outputPath))
+        {
+            SubstituirComReretentativa(tmpPath, outputPath);
+        }
+        else
+        {
+            File.Move(tmpPath, outputPath);
+        }
+    }
+
+    private static void AddAnnotReferences(
+        byte[] sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        FontPlanSet fonts,
+        int pageObjectNumber,
+        IReadOnlyList<int> annotObjectNumbers)
+    {
+        var dict = PendingDictionary(sourceBytes, objectMap, fonts, pageObjectNumber)
+            ?? throw new InvalidDataException($"Pagina {pageObjectNumber} sem dicionario.");
+
+        var joinedRefs = string.Join(' ', annotObjectNumbers.Select(n => PdfDictionaryText.Reference(n)));
+        var at = PdfDictionaryText.FindTopLevelKey(dict, "Annots");
+
+        string updated;
+        if (at < 0)
+        {
+            updated = PdfDictionaryText.InsertEntry(
+                dict,
+                PdfDictionaryText.EndOfDictionary(dict, 0),
+                "Annots",
+                $"[{joinedRefs}]");
+        }
+        else
+        {
+            var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
+            var valueEnd = PdfDictionaryText.SkipValue(dict, valueAt);
+            var existing = dict[valueAt..valueEnd].Trim();
+
+            string newValue;
+            if (existing.StartsWith('['))
+            {
+                newValue = existing[..existing.LastIndexOf(']')].TrimEnd() + " " + joinedRefs + "]";
+            }
+            else
+            {
+                var indirect = PdfDictionaryText.ReadReference(dict, valueAt);
+                if (indirect.objNum > 0 && objectMap.TryGetValue(indirect.objNum, out var entry))
+                {
+                    var raw = Encoding.Latin1.GetString(ReadObjectBytes(sourceBytes, entry.offset));
+                    var lb = raw.IndexOf('[');
+                    var rb = raw.LastIndexOf(']');
+                    if (lb >= 0 && rb > lb)
+                    {
+                        var inner = raw[(lb + 1)..rb].Trim();
+                        newValue = string.IsNullOrEmpty(inner)
+                            ? $"[{joinedRefs}]"
+                            : $"[{inner} {joinedRefs}]";
+                    }
+                    else
+                    {
+                        newValue = $"[{joinedRefs}]";
+                    }
+                }
+                else
+                {
+                    newValue = $"[{joinedRefs}]";
+                }
+            }
+
+            updated = ReplaceRange(dict, valueAt, valueEnd, newValue);
+        }
+
+        fonts.DictionaryPatches[pageObjectNumber] = updated;
     }
 
     // ================================================= S19: camada pesquisavel ==

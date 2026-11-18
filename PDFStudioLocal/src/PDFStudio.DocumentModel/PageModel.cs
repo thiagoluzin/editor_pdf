@@ -86,6 +86,11 @@ public sealed class PageModel
     /// </remarks>
     public List<ImageObject> InsertedImageObjects { get; } = [];
 
+    /// <summary>
+    /// Anotações e marcações visuais da Fase 4 adicionadas na sessão (destaques, notas, carimbos, tinta, marca d'água).
+    /// </summary>
+    public List<PdfAnnotationItem> Annotations { get; } = [];
+
     public IReadOnlyList<VectorPath> VectorPaths { get; init; } = [];
 
     /// <summary>Diagnosticos gerados ao analisar esta pagina.</summary>

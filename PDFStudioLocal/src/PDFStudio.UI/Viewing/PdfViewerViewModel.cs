@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Analysis;
+using PDFStudio.Core.Annotations;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
 using PDFStudio.Core.Pdf;
@@ -2604,6 +2605,60 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
         var pages = EnumeratePageModels();
         return EditPlanBuilder.CollectDirtyPlans(pages, _textEngine);
+    }
+
+    /// <summary>Fase 4: devolve as páginas com anotações/marcações acumuladas na sessão.</summary>
+    public IReadOnlyList<PageModel> GetOverlayPages() =>
+        EnumeratePageModels().Where(p => p.Annotations.Count > 0).ToList();
+
+    /// <summary>Fase 4: obtém o <see cref="PageModel"/> da página informada (0-based).</summary>
+    public PageModel? GetPageModel(int pageIndex) => _objectProvider?.GetPageModel(pageIndex);
+
+    /// <summary>Fase 4: adiciona uma anotação/carimbo empilhada na <see cref="CommandStack"/>.</summary>
+    public bool AddAnnotationItem(PdfAnnotationItem item, string? description = null)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (_stack is null || _objectProvider?.GetPageModel(item.PageIndex) is not { } page)
+        {
+            return false;
+        }
+
+        _stack.Push(new AddAnnotationCommand(page, item, description));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    /// <summary>Fase 4: remove uma anotação existente via comando desfazível.</summary>
+    public bool RemoveAnnotationItem(PdfAnnotationItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (_stack is null || _objectProvider?.GetPageModel(item.PageIndex) is not { } page)
+        {
+            return false;
+        }
+
+        if (!page.Annotations.Contains(item))
+        {
+            return false;
+        }
+
+        _stack.Push(new RemoveAnnotationCommand(page, item));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    /// <summary>Fase 4: aplica um lote de marcações em múltiplas páginas num único Undo.</summary>
+    public bool AddAnnotationBatch(IReadOnlyList<(PageModel Page, PdfAnnotationItem Item)> items, string description)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (_stack is null || items.Count == 0)
+        {
+            return false;
+        }
+
+        _stack.Push(new AddAnnotationBatchCommand(items, description));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
     }
 
     /// <summary>

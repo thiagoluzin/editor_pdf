@@ -99,6 +99,9 @@ public static class PageTreePlanner
         // 2. Rotacao: sempre na pagina, nunca no ancestral.
         ApplyRotations(visible, tree, finalOrder, patches, newObjects);
 
+        // 2b. Recorte (/CropBox): aplica overrides da Fase 4 direto na pagina.
+        ApplyCrops(visible, tree, finalOrder, patches, newObjects);
+
         // 3. Remonta o /Kids da raiz na ordem final e corrige o /Count.
         var root = tree.Interior[tree.RootObjectNumber];
         patches[tree.RootObjectNumber] = SetEntry(
@@ -367,12 +370,50 @@ public static class PageTreePlanner
             parts.Add(rotated == 1 ? "1 pagina girada" : $"{rotated} paginas giradas");
         }
 
+        var cropped = sequence.All.Count(e => e.CropBoxOverride.HasValue);
+        if (cropped > 0)
+        {
+            parts.Add(cropped == 1 ? "1 pagina recortada" : $"{cropped} paginas recortadas");
+        }
+
         if (parts.Count == 0)
         {
             parts.Add("ordem das paginas alterada");
         }
 
         return string.Join(", ", parts) + $" — {sequence.VisibleCount} pagina(s) no arquivo";
+    }
+
+    private static void ApplyCrops(
+        IReadOnlyList<PageEntry> visible,
+        PdfPageTree tree,
+        List<int> finalOrder,
+        Dictionary<int, string> patches,
+        List<PageTreeNewObject> newObjects)
+    {
+        for (var i = 0; i < visible.Count; i++)
+        {
+            if (visible[i].CropBoxOverride is not { } cropBox)
+            {
+                continue;
+            }
+
+            var pageNumber = finalOrder[i];
+            var newIndex = newObjects.FindIndex(item => item.ObjectNumber == pageNumber);
+            var current = patches.TryGetValue(pageNumber, out var patched)
+                ? patched
+                : newIndex >= 0 ? newObjects[newIndex].Dictionary : tree.Leaves[pageNumber].Dictionary;
+
+            var value = string.Create(
+                CultureInfo.InvariantCulture,
+                $"[{cropBox.Left:0.###} {cropBox.Bottom:0.###} {cropBox.Right:0.###} {cropBox.Top:0.###}]");
+
+            var updated = SetEntry(current, "/CropBox", value);
+            if (newIndex >= 0)
+                newObjects[newIndex] = newObjects[newIndex] with { Dictionary = updated };
+            else
+                patches[pageNumber] = updated;
+        }
     }
 
     private static int Normalize(int degrees)

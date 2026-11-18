@@ -14,7 +14,10 @@ public sealed class DocumentSaveTransaction
         IReadOnlyList<TextEditPlan> plans, PageSequence? pages,
         IReadOnlyList<ScannedEditPatch> scanned, Action<string>? validate = null,
         string? expectedDestinationSha256 = null,
-        bool permitirPerdaDeAssinatura = false)
+        bool permitirPerdaDeAssinatura = false,
+        IReadOnlyList<PDFStudio.DocumentModel.PageModel>? overlayPages = null,
+        IReadOnlyList<PDFStudio.DocumentModel.PdfBookmarkNode>? bookmarks = null,
+        bool writeOutlines = false)
     {
         var destination = Path.GetFullPath(outputPath);
         var id = Guid.NewGuid().ToString("N");
@@ -28,6 +31,8 @@ public sealed class DocumentSaveTransaction
             var writer = new IncrementalPatchWriter();
             if (plans.Count > 0)
                 GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, plans, null, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
+            if ((overlayPages is { Count: > 0 } && overlayPages.Any(p => p.Annotations.Count > 0)) || writeOutlines)
+                GravadorComResgate.Aplicar(staged, input => writer.ApplyPageOverlaysAndOutlines(input, staged, overlayPages ?? [], bookmarks, writeOutlines, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
             // OCR and image references still refer to the ORIGINAL page order.
             // Apply before page operations, so duplicates inherit the edited content.
             if (scanned.Count > 0)

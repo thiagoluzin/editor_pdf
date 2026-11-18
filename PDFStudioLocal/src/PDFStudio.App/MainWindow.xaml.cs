@@ -48,14 +48,12 @@ public partial class MainWindow : Window
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
     private void OnCapabilitiesClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "PDF Studio Local — versão 2.0 (Fase 2)\n\n" +
+        "PDF Studio Local — versão 2.0 (Estilo Adobe Acrobat Pro DC + Fase 4)\n\n" +
+        "• Interface estilo Adobe Acrobat Pro DC: Barra superior PDF | Início | Ferramentas | Abas, Central de Ferramentas categorizada, Barra Contextual, Painel Esquerdo (Miniaturas/Marcadores/Comentários) e Painel Direito de Ferramentas.\n" +
         "• Sessão viva com prévia imediata no canvas, Desfazer/Refazer contínuo após Ctrl+S e crash recovery SQLite WAL.\n" +
-        "• Shell moderno: Multi-Abas, Split View (lado a lado), Left Rail colapsável, Right Inspector unificado, Paleta de Comandos (Ctrl+K), Modo Escuro Inteligente e Impressão (Ctrl+P) com zoom até 800%.\n" +
-        "• Busca (inclusive frases com múltiplas palavras), edição de texto compatível, multiline, exclusão de texto inserido, estilo, cores e inserção.\n" +
-        "• Imagens: inserir, extrair, substituir, mover, redimensionar e remover. Páginas: girar, mover, duplicar, remover e dividir PDF.\n" +
-        "• Segurança: proteger PDF com senha/permissões (AES-128/256) e remover senha.\n" +
-        "• Exportação Office: Word (.docx) e PowerPoint (.pptx) nos modos Editável e Alta fidelidade; Excel (.xlsx) para tabelas.\n" +
-        "• Compressão (incluindo PDFs 1.5+ /ObjStm) e Processamento em lote.",
+        "• Anotações (/Annots): Destacar, Sublinhar, Tachado, Nota Adesiva, Carimbos (APROVADO/CONFIDENCIAL/RASCUNHO), Retângulos, Marcadores (/Outlines), Cabeçalho/Rodapé, Marca d'Água, Numeração Bates e Recortar Página (/CropBox).\n" +
+        "• Edição avançada: parágrafos multi-linha (Unir/Dividir), subsetting TrueType, clique direto em regiões escaneadas (ClearScan), Split View, Paleta de Comandos (Ctrl+K), Modo Escuro Inteligente, Impressão (Ctrl+P) e Zoom até 800%.\n" +
+        "• Ferramentas completas: Dividir, Criar/Juntar, Proteger AES-256, Remover senha, Comprimir (PDF 1.5+ /ObjStm), Exportar Word/Excel/PPTX e Lote.",
         "Capacidades e limitações", MessageBoxButton.OK, MessageBoxImage.Information);
 
     private void OnExitClick(object sender, RoutedEventArgs e)

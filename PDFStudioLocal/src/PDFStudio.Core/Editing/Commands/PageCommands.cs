@@ -209,3 +209,34 @@ public sealed class InsertBlankPageCommand : PageCommandBase
 
     private sealed record Payload(int AfterId, int NewId);
 }
+
+/// <summary>Define ou remove recorte (<c>/CropBox</c>) de páginas selecionadas com suporte a <c>Undo</c>/<c>Redo</c>.</summary>
+public sealed class CropPageCommand : PageCommandBase
+{
+    private readonly IReadOnlyList<int> _ids;
+    private readonly PDFStudio.DocumentModel.ModelBounds? _cropBox;
+
+    public CropPageCommand(PageSequence sequence, IEnumerable<int> ids, PDFStudio.DocumentModel.ModelBounds? cropBox)
+        : base(sequence)
+    {
+        _ids = ids?.ToList() ?? throw new ArgumentNullException(nameof(ids));
+        if (_ids.Count == 0)
+        {
+            throw new ArgumentException("Nenhuma pagina para recortar.", nameof(ids));
+        }
+
+        _cropBox = cropBox;
+    }
+
+    public override string Description =>
+        _cropBox is null
+            ? $"Restaurar recorte de {_ids.Count} pagina(s)"
+            : $"Recortar {_ids.Count} pagina(s)";
+
+    public override void Execute() => Sequence.ApplyCrop(_ids, _cropBox);
+
+    public override CommandRecord Serialize() =>
+        Record(string.Join(',', _ids), new Payload(_ids, _cropBox));
+
+    private sealed record Payload(IReadOnlyList<int> Ids, PDFStudio.DocumentModel.ModelBounds? CropBox);
+}

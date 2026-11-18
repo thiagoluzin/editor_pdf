@@ -31,6 +31,9 @@ public sealed class PageEntry
     /// <summary>Marcada como excluida: sai da ordem visivel, volta no <c>Undo</c>.</summary>
     public bool IsDeleted { get; set; }
 
+    /// <summary>Recorte (/CropBox) aplicado na sessão em pontos PDF nativos (Fase 4).</summary>
+    public PDFStudio.DocumentModel.ModelBounds? CropBoxOverride { get; set; }
+
     /// <summary>
     /// <c>Id</c> da pagina da qual esta e copia; <c>-1</c> quando nao e duplicata.
     /// </summary>
@@ -45,6 +48,7 @@ public sealed class PageEntry
         SourceIndex = SourceIndex,
         RotationDelta = RotationDelta,
         IsDeleted = IsDeleted,
+        CropBoxOverride = CropBoxOverride,
         DuplicateOf = DuplicateOf,
     };
 }
@@ -96,7 +100,7 @@ public sealed class PageSequence
     public int VisibleCount => _entries.Count(e => !e.IsDeleted);
 
     public bool HasChanges => _entries.Any(e =>
-        e.IsDeleted || e.RotationDelta != 0 || e.IsBlank || e.DuplicateOf >= 0)
+        e.IsDeleted || e.RotationDelta != 0 || e.CropBoxOverride.HasValue || e.IsBlank || e.DuplicateOf >= 0)
         || !_entries.Where(e => !e.IsDeleted).Select(e => e.SourceIndex)
             .SequenceEqual(Enumerable.Range(0, _entries.Count(e => !e.IsDeleted)));
 
@@ -151,6 +155,16 @@ public sealed class PageSequence
         foreach (var entry in _entries.Where(e => set.Contains(e.Id)))
         {
             entry.RotationDelta = Normalize(entry.RotationDelta + quarters);
+        }
+    }
+
+    /// <summary>Define ou limpa o recorte (<c>/CropBox</c>) nas páginas escolhidas.</summary>
+    public void ApplyCrop(IEnumerable<int> ids, PDFStudio.DocumentModel.ModelBounds? cropBox)
+    {
+        var set = ids.ToHashSet();
+        foreach (var entry in _entries.Where(e => set.Contains(e.Id)))
+        {
+            entry.CropBoxOverride = cropBox;
         }
     }
 
