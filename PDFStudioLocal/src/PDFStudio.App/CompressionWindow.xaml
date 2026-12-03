@@ -4,7 +4,7 @@
         xmlns:compression="clr-namespace:PDFStudio.UI.Compression;assembly=PDFStudio.UI"
         Title="Comprimir PDF — PDF Studio Local"
         Width="780" Height="740"
-        MinWidth="620" MinHeight="560"
+        MinWidth="310" MinHeight="280"
         WindowStartupLocation="CenterOwner"
         Loaded="OnLoaded"
         Background="{StaticResource ShellBackgroundBrush}">

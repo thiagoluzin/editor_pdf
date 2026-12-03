@@ -56,7 +56,14 @@ public sealed class ThumbnailDiskCache : IDisposable
     /// Le a miniatura pronta. Devolve <c>null</c> quando ainda nao existe —
     /// nesse caso quem chama renderiza.
     /// </summary>
-    public byte[]? TryGet(string contentKey, int pageIndex) => GetStore(contentKey).TryGet(pageIndex);
+    public byte[]? TryGet(string contentKey, int pageIndex)
+    {
+        lock (_sync)
+        {
+            try { return GetStore(contentKey).TryGet(pageIndex); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
 
     /// <summary>
     /// Grava a miniatura. Falha de disco aqui nao e fatal: no maximo o cache
@@ -69,7 +76,11 @@ public sealed class ThumbnailDiskCache : IDisposable
         using var image = SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, PngQuality);
 
-        return data is not null && GetStore(contentKey).Put(pageIndex, data.AsSpan());
+        lock (_sync)
+        {
+            try { return data is not null && GetStore(contentKey).Put(pageIndex, data.AsSpan()); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
     }
 
     /// <summary>Apaga as miniaturas de um documento.</summary>
@@ -158,13 +169,15 @@ public sealed class ThumbnailDiskCache : IDisposable
 
         internal DocumentStore(string path)
         {
-            _stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-            Scan();
+            try { _stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read); }
+            catch (IOException) { _stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+            try { Scan(); }
+            catch { _stream.Dispose(); throw; }
         }
 
         private void Scan()
         {
-            _stream.Position = 0;
+            _stream.Position = _end;
             var header = new byte[HeaderSize];
 
             while (true)
@@ -194,16 +207,17 @@ public sealed class ThumbnailDiskCache : IDisposable
 
                 // Republicacao de uma pagina: a ultima versao vale.
                 _index[pageIndex] = (position + HeaderSize, length);
-                _stream.Position = position + HeaderSize + length;
+                _end = position + HeaderSize + length;
+                _stream.Position = _end;
             }
 
             // Trunca qualquer sobra corrompida para o arquivo voltar a crescer limpo.
-            _end = _stream.Position;
-            _stream.SetLength(_end);
+            if (_stream.CanWrite && _stream.Length != _end) _stream.SetLength(_end);
         }
 
         internal byte[]? TryGet(int pageIndex)
         {
+            if (!_stream.CanWrite && _stream.Length > _end) Scan();
             if (!_index.TryGetValue(pageIndex, out var entry))
             {
                 return null;
@@ -211,12 +225,13 @@ public sealed class ThumbnailDiskCache : IDisposable
 
             var buffer = new byte[entry.Length];
             _stream.Position = entry.Offset;
-            var read = _stream.Read(buffer, 0, entry.Length);
-            return read == entry.Length ? buffer : null;
+            _stream.ReadExactly(buffer);
+            return buffer;
         }
 
         internal bool Put(int pageIndex, ReadOnlySpan<byte> payload)
         {
+            if (!_stream.CanWrite) return false;
             try
             {
                 _stream.Position = _end;

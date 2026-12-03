@@ -21,35 +21,87 @@ namespace PDFStudio.Rendering;
 /// interrompido no meio — quem cancela descarta o resultado.
 /// </para>
 /// </remarks>
-internal sealed class PdfiumDocument : IPdfDocument
+internal sealed partial class PdfiumDocument : IPdfDocument
 {
     public const int MaxRenderDimensionPx = 6144;
     private IntPtr _document;
     private volatile bool _disposed;
     private readonly string? _snapshotPath;
     private readonly FileStream? _snapshotProtection;
+    private readonly System.Security.SecureString? _navigationPassword;
+    private readonly bool _hasAcroForm;
+    private PdfiumFormRenderer? _forms;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _knockout = new();
+    [System.Runtime.InteropServices.DllImport(PdfiumNative.LibraryName)]
+    private static extern int FPDFPage_HasTransparency(nint page);
+    [System.Runtime.InteropServices.DllImport(PdfiumNative.LibraryName)]
+    private static extern int FPDFPageObj_HasTransparency(nint item);
 
-    internal PdfiumDocument(string filePath, IntPtr document, int pageCount, string? snapshotPath = null)
+    private static bool MayContainTransparency(nint page)
+    {
+        if (FPDFPage_HasTransparency(page) != 0) return true;
+        int count = FPDFPage_CountObjects(page);
+        for (int i = 0; i < count; i++)
+        {
+            var item = FPDFPage_GetObject(page, i);
+            if (FPDFPageObj_GetType(item) == 5 || FPDFPageObj_HasTransparency(item) != 0) return true;
+        }
+        return false;
+    }
+
+    internal PdfiumDocument(string filePath, IntPtr document, int pageCount, string contentHash, string? snapshotPath = null, string? password = null)
     {
         FilePath = filePath;
         _document = document;
         PageCount = pageCount;
+        _hasAcroForm = PdfiumFormRenderer.FPDF_GetFormType(document) == 1;
+        SecurityRevision = PdfiumNative.FPDF_GetSecurityHandlerRevision(document);
+        ReaderPermissions = PdfiumNative.FPDF_GetDocUserPermissions(document);
         _snapshotPath = snapshotPath;
         if (snapshotPath is not null)
             _snapshotProtection = new FileStream(snapshotPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        try
+        SourceSha256 = contentHash;
+        if (IsEncrypted && !string.IsNullOrEmpty(password))
         {
-            using var source = new FileStream(SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            SourceSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source));
+            _navigationPassword = new System.Security.SecureString();
+            foreach (char value in password) _navigationPassword.AppendChar(value);
+            _navigationPassword.MakeReadOnly();
         }
-        catch { _snapshotProtection?.Dispose(); throw; }
     }
 
     public string FilePath { get; }
     public string SourcePath => _snapshotPath ?? FilePath;
+    public bool OwnsImmutableSnapshot => _snapshotPath is not null;
     public string SourceSha256 { get; }
 
     public int PageCount { get; }
+    internal int SecurityRevision { get; }
+    internal uint ReaderPermissions { get; }
+    public bool IsEncrypted => SecurityRevision >= 0;
+
+    public PDFStudio.DocumentModel.ModelMatrix DisplayToPage(int pageIndex)
+    {
+        var size = GetPageSize(pageIndex);
+        const int grid = 1_000_000;
+        PdfiumLibrary.Gate.Wait();
+        IntPtr page = 0;
+        try
+        {
+            EnsureNotDisposed();
+            page = LoadPage(pageIndex);
+            if (PdfiumNative.FPDF_DeviceToPage(page, 0, 0, grid, grid, 0, 0, grid, out var x, out var y) == 0 ||
+                PdfiumNative.FPDF_DeviceToPage(page, 0, 0, grid, grid, 0, grid, grid, out var rightX, out var rightY) == 0 ||
+                PdfiumNative.FPDF_DeviceToPage(page, 0, 0, grid, grid, 0, 0, 0, out var topX, out var topY) == 0)
+                throw new InvalidDataException($"Falha ao medir a orientação da página {pageIndex + 1}.");
+            return new((rightX - x) / size.Width, (rightY - y) / size.Width,
+                (topX - x) / size.Height, (topY - y) / size.Height, x, y);
+        }
+        finally
+        {
+            if (page != 0) PdfiumNative.FPDF_ClosePage(page);
+            PdfiumLibrary.Gate.Release();
+        }
+    }
 
     public PdfSize GetPageSize(int pageIndex)
     {
@@ -60,17 +112,21 @@ internal sealed class PdfiumDocument : IPdfDocument
         {
             EnsureNotDisposed();
 
-            var page = LoadPage(pageIndex);
-            try
+            // The page dictionary supplies the rotated size without decoding the content stream.
+            if (PdfiumNative.FPDF_GetPageSizeByIndex(_document, pageIndex, out var width, out var height) == 0 ||
+                !(width > 0 && height > 0 && double.IsFinite(width) && double.IsFinite(height)))
             {
-                return new PdfSize(
-                    PdfiumNative.FPDF_GetPageWidthF(page),
-                    PdfiumNative.FPDF_GetPageHeightF(page));
+                var page = LoadPage(pageIndex);
+                try
+                {
+                    width = PdfiumNative.FPDF_GetPageWidthF(page);
+                    height = PdfiumNative.FPDF_GetPageHeightF(page);
+                    if (!(width > 0 && height > 0 && double.IsFinite(width) && double.IsFinite(height)))
+                        throw new PdfCorruptedException($"A página {pageIndex + 1} não tem dimensões válidas.");
+                }
+                finally { PdfiumNative.FPDF_ClosePage(page); }
             }
-            finally
-            {
-                PdfiumNative.FPDF_ClosePage(page);
-            }
+            return new PdfSize(width, height);
         }
         finally
         {
@@ -79,9 +135,60 @@ internal sealed class PdfiumDocument : IPdfDocument
     }
 
     public SKBitmap RenderPage(int pageIndex, double scale, CancellationToken cancellationToken = default)
+        => Render(pageIndex, scale, null, cancellationToken);
+
+    public bool SupportsRegionRendering => true;
+
+    public IReadOnlyList<PDFStudio.DocumentModel.ModelBounds> GetAnnotationBounds(int pageIndex)
+    {
+        var bounds = new List<PDFStudio.DocumentModel.ModelBounds>();
+        PdfiumLibrary.Gate.Wait();
+        IntPtr page = 0;
+        try
+        {
+            EnsureNotDisposed();
+            page = LoadPage(pageIndex);
+            int count = PdfiumNative.FPDFPage_GetAnnotCount(page);
+            for (int i = 0; i < count; i++)
+            {
+                var annotation = PdfiumNative.FPDFPage_GetAnnot(page, i);
+                if (annotation == 0) continue;
+                try
+                {
+                    if (PdfiumNative.FPDFAnnot_GetRect(annotation, out var rect) != 0)
+                        bounds.Add(PDFStudio.DocumentModel.ModelBounds.FromEdges(rect.Left, rect.Bottom, rect.Right, rect.Top));
+                }
+                finally { PdfiumNative.FPDFPage_CloseAnnot(annotation); }
+            }
+        }
+        finally
+        {
+            if (page != 0) PdfiumNative.FPDF_ClosePage(page);
+            PdfiumLibrary.Gate.Release();
+        }
+        return bounds;
+    }
+
+    public SKBitmap RenderRegion(int pageIndex, double scale, SKRectI pixels, CancellationToken token)
+        => Render(pageIndex, scale, pixels, token);
+
+    public SKBitmap RenderWithThinLines(int pageIndex, double scale, SKRectI? region, CancellationToken token) =>
+        Render(pageIndex, scale, region, token, thinLines: true);
+
+    public SKBitmap RenderForDisplay(int pageIndex, double scale, SKRectI? region, bool showComments, bool thinLines, CancellationToken token)
+        => Render(pageIndex, scale, region, token, thinLines: thinLines, showComments: showComments);
+
+    public SKBitmap RenderForPrint(int pageIndex, double scale, SKRectI? region = null, CancellationToken token = default)
+        => Render(pageIndex, scale, region, token, flags: PdfiumNative.PrintRenderFlags);
+
+    public SKBitmap RenderTransparentPage(int pageIndex, double scale, CancellationToken token) => Render(pageIndex, scale, null, token, 0);
+
+    private SKBitmap Render(int pageIndex, double scale, SKRectI? region, CancellationToken cancellationToken,
+        uint background = 0xFFFFFFFF, int flags = PdfiumNative.DefaultRenderFlags, bool thinLines = false, bool showComments = true,
+        ComparisonLayer? comparisonLayer = null)
     {
         ValidatePageIndex(pageIndex);
-        if (double.IsNaN(scale) || scale <= 0)
+        if (!double.IsFinite(scale) || scale <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(scale), scale, "A escala deve ser um numero positivo.");
         }
@@ -94,18 +201,24 @@ internal sealed class PdfiumDocument : IPdfDocument
             EnsureNotDisposed();
 
             var page = LoadPage(pageIndex);
-            int width;
-            int height;
+            int fullWidth, fullHeight;
+            double pageWidth, pageHeight;
+            bool transparentArt;
             try
             {
-                width = Math.Max(1, (int)Math.Round(PdfiumNative.FPDF_GetPageWidthF(page) * scale));
-                height = Math.Max(1, (int)Math.Round(PdfiumNative.FPDF_GetPageHeightF(page) * scale));
-                var maxDim = Math.Max(width, height);
-                if (maxDim > MaxRenderDimensionPx)
+                pageWidth = PdfiumNative.FPDF_GetPageWidthF(page);
+                pageHeight = PdfiumNative.FPDF_GetPageHeightF(page);
+                transparentArt = comparisonLayer == null && !IsEncrypted && (_knockout.TryGetValue(pageIndex, out var known)
+                    ? known : MayContainTransparency(page));
+                if (!transparentArt && comparisonLayer == null) _knockout.TryAdd(pageIndex, false);
+                fullWidth = Math.Max(1, checked((int)Math.Round(pageWidth * scale)));
+                fullHeight = Math.Max(1, checked((int)Math.Round(pageHeight * scale)));
+                var maxDim = Math.Max(fullWidth, fullHeight);
+                if (region is null && maxDim > MaxRenderDimensionPx)
                 {
                     var clampRatio = MaxRenderDimensionPx / (double)maxDim;
-                    width = Math.Max(1, (int)Math.Round(width * clampRatio));
-                    height = Math.Max(1, (int)Math.Round(height * clampRatio));
+                    fullWidth = Math.Max(1, (int)Math.Round(fullWidth * clampRatio));
+                    fullHeight = Math.Max(1, (int)Math.Round(fullHeight * clampRatio));
                 }
             }
             finally
@@ -114,6 +227,34 @@ internal sealed class PdfiumDocument : IPdfDocument
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            var bounds = region ?? SKRectI.Create(fullWidth, fullHeight);
+            if (bounds.Left < 0 || bounds.Top < 0 || bounds.Right > fullWidth || bounds.Bottom > fullHeight ||
+                bounds.IsEmpty || bounds.Width > MaxRenderDimensionPx || bounds.Height > MaxRenderDimensionPx)
+                throw new ArgumentOutOfRangeException(nameof(region));
+            int width = bounds.Width, height = bounds.Height;
+
+            if (transparentArt && (!_knockout.TryGetValue(pageIndex, out var knockout) || knockout))
+            {
+                // No open page handle here. Probing a PDF or launching the colour renderer must not hold the global PDFium gate.
+                PdfiumLibrary.Gate.Release();
+                try
+                {
+                    knockout = _knockout.GetOrAdd(pageIndex, index =>
+                    {
+                        try { return KnockoutGroups.OnPage(SourcePath, index, cancellationToken); }
+                        catch (Exception ex) when (ex is IOException or FormatException or ArgumentException or
+                            UglyToad.PdfPig.Core.PdfDocumentFormatException or NotSupportedException)
+                        {
+                            return false;
+                        }
+                    });
+                    if (knockout)
+                        return KnockoutGroups.Render(SourcePath, pageIndex, fullWidth / pageWidth, fullHeight / pageHeight,
+                            fullHeight, bounds, background == 0, flags == PdfiumNative.PrintRenderFlags, cancellationToken, showComments);
+                }
+                finally { PdfiumLibrary.Gate.Wait(); }
+                EnsureNotDisposed();
+            }
 
             // PDFium escreve direto no buffer do SKBitmap: sem copia extra.
             //
@@ -152,10 +293,20 @@ internal sealed class PdfiumDocument : IPdfDocument
 
                     try
                     {
-                        // Fundo branco: PDF transparente nao deve virar preto.
-                        PdfiumNative.FPDFBitmap_FillRect(nativeBitmap, 0, 0, width, height, 0xFFFFFFFF);
-                        PdfiumNative.FPDF_RenderPageBitmap(
-                            nativeBitmap, page, 0, 0, width, height, 0, PdfiumNative.DefaultRenderFlags);
+                        PdfiumNative.FPDFBitmap_FillRect(nativeBitmap, 0, 0, width, height, background);
+                        void Draw() => PdfiumNative.FPDF_RenderPageBitmap(
+                            nativeBitmap, page, -bounds.Left, -bounds.Top, fullWidth, fullHeight, 0, flags);
+                        void DrawPageAndFields()
+                        {
+                            if (thinLines) DrawWithThinLines(page, Draw, cancellationToken);
+                            else Draw();
+                            if (!_hasAcroForm || comparisonLayer is not (null or ComparisonLayer.Annotations)) return;
+                            _forms ??= new PdfiumFormRenderer(_document);
+                            _forms.Draw(nativeBitmap, page, pageIndex, -bounds.Left, -bounds.Top, fullWidth, fullHeight, flags);
+                        }
+                        if (comparisonLayer is { } layer) DrawComparisonLayer(page,layer,DrawPageAndFields,cancellationToken);
+                        else if (showComments) DrawPageAndFields();
+                        else DrawWithoutComments(page, DrawPageAndFields, cancellationToken);
                     }
                     finally
                     {
@@ -195,9 +346,11 @@ internal sealed class PdfiumDocument : IPdfDocument
             }
 
             _disposed = true;
+            _navigationPassword?.Dispose();
 
             if (_document != IntPtr.Zero)
             {
+                _forms?.Dispose();
                 PdfiumNative.FPDF_CloseDocument(_document);
                 _document = IntPtr.Zero;
             }

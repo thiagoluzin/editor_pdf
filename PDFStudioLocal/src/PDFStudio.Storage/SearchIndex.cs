@@ -45,7 +45,7 @@ public sealed class SearchIndex : IDisposable
     /// Versao do esquema. Se mudar, o banco existente e descartado e recriado:
     /// e dado derivado (contrato §2), nao ha o que migrar.
     /// </summary>
-    private const int SchemaVersion = 3;
+    private const int SchemaVersion = 4;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -74,25 +74,34 @@ public sealed class SearchIndex : IDisposable
         };
 
         var connection = new SqliteConnection(builder.ToString());
-        connection.Open();
-
-        // Dado derivado: se a maquina cair no meio da indexacao, o pior que
-        // acontece e reconstruir. Nao vale pagar fsync por pagina indexada.
-        Exec(connection, "PRAGMA journal_mode = WAL;");
-        Exec(connection, "PRAGMA synchronous = OFF;");
-
-        if (ReadUserVersion(connection) != SchemaVersion)
+        try
         {
-            DropSchema(connection);
-            CreateSchema(connection);
-            Exec(connection, $"PRAGMA user_version = {SchemaVersion};");
+            connection.Open();
+            Exec(connection, "PRAGMA journal_mode = WAL;");
+            Exec(connection, "PRAGMA synchronous = NORMAL;");
+            if (ReadUserVersion(connection) != SchemaVersion)
+            {
+                Exec(connection, "BEGIN IMMEDIATE;");
+                try
+                {
+                    if (ReadUserVersion(connection) != SchemaVersion)
+                    {
+                        DropSchema(connection);
+                        CreateSchema(connection);
+                        Exec(connection, $"PRAGMA user_version = {SchemaVersion};");
+                    }
+                    Exec(connection, "COMMIT;");
+                }
+                catch { Exec(connection, "ROLLBACK;"); throw; }
+            }
+            return new SearchIndex(connection);
         }
-
-        return new SearchIndex(connection);
+        catch { connection.Dispose(); throw; }
     }
 
     private static void CreateSchema(SqliteConnection connection)
     {
+        Exec(connection, "CREATE TABLE completed_pages(page INTEGER PRIMARY KEY);");
         Exec(connection, """
             CREATE TABLE IF NOT EXISTS hits (
                 id    INTEGER PRIMARY KEY,
@@ -136,6 +145,7 @@ public sealed class SearchIndex : IDisposable
 
     private static void DropSchema(SqliteConnection connection)
     {
+        Exec(connection, "DROP TABLE IF EXISTS completed_pages;");
         Exec(connection, "DROP TRIGGER IF EXISTS hits_ai;");
         Exec(connection, "DROP TRIGGER IF EXISTS hits_ad;");
         Exec(connection, "DROP TRIGGER IF EXISTS hits_au;");
@@ -186,12 +196,17 @@ public sealed class SearchIndex : IDisposable
                 }
             }
 
+            using var complete = _connection.CreateCommand();
+            complete.Transaction = transaction;
+            complete.CommandText = "INSERT OR IGNORE INTO completed_pages VALUES($page)";
+            complete.Parameters.AddWithValue("$page", pageIndex);
+            complete.ExecuteNonQuery();
             transaction.Commit();
         }
     }
 
     /// <summary>
-    /// Quantas paginas ja estao indexadas. -1 se o indice nunca foi construido.
+    /// Número de páginas contíguas indexadas desde a primeira, incluindo páginas sem texto.
     /// </summary>
     public int IndexedPageCount
     {
@@ -201,7 +216,11 @@ public sealed class SearchIndex : IDisposable
             {
                 EnsureOpen();
                 using var command = _connection.CreateCommand();
-                command.CommandText = "SELECT COUNT(DISTINCT page) FROM hits;";
+                command.CommandText = """
+                    SELECT CASE WHEN EXISTS(SELECT 1 FROM completed_pages WHERE page=0) THEN
+                      (SELECT MIN(p.page+1) FROM completed_pages p
+                       WHERE NOT EXISTS(SELECT 1 FROM completed_pages n WHERE n.page=p.page+1)) ELSE 0 END;
+                    """;
                 return Convert.ToInt32(command.ExecuteScalar() ?? 0);
             }
         }
@@ -216,7 +235,9 @@ public sealed class SearchIndex : IDisposable
     /// tokens localizam sequencias adjacentes de palavras na mesma pagina.
     /// </param>
     /// <param name="limit">Limite maximo de ocorrencias.</param>
-    public IReadOnlyList<SearchHit> Query(string query, int limit = 5000)
+    public IReadOnlyList<SearchHit> Query(string query, int limit = 5000) => Query(query, limit, false);
+
+    public IReadOnlyList<SearchHit> Query(string query, int limit, bool matchCase, bool wholeWords = false)
     {
         lock (_gate)
         {
@@ -231,40 +252,44 @@ public sealed class SearchIndex : IDisposable
 
             if (tokens.Count == 1)
             {
-                return QuerySingleToken(tokens[0], limit);
+                return QuerySingleToken(tokens[0], limit, matchCase, wholeWords);
             }
 
-            return QueryPhrase(tokens, limit);
+            return QueryPhrase(tokens, limit, matchCase, wholeWords);
         }
     }
 
-    private IReadOnlyList<SearchHit> QuerySingleToken(string needle, int limit)
+    private IReadOnlyList<SearchHit> QuerySingleToken(string needle, int limit, bool matchCase, bool wholeWords)
     {
         var match = BuildSingleMatch(needle);
         using var command = _connection.CreateCommand();
         command.CommandText =
             "SELECT h.page, h.word, h.term FROM terms t " +
             "JOIN hits h ON h.id = t.rowid " +
-            "WHERE terms MATCH $q ORDER BY rank LIMIT $limit;";
+            "WHERE terms MATCH $q ORDER BY h.page, h.word LIMIT $limit;";
         command.Parameters.AddWithValue("$q", match);
-        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$limit", matchCase || wholeWords ? -1 : limit);
 
         var results = new List<SearchHit>();
         using (var reader = command.ExecuteReader())
         {
-            while (reader.Read())
+            while ((limit < 0 || results.Count < limit) && reader.Read())
             {
                 var term = reader.GetString(2);
-                var start = FindFoldedIndex(term, needle);
-                results.Add(new SearchHit(reader.GetInt32(0), reader.GetInt32(1), start, needle.Length, 1));
+                int start, length = needle.Length;
+                if (matchCase || wholeWords)
+                {
+                    if (!FindToken(term, needle, matchCase, wholeWords, out start, out length)) continue;
+                }
+                else start = FindFoldedIndex(term, needle);
+                results.Add(new SearchHit(reader.GetInt32(0), reader.GetInt32(1), start, length, 1));
             }
         }
 
-        SortReadingOrder(results);
         return results;
     }
 
-    private IReadOnlyList<SearchHit> QueryPhrase(IReadOnlyList<string> tokens, int limit)
+    private IReadOnlyList<SearchHit> QueryPhrase(IReadOnlyList<string> tokens, int limit, bool matchCase, bool wholeWords)
     {
         var firstFolded = FoldDiacritics(tokens[0]);
         var foldedTokens = new string[tokens.Count];
@@ -317,7 +342,9 @@ public sealed class SearchIndex : IDisposable
                 break;
             }
 
-            if (!WordMatchesToken(anchor.Term, firstFolded, isLastToken: false))
+            int anchorStart = FindFoldedIndex(anchor.Term, tokens[0]), anchorLength = tokens[0].Length;
+            if (!WordMatchesToken(anchor.Term, firstFolded, isLastToken: false) ||
+                ((matchCase || wholeWords) && !FindToken(anchor.Term, tokens[0], matchCase, true, out anchorStart, out anchorLength)))
             {
                 continue;
             }
@@ -339,7 +366,8 @@ public sealed class SearchIndex : IDisposable
 
                     var candidateTerm = reader.GetString(1);
                     var isLast = matched == tokens.Count - 1;
-                    if (!WordMatchesToken(candidateTerm, foldedTokens[matched], isLast))
+                    if (!WordMatchesToken(candidateTerm, foldedTokens[matched], isLast) ||
+                        ((matchCase || wholeWords) && !FindToken(candidateTerm, tokens[matched], matchCase, wholeWords || !isLast, out _, out _)))
                     {
                         break;
                     }
@@ -350,21 +378,11 @@ public sealed class SearchIndex : IDisposable
 
             if (matched == tokens.Count)
             {
-                var start = FindFoldedIndex(anchor.Term, tokens[0]);
-                results.Add(new SearchHit(anchor.Page, anchor.Word, start, tokens[0].Length, tokens.Count));
+                results.Add(new SearchHit(anchor.Page, anchor.Word, anchorStart, anchorLength, tokens.Count));
             }
         }
 
         return results;
-    }
-
-    private static void SortReadingOrder(List<SearchHit> results)
-    {
-        results.Sort(static (a, b) =>
-        {
-            var byPage = a.PageIndex.CompareTo(b.PageIndex);
-            return byPage != 0 ? byPage : a.WordIndex.CompareTo(b.WordIndex);
-        });
     }
 
     /// <summary>
@@ -410,6 +428,31 @@ public sealed class SearchIndex : IDisposable
             : string.Equals(foldedWord, foldedToken, StringComparison.Ordinal)
               || foldedWord.StartsWith(foldedToken + "-", StringComparison.Ordinal)
               || foldedWord.StartsWith(foldedToken + "/", StringComparison.Ordinal);
+    }
+
+    private static bool FindToken(string text, string needle, bool matchCase, bool whole, out int start, out int length)
+    {
+        var options = CompareOptions.IgnoreNonSpace | (matchCase ? CompareOptions.None : CompareOptions.IgnoreCase);
+        var comparison = CultureInfo.InvariantCulture.CompareInfo;
+        for (int offset = 0; offset < text.Length;)
+        {
+            int index = comparison.IndexOf(text.AsSpan(offset), needle.AsSpan(), options, out length);
+            if (index < 0 || length == 0) break;
+            start = offset + index;
+            int end = start + length;
+            if ((start == 0 || !WordCharacter(text, start - 1)) && (!whole || end == text.Length || !WordCharacter(text, end)))
+                return true;
+            offset = start + 1;
+        }
+        start = length = 0;
+        return false;
+    }
+
+    private static bool WordCharacter(string text, int index)
+    {
+        if (index > 0 && char.IsLowSurrogate(text[index]) && char.IsHighSurrogate(text[index - 1])) index--;
+        return Rune.TryGetRuneAt(text, index, out var rune) && (Rune.IsLetterOrDigit(rune) || rune.Value == '_' ||
+            Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark);
     }
 
     private static string TrimPunctuation(string value)

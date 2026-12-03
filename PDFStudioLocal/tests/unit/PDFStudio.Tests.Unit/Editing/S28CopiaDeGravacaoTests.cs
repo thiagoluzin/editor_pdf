@@ -208,7 +208,7 @@ public sealed class S28CopiaDeGravacaoTests
                     return new QpdfResult(0, string.Empty, string.Empty, "qpdf falso");
                 }));
 
-            var resultado = preparador.Preparar(original);
+            using var resultado = preparador.Preparar(original);
 
             Assert.True(resultado.Preparada, resultado.Motivo);
             Assert.Contains("normalizado.pdf", resultado.Caminho, StringComparison.Ordinal);
@@ -217,6 +217,12 @@ public sealed class S28CopiaDeGravacaoTests
                 Path.GetFullPath(resultado.Caminho),
                 StringComparison.Ordinal);
             Assert.True(SuporteDeGravacao.AvaliarArquivo(resultado.Caminho).PodeGravar);
+            using var segunda = preparador.Preparar(original);
+            Assert.True(segunda.Preparada, segunda.Motivo);
+            Assert.NotEqual(resultado.Caminho, segunda.Caminho);
+            resultado.Dispose();
+            Assert.False(File.Exists(resultado.Caminho));
+            Assert.True(File.Exists(segunda.Caminho));
         }
         finally
         {
@@ -237,12 +243,14 @@ public sealed class S28CopiaDeGravacaoTests
             var original = Path.Combine(pasta.FullName, "origem.pdf");
             File.WriteAllBytes(original, PdfComMarcador("/Type /ObjStm"));
 
+            string? tentativa = null;
             // qpdf falso que NAO resolve: copia o comprimido como estava.
             var preparador = new CopiaDeGravacaoPorQpdf(new QpdfFalso(
                 new List<string>(),
                 aoDesabilitar: (origem, destino) =>
                 {
                     File.Copy(origem, destino, overwrite: true);
+                    tentativa = destino;
                     return new QpdfResult(0, string.Empty, string.Empty, "qpdf falso");
                 }));
 
@@ -252,11 +260,8 @@ public sealed class S28CopiaDeGravacaoTests
             Assert.Contains("ainda nao e gravavel", resultado.Motivo!, StringComparison.Ordinal);
 
             // O temporario da copia reprovada nao fica no disco.
-            var hash = (uint)Path.GetFullPath(original).GetHashCode(StringComparison.Ordinal);
-            var esperado = Path.Combine(
-                Path.GetTempPath(), "PDFStudioLocal", "gravacao",
-                $"origem-{hash:X8}-normalizado.pdf");
-            Assert.False(File.Exists(esperado));
+            Assert.NotNull(tentativa);
+            Assert.False(File.Exists(tentativa));
         }
         finally
         {

@@ -6,6 +6,21 @@ namespace PDFStudio.Tests.Unit.Analysis;
 
 public sealed class SearchLifetimeTests
 {
+    [Fact]
+    public async Task EmptyPagesAndConcurrentBuildersKeepTheCorrectResumePoint()
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-index-vazio-").FullName;
+        await Task.WhenAll(new[] { 0, 2 }.Select(page => Task.Run(() =>
+        {
+            using var index = SearchIndex.OpenOrCreate("revisao", folder);
+            index.InsertPage(page, page == 0 ? [] : ["terceira"]);
+        })));
+        using var reopened = SearchIndex.OpenOrCreate("revisao", folder);
+        Assert.Equal(1, reopened.IndexedPageCount);
+        reopened.InsertPage(1, []);
+        Assert.Equal(3, reopened.IndexedPageCount);
+        Assert.Equal(2, Assert.Single(reopened.Query("terceira")).PageIndex);
+    }
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public async Task CloseDrainsExtractionOrPreInsertionAndRejectsNewWork(bool beforeInsertion)

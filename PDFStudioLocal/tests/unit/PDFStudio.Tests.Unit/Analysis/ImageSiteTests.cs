@@ -154,22 +154,8 @@ public sealed class ImageSiteTests
         {
             foreach (var image in AnalysisTestSupport.Analyze(file).Pages[0].ImageObjects)
             {
-                // Nos tres sinteticos o desenho e "q <cm> Do Q": profundidade 1.
-                Assert.Equal(1, image.GraphicsStateDepth);
-                Assert.True(image.MatrixRange.IsValid, $"{file} {image.Id} sem range de cm.");
-
-                // A inline tem cm e profundidade, mas NAO e transformavel: ela
-                // nao tem objeto a redefinir, e a politica desta sessao e
-                // recusar mexer em inline em vez de gravar por um caminho que
-                // nao passa pela validacao de XObject. Registrado em PENDENCIAS.
-                if (image.IsInline)
-                {
-                    Assert.False(image.CanTransform);
-                }
-                else
-                {
-                    Assert.True(image.CanTransform, $"{file} {image.Id} deveria ser transformavel.");
-                }
+                Assert.True(image.Range.IsValid);
+                Assert.True(image.CanTransform, $"{file} {image.Id} deveria ser transformavel.");
             }
         }
     }

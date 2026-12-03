@@ -1,3 +1,4 @@
+using PDFStudio.Security;
 using PDFStudio.DocumentModel;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
@@ -64,7 +65,8 @@ public sealed class PdfImageStreamSizer : IImageStreamSizer
             return mapa;
         }
 
-        using var documento = PdfDocument.Open(pdfPath);
+        using var pdfStream = File.OpenRead(pdfPath);
+        using var documento = PdfDocument.Open(pdfStream, PdfReadOptions.Create());
 
         // Uma passada por página, não por imagem: `GetPage` relê a página
         // inteira, e uma página com vinte fotos seria lida vinte vezes.

@@ -6,6 +6,100 @@ namespace PDFStudio.Tests.App;
 
 public sealed partial class SessionTests
 {
+    [Fact]
+    public Task OpenAndFindTextBesideALargeAttachment() => Sta(async () =>
+    {
+        var f = new Fixture();
+        bool gigabytes = Environment.GetEnvironmentVariable("PDFSTUDIO_TEST_GIGABYTE_PDF") == "1";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        void Measure(string stage)
+        {
+            if (Environment.GetEnvironmentVariable("PDFSTUDIO_TEST_LARGE_LOG") is not { Length: > 0 } log) return;
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            File.AppendAllText(log, $"{stage} {watch.Elapsed.TotalSeconds:0.0} s, pico {process.PeakWorkingSet64 / 1048576} MiB{Environment.NewLine}");
+        }
+        try
+        {
+            PDFStudio.Tests.Unit.Support.SyntheticPdf.WriteWithAttachment(f.Source,
+                gigabytes ? (1L << 31) + 1024 * 1024 : 32 * 1024 * 1024);
+            Measure("Preparação");
+            await f.Open();
+            Measure("Abertura, classificação e índice");
+            f.Vm.SearchText = "Contrato";
+            await f.Vm.SearchAsync();
+            Measure("Busca");
+            Assert.Equal(1, f.Vm.MatchCount);
+            var viewer = f.Vm.Viewer!;
+            var originalText = Assert.Single(viewer.GetPageModel(0)!.TextObjects);
+            long originalLength = new FileInfo(f.Source).Length;
+            byte[] originalHash;
+            using (var source = File.OpenRead(f.Source))
+                originalHash = System.Security.Cryptography.SHA256.HashData(source);
+            var replace = new PDFStudio.App.FindReplaceWindow(viewer);
+            try
+            {
+                replace.Query.Text = "Contrato";
+                replace.Replacement.Text = "Contato";
+                await replace.FindAsync();
+                Assert.Single(replace.Results.Items);
+                replace.All.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert.True(f.Vm.HasUnsavedEdits);
+                Measure("Edição");
+                await f.Vm.SaveCommand.ExecuteAsync(null);
+                Assert.False(f.Vm.HasUnsavedEdits, f.Vm.StatusText);
+                Measure("Salvamento e reabertura");
+            }
+            finally { replace.Close(); }
+            var savedText = Assert.Single(new PdfAnalyzer().Analyze(f.Source).Pages[0].TextObjects);
+            Assert.Equal("Contato", savedText.CurrentText);
+            Assert.Equal(originalText.TransformMatrix, savedText.TransformMatrix);
+            Assert.Equal(originalText.Font?.BaseFont, savedText.Font?.BaseFont);
+            using (var saved = File.OpenRead(f.Source))
+            using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+            {
+                Assert.True(saved.Length > originalLength);
+                var buffer = new byte[65536];
+                while (saved.Position < originalLength)
+                {
+                    int take = (int)Math.Min(buffer.Length, originalLength - saved.Position);
+                    saved.ReadExactly(buffer, 0, take);
+                    hash.AppendData(buffer, 0, take);
+                }
+                Assert.Equal(originalHash, hash.GetHashAndReset());
+            }
+            Measure("Verificação de todos os bytes originais");
+            if (gigabytes)
+            {
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+                Assert.InRange(process.PeakWorkingSet64, 1, 768L * 1024 * 1024);
+            }
+        }
+        finally
+        {
+            f.Dispose();
+        }
+    }, TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("PDFSTUDIO_TEST_GIGABYTE_PDF") == "1" ? 420 : 90));
+
+    [Fact]
+    public Task FindUsesTheCurrentTypingAndDropsItAfterUndoWithoutSaving() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        await f.Open();
+        var viewer = f.Vm.Viewer!;
+        var original = System.IO.File.ReadAllBytes(f.Source);
+        viewer.IsInsertMode = true;
+        Assert.True(viewer.BeginInsertDrag(0, 30 * viewer.Zoom, 70 * viewer.Zoom));
+        Assert.True(viewer.EndInsertDrag(0, 320 * viewer.Zoom, 125 * viewer.Zoom));
+        viewer.TextDraft!.Text = "PESQUISAR ESTA PALAVRA";
+        f.Vm.SearchText = "PESQUISAR";
+        await f.Vm.SearchAsync();
+        Assert.Equal(1, f.Vm.MatchCount);
+        f.Vm.UndoCommand.Execute(null);
+        await f.Vm.SearchAsync();
+        Assert.Equal(0, f.Vm.MatchCount);
+        Assert.Equal(original, System.IO.File.ReadAllBytes(f.Source));
+    });
+
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public Task ClosingOrSwitchingWhileExtractingKeepsDispatcherAlive(bool switchDocument) => Sta(async () =>

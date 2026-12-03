@@ -17,6 +17,18 @@ public sealed partial class PdfPageViewModel : ObservableObject
     private double _width;
     private double _height;
     private BitmapSource? _image;
+    private long _failedGeneration = -1;
+    public bool RenderFailed => _failedGeneration >= 0;
+    internal long FailedGeneration
+    {
+        get => _failedGeneration;
+        set
+        {
+            if (SetProperty(ref _failedGeneration, value)) OnPropertyChanged(nameof(RenderFailed));
+        }
+    }
+    private int _viewRotation;
+    public int ViewRotation { get => _viewRotation; internal set => SetProperty(ref _viewRotation, value); }
 
     public PdfPageViewModel(int pageIndex)
     {
@@ -25,6 +37,7 @@ public sealed partial class PdfPageViewModel : ObservableObject
         ObjectOverlays = new ObservableCollection<ObjectOverlay>();
         ImageOverlays = new ObservableCollection<ObjectOverlay>();
         ImageHandles = new ObservableCollection<ResizeHandle>();
+        CommentPopups = new ObservableCollection<CommentPopupOverlay>();
     }
 
     /// <summary>
@@ -35,6 +48,7 @@ public sealed partial class PdfPageViewModel : ObservableObject
     /// realmente tem algo a desenhar: uma pagina sem ocorrencias nao paga nada.
     /// </remarks>
     public ObservableCollection<HighlightBox> Overlays { get; }
+    public PageTextCursor? KeyboardCaret { get; internal set => SetProperty(ref field,value); }
 
     /// <summary>
     /// Quadrilateros dos objetos de texto (modo "Editar PDF", S09).
@@ -55,6 +69,10 @@ public sealed partial class PdfPageViewModel : ObservableObject
     /// </para>
     /// </remarks>
     public ObservableCollection<ObjectOverlay> ObjectOverlays { get; }
+
+    public TextTransferPreview? TransferPreview { get; internal set => SetProperty(ref field, value); }
+    public System.Windows.Media.Geometry? ErasingStrokes { get; internal set => SetProperty(ref field, value); }
+    public System.Windows.Media.DrawingImage? CommentGestureArt { get; internal set => SetProperty(ref field,value); }
 
     /// <summary>
     /// Quadrilateros das imagens (modo "Editar PDF", S14c).
@@ -86,6 +104,8 @@ public sealed partial class PdfPageViewModel : ObservableObject
     /// e pior que nao mostrar.
     /// </remarks>
     public ObservableCollection<ResizeHandle> ImageHandles { get; }
+    public ObservableCollection<CommentPopupOverlay> CommentPopups { get; }
+    public InsertBox? TextBoxFrame { get; internal set => SetProperty(ref field, value); }
 
     /// <summary>
     /// Caixa de edicao no lugar (S11), ou <c>null</c> quando nada esta sendo

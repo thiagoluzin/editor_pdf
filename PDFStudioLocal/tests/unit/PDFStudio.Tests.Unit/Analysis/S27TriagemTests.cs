@@ -466,41 +466,45 @@ public sealed class S27TriagemTests
     [PowerShellRequiredFact]
     public async Task Transporte_Real_O_Teto_Mata_O_Filho_De_Verdade()
     {
-        // R2: no S27 original o filho era ABANDONADO no teto — WaitForExitAsync
-        // devolvia a chamada e o processo sobrevivia até o teto DELE (30 s no
-        // adaptador). A lição da S16a: kill é DE ÁRVORE. O script lança um NETO
-        // do mesmo executável antes de dormir — matar só o filho (Kill() sem
-        // entireProcessTree) deixaria o neto órfão e a contagem não voltaria
-        // ao basal. Este teste é quem mata J08/J10/J11 do leg s27.
-        var servico = ServicoComTransporteReal(
-            "Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -WindowStyle Hidden; Start-Sleep -Seconds 30",
-            teto: TimeSpan.FromMilliseconds(1200));
-
-        var basal = ContarPowerShell();
-
-        var comecou = Stopwatch.StartNew();
-        var decisao = await servico.DecidirAsync(ScanAmbiguo(), CancellationToken.None);
-        comecou.Stop();
-
-        // ...o teto vira fallback (não exceção)...
-        Assert.Equal("heuristica", decisao.Source);
-        Assert.Contains("excedeu", decisao.Reason);
-
-        // ...EM MENOS DE METADE do sono do filho (30 s): sem kill, o WaitForExit
-        // do transporte continuaria agarrado ao filho até ele acordar. O teto
-        // fixo de 3 s quebrou MEDIDO sob host saturado (5734 ms no final do leg
-        // s27a com build escopado — mesmo padrão do BuscaEmPdfGrande,
-        // PENDENCIAS 1645): o discriminador é 30 s vs «bem menos que 30 s».
-        Assert.True(
-            comecou.Elapsed < TimeSpan.FromSeconds(15),
-            $"o teto não reclamou a espera: {comecou.ElapsedMilliseconds} ms");
-
-        // ...e o filho MORRE: contagem volta ao basal — o controle positivo
-        // da S16a. Basal pode subir na hora da partida do interpretador.
-        var depois = EsperarVoltarAoBasal(basal, TimeSpan.FromSeconds(5));
-        Assert.True(
-            depois <= basal,
-            $"o filho sobreviveu ao teto: basal={basal}, depois={depois}");
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-arvore-");
+        string marker = Path.Combine(folder.FullName, "neto.txt");
+        string quoted = marker.Replace("'", "''");
+        string script = "$p = Start-Process -PassThru -WindowStyle Hidden -FilePath (Get-Process -Id $PID).Path " +
+            "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 60'; " +
+            $"[IO.File]::WriteAllText('{quoted}.tmp', [string]$p.Id); [IO.File]::Move('{quoted}.tmp', '{quoted}'); Start-Sleep -Seconds 60";
+        var service = ServicoComTransporteReal(script, teto: TimeSpan.FromSeconds(7));
+        Process? child = null, grandchild = null;
+        service.AfterProcessStartForTest = process =>
+        {
+            child = Process.GetProcessById(process.Id);
+            _ = child.Handle;
+        };
+        try
+        {
+            var started = Stopwatch.StartNew();
+            var decision = service.DecidirAsync(ScanAmbiguo(), CancellationToken.None);
+            while (!File.Exists(marker) && !decision.IsCompleted) await Task.Delay(30);
+            Assert.True(File.Exists(marker), "O adaptador não iniciou o processo neto antes do teto.");
+            var pid = int.Parse(await File.ReadAllTextAsync(marker), CultureInfo.InvariantCulture);
+            grandchild = Process.GetProcessById(pid);
+            _ = grandchild.Handle;
+            var result = await decision;
+            Assert.Equal("heuristica", result.Source);
+            Assert.Contains("excedeu", result.Reason);
+            Assert.True(started.Elapsed < TimeSpan.FromSeconds(30));
+            Assert.NotNull(child);
+            Assert.True(child.WaitForExit(5000), $"O adaptador {child.Id} sobreviveu ao teto.");
+            Assert.True(grandchild.WaitForExit(5000), $"O neto {pid} sobreviveu ao teto.");
+        }
+        finally
+        {
+            foreach (var process in new[] { child, grandchild }.OfType<Process>())
+            {
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); process.WaitForExit(5000); }
+                process.Dispose();
+            }
+            folder.Delete(true);
+        }
     }
 
     [PowerShellRequiredFact]
@@ -530,24 +534,6 @@ public sealed class S27TriagemTests
         }
     }
 
-    private static int ContarPowerShell()
-    {
-        var nome = Path.GetFileNameWithoutExtension(PowerShell!);
-        return Process.GetProcessesByName(nome).Length;
-    }
-
-    private static int EsperarVoltarAoBasal(int basal, TimeSpan teto)
-    {
-        var relógio = Stopwatch.StartNew();
-        var atual = ContarPowerShell();
-        while (atual > basal && relógio.Elapsed < teto)
-        {
-            Thread.Sleep(100);
-            atual = ContarPowerShell();
-        }
-
-        return atual;
-    }
 
     // ------------------------------------------------------------- cultura --
 

@@ -96,7 +96,9 @@ public sealed class S20IntegracaoTests : IDisposable
             comCamada,
             [SearchableTextLayerBuilder.FromOcr(ocr, S20Support.LarguraPaginaPt, S20Support.AlturaPaginaPt)]);
 
-        Assert.Contains(ValorAntigo, Palavras(comCamada), StringComparer.Ordinal);
+        var palavrasOriginais = Palavras(comCamada);
+        Assert.True(palavrasOriginais.Contains(ValorAntigo, StringComparer.Ordinal),
+            $"OCR: {linha.Text} ({linha.Angle:F2}°, {linha.Quad}). Palavras no PDF: [{string.Join(" | ", palavrasOriginais)}].");
 
         // 5. Plano de edicao e edicao da regiao lida pelo OCR.
         var plano = ScannedEditPlanner.Plan(classificacao, ocr, pagina.ImageObjects, pageRotation: 0);

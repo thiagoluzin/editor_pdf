@@ -95,18 +95,21 @@ public static class OcrStyleEstimator
         var colunasComTinta = new List<int>(largura);
         var tintaPorLinha = new int[altura];
         var totalTinta = 0;
+        var pixelRow = new byte[largura];
+        var inkColumns = new bool[largura];
 
         for (var y = 0; y < altura; y++)
         {
-            var linhaPtr = binaria.Ptr(y);
+            System.Runtime.InteropServices.Marshal.Copy(binaria.Ptr(y), pixelRow, 0, largura);
             var trecho = 0;
             var temLinha = 0;
             for (var x = 0; x < largura; x++)
             {
                 // Mat CX_8UC1: um byte por pixel.
-                var aceso = System.Runtime.InteropServices.Marshal.ReadByte(linhaPtr, x) != 0;
+                var aceso = pixelRow[x] != 0;
                 if (aceso)
                 {
+                    inkColumns[x] = true;
                     trecho++;
                     temLinha++;
                     totalTinta++;
@@ -128,13 +131,7 @@ public static class OcrStyleEstimator
 
         for (var x = 0; x < largura; x++)
         {
-            var tem = false;
-            for (var y = 0; y < altura && !tem; y++)
-            {
-                tem = System.Runtime.InteropServices.Marshal.ReadByte(binaria.Ptr(y), x) != 0;
-            }
-
-            if (tem)
+            if (inkColumns[x])
             {
                 colunasComTinta.Add(x);
             }
@@ -167,18 +164,21 @@ public static class OcrStyleEstimator
         var margem = 20.0;
         long sr = 0, sg = 0, sb = 0, si = 0;
         long fr = 0, fg = 0, fb = 0, fi = 0;
+        var channels = bgr.Channels();
+        var gray = new byte[cinza.Cols];
+        var colors = channels == 1 ? gray : new byte[checked(bgr.Cols * channels)];
 
         for (var y = 0; y < cinza.Rows; y++)
         {
-            var cinzaPtr = cinza.Ptr(y);
-            var corPtr = bgr.Ptr(y);
+            System.Runtime.InteropServices.Marshal.Copy(cinza.Ptr(y), gray, 0, gray.Length);
+            if (channels != 1) System.Runtime.InteropServices.Marshal.Copy(bgr.Ptr(y), colors, 0, colors.Length);
             for (var x = 0; x < cinza.Cols; x++)
             {
-                var v = System.Runtime.InteropServices.Marshal.ReadByte(cinzaPtr, x);
+                var v = gray[x];
                 // OpenCV guarda B,G,R.
-                var b = System.Runtime.InteropServices.Marshal.ReadByte(corPtr, (x * 3) + 0);
-                var g = System.Runtime.InteropServices.Marshal.ReadByte(corPtr, (x * 3) + 1);
-                var r = System.Runtime.InteropServices.Marshal.ReadByte(corPtr, (x * 3) + 2);
+                var b = colors[x * channels];
+                var g = channels == 1 ? b : colors[x * channels + 1];
+                var r = channels == 1 ? b : colors[x * channels + 2];
 
                 if (v < limiar - margem)
                 {

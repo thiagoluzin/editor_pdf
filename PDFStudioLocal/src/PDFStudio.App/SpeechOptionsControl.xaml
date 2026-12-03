@@ -1,0 +1,22 @@
+<UserControl x:Class="PDFStudio.App.SpeechOptionsControl"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <Label Content="_Voz local" Target="{Binding ElementName=Voice}" Padding="0,0,0,4"/>
+        <ComboBox x:Name="Voice" DisplayMemberPath="Name" SelectedValuePath="Id" MinWidth="100" MaxWidth="330" HorizontalAlignment="Left"/>
+        <WrapPanel Margin="0,8,0,0">
+            <StackPanel Margin="0,0,18,6">
+                <Label Content="V_elocidade" Target="{Binding ElementName=Rate}" Padding="0,0,0,4"/>
+                <Slider x:Name="Rate" Minimum="-10" Maximum="10" Width="104" IsSnapToTickEnabled="True" AutoToolTipPlacement="BottomRight" AutomationProperties.Name="Velocidade"/>
+            </StackPanel>
+            <StackPanel Margin="0,0,18,6">
+                <Label Content="_Tom" Target="{Binding ElementName=Tone}" Padding="0,0,0,4"/>
+                <Slider x:Name="Tone" Minimum="-10" Maximum="10" Width="104" IsSnapToTickEnabled="True" AutoToolTipPlacement="BottomRight" AutomationProperties.Name="Tom"/>
+            </StackPanel>
+            <StackPanel Margin="0,0,0,6">
+                <Label Content="Vol_ume" Target="{Binding ElementName=Volume}" Padding="0,0,0,4"/>
+                <Slider x:Name="Volume" Minimum="0" Maximum="100" Width="104" IsSnapToTickEnabled="True" AutoToolTipPlacement="BottomRight" AutomationProperties.Name="Volume"/>
+            </StackPanel>
+        </WrapPanel>
+    </StackPanel>
+</UserControl>

@@ -279,7 +279,7 @@ public sealed class S14cEvidenceTests
         var inline = page.ImageObjects.Single(i => i.IsInline);
 
         Assert.True(xobject.CanTransform, "a XObject do hard-08 deveria ter cm proprio dentro de um q.");
-        Assert.False(inline.CanTransform, "a inline nao tem cm proprio — e a recusa que a S14c tem de mostrar.");
+        Assert.True(inline.CanTransform, "o trecho BI/ID/EI permite mover a imagem inline em um estado gráfico isolado.");
 
         var caixaInlineAntes = inline.CurrentBounds;
         var textoAntes = page.TextObjects.Count;

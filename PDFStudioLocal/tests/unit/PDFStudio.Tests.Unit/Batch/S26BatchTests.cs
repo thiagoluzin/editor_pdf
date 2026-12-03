@@ -283,20 +283,20 @@ public sealed class S26BatchTests : IDisposable
             .Select(i => i.Operacao)
             .ToList();
 
-        Assert.Equal([BatchOperation.Comprimir, BatchOperation.Proteger], disponiveis);
+        Assert.Equal(Enum.GetValues<BatchOperation>().Order(), disponiveis.Order());
     }
 
     [Fact]
-    public void Operacao_indisponivel_diz_por_que()
+    public void Planejador_preserva_saidas_existentes_e_arquivos_com_mesmo_nome()
     {
-        // Um botão apagado sem explicação não deixa o usuário saber se falta
-        // configuração dele ou recurso do programa.
-        var indisponiveis = BatchCatalog.Todas.Where(i => !i.Disponivel).ToList();
-
-        Assert.NotEmpty(indisponiveis);
-        Assert.All(indisponiveis, i => Assert.False(
-            string.IsNullOrWhiteSpace(i.IndisponivelPorque),
-            $"{i.Titulo} está indisponível e não diz por quê"));
+        var source = CriarPdf("contrato.pdf");
+        var other = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "recebidos")).FullName, "contrato.pdf");
+        File.Copy(source, other);
+        var dest = Directory.CreateDirectory(Path.Combine(_dir, "saida")).FullName;
+        File.WriteAllText(Path.Combine(dest, "contrato.pdf"), "anterior");
+        var plan = BatchPlanner.Plan([source, other], BatchOperation.Comprimir, dest);
+        Assert.Equal(["contrato (2).pdf", "contrato (3).pdf"], plan.Items.Select(i => Path.GetFileName(i.OutputPath)));
+        Assert.Equal("anterior", File.ReadAllText(Path.Combine(dest, "contrato.pdf")));
     }
 
     [Fact]
@@ -321,7 +321,7 @@ public sealed class S26BatchTests : IDisposable
         {
             var plano = BatchPlanner.Plan([fonte], info.Operacao);
             var item = Assert.Single(plano.Items);
-            Assert.EndsWith(info.Sufixo + ".pdf", item.OutputPath);
+            Assert.EndsWith(info.Sufixo + (info.Operacao == BatchOperation.Converter ? ".docx" : ".pdf"), item.OutputPath);
         }
     }
 
@@ -365,16 +365,11 @@ public sealed class S26BatchTests : IDisposable
     }
 
     [Fact]
-    public void Operacao_indisponivel_bloqueia_com_o_mesmo_motivo_do_catalogo()
+    public void Mescla_com_uma_entrada_ausente_nao_publica_um_documento_incompleto()
     {
-        var info = BatchCatalog.Obter(BatchOperation.Mesclar)!;
-
-        var bloqueios = BatchValidator.Bloqueios(
-            new BatchRequest(BatchOperation.Mesclar, ["a.pdf"]));
-
-        // O mesmo texto, não "uma mensagem parecida": duas frases para o mesmo
-        // impedimento viram duas versões da verdade na primeira revisão.
-        Assert.Contains(info.IndisponivelPorque!, bloqueios);
+        var plan = BatchPlanner.Plan([CriarPdf("presente.pdf"), Path.Combine(_dir, "ausente.pdf")], BatchOperation.Mesclar);
+        Assert.Empty(plan.Items);
+        Assert.Contains("ausente.pdf", Assert.Single(plan.Skipped).Path);
     }
 
     [Fact]

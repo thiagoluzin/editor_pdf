@@ -32,6 +32,19 @@ public sealed class S20RegiaoTests
         (60, 300, 260, 44);
 
     [Fact]
+    public void A_fonte_escolhida_define_o_avanco_usado_no_desenho()
+    {
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var region = RegiaoDoValor(scan);
+        var style = ScannedTextStyle.FromOcr(region.Text) with { Family = "Courier New", Bold = false, FontSizePx = 38 };
+        using var face = SKTypeface.FromFamilyName("Courier New");
+        using var font = new SKFont(face, 38) { Subpixel = true };
+        const string content = "iiiiWW 123";
+        var report = ScannedTextRenderer.Draw(scan, region, content, style);
+        Assert.Equal(font.MeasureText(content), report.MeasuredWidthPx, 3);
+    }
+
+    [Fact]
     public void PapelBranco_TrocaOValorDaNota_SemFantasma()
     {
         using var scan = S20Support.Desenhar([LinhaValor()]);

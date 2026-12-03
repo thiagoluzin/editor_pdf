@@ -1,0 +1,32 @@
+<Window x:Class="PDFStudio.App.DocumentVersionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Versões guardadas" Width="680" Height="430" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="15">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="Cada versão guarda uma cópia do PDF neste computador, incluindo as edições abertas." TextWrapping="Wrap"/>
+            <Label Target="{Binding ElementName=VersionName}" Content="Nome da versão" Margin="0,8,0,0" Padding="0"/>
+            <DockPanel Margin="0,4,0,10">
+                <Button DockPanel.Dock="Right" Content="Guardar versão" Click="Capture" Padding="10,4" Margin="6,0,0,0"/>
+                <TextBox x:Name="VersionName" Padding="4"/>
+            </DockPanel>
+        </StackPanel>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <Expander DockPanel.Dock="Bottom" Header="Histórico de edição desta sessão" Margin="0,6">
+            <StackPanel>
+                <ListBox x:Name="History" MaxHeight="125" AutomationProperties.Name="Ações da mais recente à mais antiga"/>
+                <WrapPanel Margin="0,4,0,0">
+                    <Button Content="Desfazer até a ação selecionada" Click="UndoToSelection" Padding="8,4"/>
+                    <Button x:Name="RedoButton" Content="Refazer" Click="RedoStep" Padding="8,4" Margin="6,0"/>
+                </WrapPanel>
+            </StackPanel>
+        </Expander>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,6">
+            <Button x:Name="RestoreButton" Content="Restaurar no editor" Click="Restore" Padding="8,4" IsEnabled="False"/>
+            <Button x:Name="ExportButton" Content="Exportar cópia…" Click="Export" Padding="8,4" Margin="6,0" IsEnabled="False"/>
+            <Button x:Name="DeleteButton" Content="Excluir…" Click="Remove" Padding="8,4" IsEnabled="False"/>
+            <Button Content="Fechar" IsCancel="True" Padding="8,4" Margin="6,0"/>
+        </WrapPanel>
+        <ListBox x:Name="Versions" DisplayMemberPath="Display" SelectionChanged="Selected" AutomationProperties.Name="Versões guardadas neste computador"/>
+    </DockPanel>
+</Window>

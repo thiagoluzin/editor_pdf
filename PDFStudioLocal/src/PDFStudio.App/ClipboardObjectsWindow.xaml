@@ -1,0 +1,27 @@
+<Window x:Class="PDFStudio.App.ClipboardObjectsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <TextBlock x:Name="Instructions" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,7"/>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <WrapPanel x:Name="Destination">
+                <StackPanel Margin="0,0,8,3"><TextBlock Text="Centro a partir da esquerda (pt)"/><TextBox x:Name="X" TextChanged="ShowPlacement" AutomationProperties.Name="Centro a partir da esquerda"/></StackPanel>
+                <StackPanel Margin="0,0,8,3"><TextBlock Text="Centro a partir do topo (pt)"/><TextBox x:Name="Y" TextChanged="ShowPlacement" AutomationProperties.Name="Centro a partir do topo"/></StackPanel>
+                <CheckBox x:Name="Shrink" IsChecked="True" VerticalAlignment="Center" Checked="ChangeFit" Unchecked="ChangeFit" Content="Reduzir se ultrapassar a página"/>
+            </WrapPanel>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,3" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button x:Name="CutButton" Content="Recortar" Click="Cut" Padding="10,5" Margin="0,3,10,0"/>
+                <Button IsCancel="True" Content="Cancelar" Padding="10,5" Margin="0,3,6,0"/>
+                <Button x:Name="Accept" IsDefault="True" Click="Apply" Padding="12,5" Margin="0,3,0,0"/>
+            </WrapPanel>
+        </StackPanel>
+        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition x:Name="ListColumn" Width="*"/></Grid.ColumnDefinitions>
+            <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1">
+                <Viewbox Stretch="Uniform"><Canvas x:Name="Surface" Background="White" ClipToBounds="True" MouseLeftButtonDown="Pick"/></Viewbox>
+            </Border>
+            <ListBox x:Name="Objects" Grid.Column="1" DisplayMemberPath="Label" SelectionMode="Extended" Margin="8,0,0,0"
+                AutomationProperties.Name="Objetos da página" SelectionChanged="SelectItems"/>
+        </Grid>
+    </DockPanel>
+</Window>

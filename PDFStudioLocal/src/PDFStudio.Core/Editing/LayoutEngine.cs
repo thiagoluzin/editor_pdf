@@ -202,11 +202,12 @@ public static class LayoutEngine
     /// Caixas dos <b>outros</b> objetos da pagina. O bloco nao pode invadi-las.
     /// </param>
     /// <param name="measurer">Medidor de glifos.</param>
+    /// <param name="availableWidth">Largura de avanço confirmada pelo motor para o trecho original.</param>
     public static ReflowResult Reflow(
         TextObject obj,
         string newText,
         IReadOnlyList<ModelBounds>? obstacles,
-        IGlyphMeasurer measurer)
+        IGlyphMeasurer measurer, double? availableWidth = null)
     {
         ArgumentNullException.ThrowIfNull(obj);
         ArgumentNullException.ThrowIfNull(measurer);
@@ -217,14 +218,16 @@ public static class LayoutEngine
             return Refuse("texto vazio: nao ha o que recompor.");
         }
 
-        // Armadilha 15: texto dentro de Form XObject. O reflow teria de recursar
-        // no XObject (que tem /Resources proprio); aqui recusa com o nome.
-        if (TryGetXObjectName(obj.SourceStreamId, out var xobjectName))
+        if (TryGetXObjectName(obj.SourceStreamId, out var xobjectName) &&
+            (obj.FormPath.Count == 0 || !obj.IsNativelyEditable))
         {
             return Refuse(
-                $"texto dentro do Form XObject '{xobjectName}': o reflow exigiria " +
-                "recursar no XObject (fora do escopo desta sessao).");
+                $"Não foi possível isolar a ocorrência do Form XObject '{xobjectName}' para recompor o texto.");
         }
+        if (obj.FollowsTextAdvance || obj.NextShowUsesAdvance)
+            return Refuse("Este trecho compartilha a posição de escrita com o texto vizinho.");
+        if (obj.HasExplicitClip || (int)obj.TextRenderMode >= 4)
+            return Refuse("O trecho usa uma máscara de recorte que limita as novas linhas.");
 
         // Armadilha 2: RTL inverte a direcao da leitura. Recusar e honesto;
         // embaralhar nao e.
@@ -239,18 +242,23 @@ public static class LayoutEngine
         var hScale = Math.Sqrt((m.A * m.A) + (m.B * m.B));
         var vScale = Math.Sqrt((m.C * m.C) + (m.D * m.D));
 
-        if (hScale <= 0 || vScale <= 0)
+        if (hScale <= 0 || vScale <= 0 || !(obj.TextLineUnitScale > 0))
         {
             return Refuse("matriz de texto degenerada: sem escala nao ha como medir.");
         }
 
-        var available = TextEngine.AvailableWidthAlongAdvance(obj);
+        var available = availableWidth ?? TextEngine.AvailableWidthAlongAdvance(obj);
         if (available <= 0)
         {
             return Refuse("a caixa do objeto tem largura zero: nao ha onde recompor.");
         }
 
         var collided = false;
+        var clipped = false;
+        var outsidePage = false;
+        double paragraphStep = 0;
+        if (obstacles is PageEditObstacles context && newText.AsSpan().ContainsAny('\r', '\n'))
+            (available, paragraphStep) = context.OriginalParagraphLayout(obj, available);
 
         foreach (var scale in FontScaleSteps)
         {
@@ -260,11 +268,25 @@ public static class LayoutEngine
                 continue; // alguma unidade indivisivel nao cabe nesta escala
             }
 
-            var step = LineStepPt(obj, vScale, scale);
+            var step = obj.LineSpacing <= 0 && paragraphStep > 0 ? paragraphStep * scale : LineStepPt(obj, vScale, scale);
             var blockWidth = lines.Max(l => l.WidthPt);
             var block = BlockBounds(obj, blockWidth, step, lines.Count, vScale * scale);
+            if (obj.FormPath.Any(form => !form.ContainsPageBounds(block)))
+            {
+                clipped = true;
+                continue;
+            }
 
-            // Armadilha 6/14: invadir vizinho e recusa, nunca empurra o vizinho.
+            if (obstacles is PageEditObstacles pageSpace)
+            {
+                block = pageSpace.DisplayBounds(block, obj.MoveOffset);
+                if (pageSpace.ExtendsBeyondPage(block))
+                {
+                    outsidePage = true;
+                    collided |= Collides(block, obstacles, obj.BoundingBox);
+                    continue;
+                }
+            }
             if (Collides(block, obstacles, obj.BoundingBox))
             {
                 collided = true;
@@ -282,10 +304,11 @@ public static class LayoutEngine
                     step,
                     blockWidth,
                     height,
-                    // 1 unidade de texto na vertical vale vScale pontos na pagina.
-                    vScale > 0 ? step / vScale : 0));
+                    step / obj.TextLineUnitScale));
         }
 
+        if (clipped && !collided) return Refuse("As novas linhas ultrapassariam a área visível do bloco gráfico.");
+        if (outsidePage && !collided) return Refuse("As novas linhas ultrapassariam a borda visível da página.");
         return Refuse(collided
             ? $"recompor o bloco invadiria um objeto vizinho (tentado ate " +
               $"{MinFontScale * 100:0.#}% do corpo original). Edite manualmente."
@@ -307,10 +330,20 @@ public static class LayoutEngine
         double scale,
         double available)
     {
+        if (text.AsSpan().ContainsAny('\r', '\n'))
+        {
+            var result = new List<ReflowLine>();
+            foreach (var paragraph in text.ReplaceLineEndings("\n").Split('\n'))
+            {
+                if (paragraph.Length == 0) { result.Add(new ReflowLine("", 0)); continue; }
+                var wrapped = Wrap(paragraph, obj, measurer, hScale, scale, available);
+                if (wrapped is null) return null;
+                result.AddRange(wrapped);
+            }
+            return result;
+        }
         var perCharacter = ContainsCjk(text);
-        var units = perCharacter
-            ? text.Select(c => c.ToString()).ToList()
-            : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var units = WrapUnits(text, perCharacter);
 
         if (units.Count == 0)
         {
@@ -373,7 +406,8 @@ public static class LayoutEngine
         IGlyphMeasurer measurer,
         double hScale,
         double scale) =>
-        (measurer.MeasureEm(line) * hScale) + (TextEngine.SpacingAdvance(obj, line) * scale);
+        TextEngine.DeclaredWidth(obj, line, hScale) ??
+            ((measurer.MeasureEm(line) * hScale) + (TextEngine.SpacingAdvance(obj, line) * scale));
 
     /// <summary>
     /// Distancia entre baselines: <c>TL</c> declarado quando existe, senao
@@ -382,7 +416,7 @@ public static class LayoutEngine
     private static double LineStepPt(TextObject obj, double vScale, double scale)
     {
         var declared = obj.LineSpacing;
-        var step = declared > 0 ? declared : (vScale * DefaultLineHeightFactor);
+        var step = declared > 0 ? declared * obj.TextLineUnitScale : (vScale * DefaultLineHeightFactor);
         return step * scale;
     }
 
@@ -398,7 +432,7 @@ public static class LayoutEngine
     /// <c>u</c> (avanco) e <c>v</c> (para cima) saem normalizadas das colunas
     /// da matriz — e nao de um angulo — para valer tambem com skew.
     /// </remarks>
-    private static ModelBounds BlockBounds(
+    internal static ModelBounds BlockBounds(
         TextObject obj,
         double width,
         double step,
@@ -516,13 +550,21 @@ public static class LayoutEngine
     /// na primeira revisao, e o reflow e a insercao passariam a discordar sobre
     /// onde a linha quebra.
     /// </remarks>
+    internal static List<string> WrapUnits(string text, bool perCharacter)
+    {
+        if (!perCharacter) return text.Length == 0 ? [] : text.Split(' ').ToList();
+        var units = new List<string>();
+        var elements = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext()) units.Add(elements.GetTextElement());
+        return units;
+    }
+
     internal static bool ContainsCjk(string text)
     {
-        foreach (var c in text)
+        foreach (var rune in text.EnumerateRunes())
         {
-            if (c is >= '\u2E80' and <= '\u9FFF' ||   // CJK unificado + radicais
-                c is >= '\uAC00' and <= '\uD7AF' ||   // hangul
-                c is >= '\u3040' and <= '\u30FF')     // kana
+            if (rune.Value is >= 0x2e80 and <= 0x9fff or >= 0xac00 and <= 0xd7af
+                or >= 0xf900 and <= 0xfaff or >= 0x20000 and <= 0x2fa1f or >= 0x30000 and <= 0x323af)
             {
                 return true;
             }

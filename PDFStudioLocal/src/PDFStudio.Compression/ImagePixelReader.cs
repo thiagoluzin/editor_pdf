@@ -1,3 +1,4 @@
+using PDFStudio.Security;
 using PDFStudio.DocumentModel;
 using SkiaSharp;
 using UglyToad.PdfPig;
@@ -30,7 +31,8 @@ public sealed class ImagePixelReader : IImagePixelReader
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
         ArgumentNullException.ThrowIfNull(image);
 
-        using var document = PdfDocument.Open(pdfPath);
+        using var pdfStream = File.OpenRead(pdfPath);
+        using var document = PdfDocument.Open(pdfStream, PdfReadOptions.Create());
         return Read(document, image);
     }
 

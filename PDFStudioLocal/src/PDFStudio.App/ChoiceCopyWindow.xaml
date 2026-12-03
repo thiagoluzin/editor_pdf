@@ -1,0 +1,23 @@
+<Window x:Class="PDFStudio.App.ChoiceCopyWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="460" Height="265" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Cancelar" IsCancel="True" Padding="10,4" Margin="0,0,6,0"/>
+            <Button x:Name="Apply" Content="Aplicar" IsDefault="True" Click="Accept" Padding="10,4"/>
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Label Content="_Ao escolher uma opção" Target="{Binding ElementName=Mode}"/>
+                <ComboBox x:Name="Mode" SelectionChanged="Refresh">
+                    <ComboBoxItem Content="Sem ação"/>
+                    <ComboBoxItem Content="Copiar o rótulo exibido"/>
+                    <ComboBoxItem Content="Copiar o valor de exportação"/>
+                </ComboBox>
+                <Label Content="Campo de _destino" Target="{Binding ElementName=Target}"/>
+                <ComboBox x:Name="Target" SelectionChanged="Refresh"/>
+                <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

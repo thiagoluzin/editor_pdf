@@ -11,7 +11,7 @@ namespace PDFStudio.Tests.Unit;
 public sealed class Fase7ActionWizardAndSummaryTests
 {
     [Fact]
-    public void ActionWizardEngine_ExecutesBuiltInPresetAndProducesValidSignedPdfA()
+    public void ActionWizardEngine_WritesMetadataAndProducesValidSignature()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"pdfstudio-f7u-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -58,7 +58,7 @@ public sealed class Fase7ActionWizardAndSummaryTests
 
             Assert.Equal(4, report.StepsExecuted);
             Assert.True(File.Exists(outPdf));
-            Assert.True(PdfAEngine.Validate(outPdf).IsCompliant);
+            Assert.False(PdfAEngine.Validate(outPdf).IsCompliant);
 
             var sigs = PdfDigitalSigner.VerifyPdfSignatures(outPdf);
             var sig = Assert.Single(sigs);

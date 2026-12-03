@@ -14,6 +14,8 @@ public enum HighlightKind
 
     /// <summary>Ocorrencia que o usuario esta visitando agora.</summary>
     CurrentMatch,
+    FormField,
+    FocusedFormField,
 }
 
 /// <summary>
@@ -40,6 +42,8 @@ public sealed class HighlightBox : ObservableObject
     private double _width;
     private double _height;
     private HighlightKind _kind;
+    public string? TabNumber { get; private set => SetProperty(ref field, value); }
+    public bool IsRequiredField { get; private set => SetProperty(ref field, value); }
 
     public HighlightBox(HighlightKind kind)
     {
@@ -79,6 +83,7 @@ public sealed class HighlightBox : ObservableObject
             {
                 OnPropertyChanged(nameof(Fill));
                 OnPropertyChanged(nameof(Opacity));
+                OnPropertyChanged(nameof(Stroke));
             }
         }
     }
@@ -88,14 +93,25 @@ public sealed class HighlightBox : ObservableObject
     {
         HighlightKind.Selection => HighlightBrushes.Selection,
         HighlightKind.CurrentMatch => HighlightBrushes.CurrentMatch,
+        HighlightKind.FormField => HighlightBrushes.FormField,
+        HighlightKind.FocusedFormField => Brushes.Transparent,
         _ => HighlightBrushes.Search,
     };
 
-    public double Opacity => _kind is HighlightKind.CurrentMatch ? 0.55 : 0.35;
+    public Brush? Stroke => _kind == HighlightKind.FocusedFormField ? Brushes.RoyalBlue : null;
+    public double Opacity => _kind switch
+    {
+        HighlightKind.CurrentMatch => 0.55,
+        HighlightKind.FormField => 0.2,
+        HighlightKind.FocusedFormField => 1,
+        _ => 0.35
+    };
 
     /// <summary>Reaproveita o objeto para um novo retangulo.</summary>
-    public void Set(HighlightKind kind, double x, double y, double width, double height)
+    public void Set(HighlightKind kind, double x, double y, double width, double height, string? tabNumber = null, bool required = false)
     {
+        TabNumber = tabNumber;
+        IsRequiredField = required;
         Kind = kind;
         X = x;
         Y = y;
@@ -115,6 +131,7 @@ internal static class HighlightBrushes
     public static Brush Search { get; } = Frozen(Color.FromArgb(0xFF, 0xFF, 0xD6, 0x3A));
 
     public static Brush CurrentMatch { get; } = Frozen(Color.FromArgb(0xFF, 0xFF, 0x8A, 0x00));
+    public static Brush FormField { get; } = Frozen(Color.FromRgb(0x40, 0x82, 0xDB));
 
     private static Brush Frozen(Color color)
     {

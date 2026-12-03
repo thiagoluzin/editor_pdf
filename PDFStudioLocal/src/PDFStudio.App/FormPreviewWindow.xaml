@@ -1,0 +1,50 @@
+<Window x:Class="PDFStudio.App.FormPreviewWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
+        viewing:PageEdgeShadow.ShowShadows="{Binding Owner.(viewing:PageEdgeShadow.ShowShadows), RelativeSource={RelativeSource Self}, FallbackValue=True}"
+        viewing:SpellingReview.Preferences="{Binding Owner.(viewing:SpellingReview.Preferences), RelativeSource={RelativeSource Self}}"
+        Title="Testar formulário" Width="870" Height="690" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <Window.Resources><BooleanToVisibilityConverter x:Key="VisibleIf"/></Window.Resources>
+    <DockPanel IsEnabled="{Binding CanInteract}">
+        <WrapPanel DockPanel.Dock="Top" Margin="8">
+            <Button Content="Página anterior" Command="{Binding PreviousPageCommand}" Padding="6,3"/>
+            <TextBlock VerticalAlignment="Center" Margin="8,0">
+                <Run Text="{Binding Viewer.CurrentPage, Mode=OneWay}"/><Run Text=" de "/><Run Text="{Binding Viewer.PageCount, Mode=OneWay}"/>
+            </TextBlock>
+            <Button Content="Próxima página" Command="{Binding NextPageCommand}" Padding="6,3"/>
+            <Button Content="Ajustar página" Command="{Binding FitPageCommand}" Margin="8,0" Padding="6,3"/>
+            <CheckBox Content="Destacar campos" IsChecked="{Binding Viewer.HighlightFormFields}" VerticalAlignment="Center"/>
+        </WrapPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="10,6">
+            <TextBlock Text="Preencha os campos para testar. As respostas desta janela são descartadas ao fechar." TextWrapping="Wrap"/>
+            <DockPanel Margin="0,5">
+                <Label Content="_Campo" Target="{Binding ElementName=Fields}" DockPanel.Dock="Left"/>
+                <Button Content="Voltar à preparação" Click="Finish" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="8,3"/>
+                <ComboBox Name="Fields" DisplayMemberPath="AccessibleName" SelectedItem="{Binding SelectedFormField, Mode=TwoWay}"
+                          SelectionChanged="SelectionChanged"/>
+            </DockPanel>
+            <StackPanel PreviewKeyDown="CycleFields" IsEnabled="{Binding SelectedFormField.CanFill, FallbackValue=False}">
+                <Button Name="FormatRichAnswer" Content="Formatar resposta…" Click="EditRichAnswer" Padding="6,3"
+                        HorizontalAlignment="Left" Margin="0,0,0,4"
+                        Visibility="{Binding SelectedFormField.IsRichText, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"/>
+                <TextBox Name="Answer" viewing:SpellingReview.Enabled="{Binding SelectedFormField.AllowsSpelling, FallbackValue=False}" Text="{Binding FormFieldEditValue, UpdateSourceTrigger=PropertyChanged}"
+                         Visibility="{Binding SelectedFormField.AcceptsText, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"
+                         AcceptsReturn="{Binding SelectedFormField.IsMultiline}" MaxLength="{Binding SelectedFormField.MaxLength, FallbackValue=0}"
+                         AutomationProperties.Name="{Binding SelectedFormField.AccessibleName}" MinHeight="36" MaxHeight="112"
+                         VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Padding="5"/>
+                <CheckBox Name="Toggle" Content="Marcado" IsChecked="{Binding FormFieldEditChecked}"
+                          Visibility="{Binding SelectedFormField.IsToggle, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"/>
+                <viewing:FormPasswordEditor Name="Password" DataContext="{Binding SelectedFormField}"
+                    Visibility="{Binding IsPassword, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"/>
+                <viewing:FormChoiceEditor Name="Choices" DataContext="{Binding SelectedFormField}" ChoiceChanged="ChoiceChanged"
+                    Visibility="{Binding IsChoice, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"/>
+                <viewing:FormDateEditor DataContext="{Binding SelectedFormField}" DatePicked="DatePicked"
+                    Visibility="{Binding IsDate, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"/>
+                <Button Name="Action" Content="{Binding SelectedFormField.ButtonLabel}" Click="Activate" HorizontalAlignment="Left" Padding="8,4"
+                        Visibility="{Binding SelectedFormField.IsActionButton, Converter={StaticResource VisibleIf}, FallbackValue=Collapsed}"/>
+            </StackPanel>
+        </StackPanel>
+        <viewing:PdfViewerControl Name="DocumentView" DataContext="{Binding Viewer}"/>
+    </DockPanel>
+</Window>

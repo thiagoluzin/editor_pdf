@@ -1,0 +1,40 @@
+<Window x:Class="PDFStudio.App.OptimizeCopyWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:pdf="clr-namespace:PDFStudio.Core.Pdf;assembly=PDFStudio.Core"
+        Title="Salvar cópia otimizada" Width="475" Height="480" MinWidth="280" MinHeight="195"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="16">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Name="ConfirmOptions" Content="Escolher destino…" IsDefault="True" Padding="12,4" Click="Accept"/>
+            <Button Content="Cancelar" IsCancel="True" Padding="10,4" Margin="6,0,0,0"/>
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Menu Background="Transparent" Margin="0,0,0,8">
+                    <MenuItem Header="_Perfis de otimização">
+                        <MenuItem Header="Manter imagens e campos editáveis" Click="UseOriginalQuality"/>
+                        <MenuItem Name="ScanPreset" Header="Digitalização em preto e branco (CCITT Grupo 4)" Click="UseScanProfile"/>
+                        <Separator/>
+                        <MenuItem Header="Abrir perfil salvo…" Click="OpenProfile"/>
+                        <MenuItem Header="Salvar opções como perfil…" Click="SaveProfile"/>
+                    </MenuItem>
+                </Menu>
+                <TextBlock Name="ProfileMessage" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock Text="A cópia comprime a estrutura do PDF e mantém a resolução das imagens." TextWrapping="Wrap" Margin="0,0,0,12"/>
+                <Label Content="Imagens em _preto e branco" Target="{Binding ElementName=Mono}" Padding="0,0,0,3"/>
+                <ComboBox Name="Mono" SelectedValuePath="Tag" SelectedIndex="0" Margin="0,0,0,10">
+                    <ComboBoxItem Content="Manter a compressão original" Tag="{x:Static pdf:MonochromeCompression.Retain}"/>
+                    <ComboBoxItem Content="CCITT Grupo 4" Tag="{x:Static pdf:MonochromeCompression.CcittGroup4}"/>
+                    <ComboBoxItem Content="JBIG2 sem perdas" Tag="{x:Static pdf:MonochromeCompression.Jbig2Lossless}"/>
+                </ComboBox>
+                <CheckBox Name="MergeFragments" Margin="0,0,0,8"><TextBlock Text="Unir faixas contíguas de uma imagem digitalizada" TextWrapping="Wrap"/></CheckBox>
+                <CheckBox Name="CompressUnencoded" IsChecked="True" Margin="0,0,0,8"><TextBlock Text="Comprimir dados sem filtro usando Flate" TextWrapping="Wrap"/></CheckBox>
+                <CheckBox Name="ConvertLzw" IsChecked="True" Margin="0,0,0,8"><TextBlock Text="Trocar a compressão LZW por Flate sem perder qualidade" TextWrapping="Wrap"/></CheckBox>
+                <CheckBox Name="OptimizeContents" Margin="0,0,0,8"><TextBlock Text="Unir os fluxos de desenho da página e separar as imagens embutidas" TextWrapping="Wrap"/></CheckBox>
+                <CheckBox Name="Flatten" Margin="0,0,0,8"><TextBlock Text="Incorporar às páginas os campos preenchidos e encerrar a edição dos campos" TextWrapping="Wrap"/></CheckBox>
+                <CheckBox Name="FileActions" Margin="0,0,0,8"><TextBlock Text="Remover referências a outros arquivos nos links e marcadores" TextWrapping="Wrap"/></CheckBox>
+                <CheckBox Name="Destinations"><TextBlock Text="Remover links inválidos e destinos nomeados sem uso" TextWrapping="Wrap"/></CheckBox>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

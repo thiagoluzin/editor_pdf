@@ -38,11 +38,16 @@ public sealed class Fase7AppAutomationTests
 
         // 2. Action Wizard executa fluxo automatizado ("Preparar Processo Jurídico" com Marca d'Água + Bates + PDF/A-2b)
         vm.SelectedActionWizardPreset = vm.ActionWizardPresets[0];
+        vm.Thumbnails!.SelectedIndex = 0;
+        vm.Thumbnails.RotateClockwiseCommand.Execute(null);
+        Assert.True(vm.HasUnsavedEdits);
         await vm.RunActionWizardCommand.ExecuteAsync(null);
         await WaitForAnalysis(vm);
 
-        Assert.Contains("Preparar Processo Jurídico", vm.ActionWizardStatusText);
-        Assert.True(PdfAEngine.Validate(scope.Sample1Page).IsCompliant);
+        Assert.True(vm.ActionWizardStatusText.Contains("Preparar Processo Jurídico"), vm.ActionWizardStatusText);
+        Assert.Equal(90, new PDFStudio.Analysis.PdfAnalyzer().Analyze(scope.Sample1Page).Pages[0].Rotation);
+        Assert.False(vm.HasUnsavedEdits);
+        Assert.False(PdfAEngine.Validate(scope.Sample1Page).IsCompliant);
     });
 
     [Fact]
@@ -73,6 +78,49 @@ public sealed class Fase7AppAutomationTests
         Assert.Equal(100, vm.InstallerProgressPercent);
         Assert.True(File.Exists(Path.Combine(targetDir, "PDFStudio.App.exe")));
         Assert.True(File.Exists(Path.Combine(targetDir, "install-manifest.json")));
+    });
+
+    [Fact]
+    public Task Wizard_KeepsReorderedAndDeletedPages() => Sta(async () =>
+    {
+        using var scope = new TempScope();
+        await using var vm = CreateVm(new StubDialogs(scope.Folder));
+        var input = scope.CopySample("sample-02-texto-3paginas.pdf");
+        await vm.OpenFileAsync(input);
+        await WaitForAnalysis(vm);
+        var thumbnails = vm.Thumbnails!;
+        thumbnails.SelectedIndex = 2;
+        thumbnails.MoveSelectionTo(0);
+        thumbnails.SelectedIndex = 1;
+        thumbnails.DeleteCommand.Execute(null);
+        vm.SelectedActionWizardPreset = vm.ActionWizardPresets[0];
+        await vm.RunActionWizardCommand.ExecuteAsync(null);
+        using var saved = UglyToad.PdfPig.PdfDocument.Open(input);
+        Assert.Equal(2, saved.NumberOfPages);
+        Assert.Contains("Pagina 3 de 3", saved.GetPage(1).Text);
+        Assert.Contains("Pagina 2 de 3", saved.GetPage(2).Text);
+        Assert.False(vm.HasUnsavedEdits);
+    });
+
+    [Fact]
+    public Task FailedWizard_PreservesPendingRotationAndOriginalBytes() => Sta(async () =>
+    {
+        using var scope = new TempScope();
+        using var vm = CreateVm(new StubDialogs(scope.Folder));
+        var input = scope.CopySample("hard-15-misto-imagem-texto.pdf");
+        var original = File.ReadAllBytes(input);
+        await vm.OpenFileAsync(input);
+        await WaitForAnalysis(vm);
+        vm.Thumbnails!.SelectedIndex = 0;
+        vm.Thumbnails.RotateClockwiseCommand.Execute(null);
+        vm.SelectedActionWizardPreset = vm.ActionWizardPresets[1];
+        await vm.RunActionWizardCommand.ExecuteAsync(null);
+        Assert.True(vm.HasUnsavedEdits);
+        Assert.False(File.Exists(Path.Combine(scope.Folder, "out.pdf")));
+        Assert.Equal(original, File.ReadAllBytes(input));
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.False(vm.HasUnsavedEdits);
+        Assert.Equal(90, new PDFStudio.Analysis.PdfAnalyzer().Analyze(input).Pages[0].Rotation);
     });
 
     private static MainViewModel CreateVm(StubDialogs dialogs) =>
@@ -133,7 +181,9 @@ public sealed class Fase7AppAutomationTests
         public string Folder { get; } = Path.Combine(Path.GetTempPath(), $"pdfstudio-f7a-{Guid.NewGuid():N}");
         public string Sample1Page { get; }
 
-        public TempScope()
+        public TempScope() => Sample1Page = CopySample("sample-01-texto-1pagina.pdf");
+
+        public string CopySample(string name)
         {
             Directory.CreateDirectory(Folder);
             var root = new DirectoryInfo(AppContext.BaseDirectory);
@@ -147,8 +197,9 @@ public sealed class Fase7AppAutomationTests
                 throw new InvalidOperationException("Repository root not found.");
             }
 
-            Sample1Page = Path.Combine(Folder, "s1.pdf");
-            File.Copy(Path.Combine(root.FullName, "tests/corpus/pdf/sample-01-texto-1pagina.pdf"), Sample1Page);
+            var copy = Path.Combine(Folder, name);
+            File.Copy(Path.Combine(root.FullName, "tests/corpus/pdf", name), copy);
+            return copy;
         }
 
         public void Dispose()
@@ -167,14 +218,14 @@ public sealed class Fase7AppAutomationTests
         }
     }
 
-    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs
+    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs
     {
         public string? OpenPdf() => null;
         public string? SavePdfAs(string? initialPath) => Path.Combine(folder, "out.pdf");
         public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => Path.Combine(folder, $"out.{format}");
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public MessageBoxResult Show(
             string text,
             string caption,

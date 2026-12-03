@@ -48,6 +48,16 @@ public sealed class FontInfo
     /// simples ou objeto sintetico de teste sem stream).
     /// </summary>
     public IReadOnlyDictionary<int, ushort>? UnicodeToCid { get; init; }
+    public IReadOnlyDictionary<ushort, int>? RecoveredCidText { get; init; }
+    public bool HasCidTextMapping => HasToUnicode || RecoveredCidText is { Count: > 0 };
+
+    /// <summary>Deslocamento vertical padrão e exceções do CIDFont, em milésimos de em.</summary>
+    public double DefaultVerticalAdvance { get; init; } = -1000;
+    public IReadOnlyDictionary<int, byte>? SimpleCharacterCodes { get; init; }
+    public IReadOnlyDictionary<int, double>? HorizontalWidths { get; init; }
+    public double? DefaultHorizontalWidth { get; init; }
+    public IReadOnlyDictionary<ushort, double>? VerticalAdvances { get; init; }
+    public bool VerticalMetricsReadable { get; init; }
 
     /// <summary>
     /// Verdadeiro quando <c>/BaseFont</c> tem prefixo de subset (<c>ABCDEE+</c>),
@@ -130,6 +140,8 @@ public sealed class FontInfo
 
     /// <summary>Chave do arquivo de fonte embutido: <c>FontFile</c>, <c>FontFile2</c> ou <c>FontFile3</c>.</summary>
     public string? EmbeddedFileKey { get; init; }
+    public long EmbeddedStreamNumber { get; init; }
+    public int EmbeddedStreamGeneration { get; init; }
 
     /// <summary>Peso declarado em <c>/FontDescriptor /FontWeight</c> (400 quando ausente).</summary>
     public int Weight { get; init; } = 400;

@@ -1,4 +1,5 @@
 using PDFStudio.Core.Pdf;
+using System.Text;
 
 namespace PDFStudio.Analysis;
 
@@ -10,7 +11,67 @@ namespace PDFStudio.Analysis;
 /// canto inferior-esquerdo, eixo Y para cima. Quem converte para pixels e a
 /// <see cref="PageGeometry"/>, que aplica a rotacao uma unica vez.
 /// </remarks>
-public readonly record struct WordBox(string Text, PdfRect Bounds);
+public readonly partial record struct WordBox(string Text, PdfRect Bounds)
+{
+    public PDFStudio.DocumentModel.ModelQuad? OrientedBounds { get; init; }
+    public IReadOnlyList<StyledWordRun>? Runs { get; init; }
+    internal SelectionReplacement? Replacement { get; init; }
+    internal double[]? CharacterPositions { get; init; }
+}
+
+internal sealed class SelectionReplacement(string text)
+{
+    internal string Text { get; } = text;
+    internal int WordCount { get; set; }
+    private Dictionary<string, string?>? _rtlWords;
+
+    internal string LogicalWord(string visual)
+    {
+        if (!visual.Any(c => c is >= '\u0590' and <= '\u08ff' or >= '\ufb1d' and <= '\ufeff')) return visual;
+        if (_rtlWords is null)
+        {
+            _rtlWords = new(StringComparer.Ordinal);
+            foreach (string word in Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string key = Signature(word);
+                if (!_rtlWords.TryAdd(key, word) && _rtlWords[key] != word) _rtlWords[key] = null;
+            }
+        }
+        return _rtlWords.GetValueOrDefault(Signature(visual)) ?? visual;
+
+        // A ligature may map to several logical characters even though adjacent glyphs run right to left.
+        static string Signature(string word) => string.Concat(string.Concat(word.EnumerateRunes()).Normalize(NormalizationForm.FormKC)
+            .EnumerateRunes().OrderBy(r => r.Value));
+    }
+
+    internal static IReadOnlyList<WordBox> Apply(IReadOnlyList<WordBox> selected)
+    {
+        if (!selected.Any(w => w.Replacement is not null)) return selected;
+        var result = new List<WordBox>(selected.Count);
+        for (int i = 0; i < selected.Count;)
+        {
+            var first = selected[i];
+            int end = i + 1;
+            if (first.Replacement is not { } span) { result.Add(first); i++; continue; }
+            while (end < selected.Count && selected[end].Replacement == span) end++;
+            var group = selected.Skip(i).Take(end - i).ToArray();
+            if (group.Length != span.WordCount || span.Text == string.Join(" ", group.Select(w => w.Text)))
+                result.AddRange(group);
+            else if (span.Text.Length > 0)
+            {
+                var bounds = PdfRect.FromEdges(group.Min(w => w.Bounds.Left), group.Min(w => w.Bounds.Top),
+                    group.Max(w => w.Bounds.Right), group.Max(w => w.Bounds.Bottom));
+                result.Add(new WordBox(span.Text, bounds) { Runs = first.Runs is { Count: > 0 } runs
+                    ? [new StyledWordRun(span.Text, runs[0].Style)] : null });
+            }
+            i = end;
+        }
+        return result;
+    }
+}
+
+public sealed record SelectionTypeface(string Face, double Size, bool Bold, bool Italic, PDFStudio.DocumentModel.ModelColor Color);
+public sealed record StyledWordRun(string Text, SelectionTypeface Style);
 
 /// <summary>Texto de uma pagina, ja na forma que o viewer consome.</summary>
 /// <remarks>

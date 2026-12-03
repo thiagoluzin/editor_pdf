@@ -7,10 +7,9 @@ funcionou.
 
 ---
 
-## S11c — **O reflow empilha as linhas** (achado da S11c, defeito da S13/writer)
+## S11c — Entrelinha de texto recomposto
 
-**Data:** 2026-09-15 · **Status:** aberto · **Dono do conserto:** writer
-(`IncrementalPatchWriter`), não a UI.
+**Corrigido em 20 de novembro de 2026.** O motor converte a distância entre linhas para unidades do operador `Td` usando a transformação da página e do texto antes do tamanho aplicado por `Tf`. O teste reabre o arquivo `hard-09`, mede 24 pt entre as linhas de base da fonte de 20 pt e verifica a altura da tinta renderizada. O relato abaixo registra o comportamento anterior.
 
 ### O que se mediu
 

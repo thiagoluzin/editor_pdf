@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace PDFStudio.Core.Merge;
 
 /// <summary>Tipo de entrada aceito pela tela CRIAR PDF.</summary>
@@ -17,6 +19,8 @@ public enum MergeItemKind
 
     /// <summary>Extensão desconhecida.</summary>
     Unsupported,
+
+    PostScript,
 }
 
 /// <summary>
@@ -29,7 +33,13 @@ public enum MergeItemKind
 /// </remarks>
 public sealed class MergeItem
 {
+    public static IReadOnlySet<string> OfficeExtensions { get; } = new[]
+        { ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp",
+          ".md", ".markdown", ".htm", ".html" }
+        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     public required string Path { get; init; }
+    public string? OriginalPath { get; init; }
+    public string? PageSelection { get; init; }
 
     public MergeItemKind Kind { get; init; }
 
@@ -47,7 +57,7 @@ public sealed class MergeItem
 
     public bool Failed => FailureReason is not null;
 
-    public string FileName => System.IO.Path.GetFileName(Path);
+    public string FileName => System.IO.Path.GetFileName(OriginalPath ?? Path);
 
     /// <summary>Classifica pelo sufixo. Não abre o arquivo.</summary>
     public static MergeItemKind Classify(string path)
@@ -61,10 +71,10 @@ public sealed class MergeItem
         return extension.ToLowerInvariant() switch
         {
             ".pdf" => MergeItemKind.Pdf,
+            ".ps" or ".eps" => MergeItemKind.PostScript,
             ".jpg" or ".jpeg" or ".png" or ".webp" or ".tif" or ".tiff" or ".bmp" => MergeItemKind.Image,
             ".txt" => MergeItemKind.Text,
-            ".rtf" => MergeItemKind.Unsupported,
-            ".docx" or ".xlsx" or ".pptx" or ".doc" or ".xls" or ".ppt" => MergeItemKind.Office,
+            _ when OfficeExtensions.Contains(extension) => MergeItemKind.Office,
             _ => MergeItemKind.Unsupported,
         };
     }

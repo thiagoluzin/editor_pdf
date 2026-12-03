@@ -32,3 +32,44 @@ public readonly record struct OperatorRange(long Start, long End)
         CultureInfo.InvariantCulture,
         $"[{Start}..{End})");
 }
+
+/// <summary>One invocation of a Form XObject, located in its parent content stream.</summary>
+public sealed record FormInvocation(int ObjectNumber, OperatorRange Range, ModelMatrix ParentTransform)
+{
+    public bool HasStructureParent { get; set; }
+    public bool IsOnlyInvocation { get; set; }
+    public ModelBounds LocalBounds { get; set; }
+    public ModelMatrix FormToPage { get; set; }
+
+    public bool ContainsPageBounds(ModelBounds bounds)
+    {
+        if (LocalBounds.IsEmpty || !FormToPage.TryInvert(out var inverse)) return false;
+        var local = inverse.TransformBounds(bounds);
+        return LocalBounds.Contains(local.Left, local.Bottom) && LocalBounds.Contains(local.Right, local.Top);
+    }
+    public List<OperatorRange> ChildCalls { get; } = [];
+    public Dictionary<OperatorRange, string> SilentOperators { get; } = [];
+    public bool CanSeparatePaint { get; private set; } = true;
+    public int TextShows { get; internal set; }
+    public bool HasOtherPaint { get; internal set; }
+
+    public void RecordOperator(string op, OperatorRange range)
+    {
+        switch (op)
+        {
+            case "Do": ChildCalls.Add(range); break;
+            case "Tj": case "TJ": case "'": case "\"": TextShows++; break;
+            case "S": case "s": case "f": case "F": case "f*": case "B": case "B*": case "b": case "b*":
+                HasOtherPaint = true; SilentOperators[range] = "n\n"; break;
+            case "sh": HasOtherPaint = true; SilentOperators[range] = ""; break;
+            case "BI": case "ID": HasOtherPaint = true; break;
+            case "PS": HasOtherPaint = true; CanSeparatePaint = false; break;
+        }
+    }
+
+    public void RecordText(OperatorRange range, string? replacement)
+    {
+        if (replacement is null) CanSeparatePaint = false;
+        else SilentOperators[range] = replacement;
+    }
+}

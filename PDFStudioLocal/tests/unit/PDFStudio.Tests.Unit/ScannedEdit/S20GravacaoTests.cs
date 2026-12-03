@@ -2,6 +2,7 @@ using PDFStudio.Core.Editing;
 using PDFStudio.DocumentModel;
 using PDFStudio.ScannedEdit;
 using PDFStudio.Tests.Unit.OCR;
+using PDFStudio.Tests.Unit.Support;
 using SkiaSharp;
 using UglyToad.PdfPig;
 
@@ -96,8 +97,35 @@ public sealed class S20GravacaoTests : IDisposable
         Assert.True(mudados > 500, $"So {mudados} pixels mudaram dentro da regiao no PDF salvo.");
     }
 
-    [Fact]
-    public void CamadaPesquisavel_TrocaOTexto_ENaoDeixaOAntigo()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplacingOcrPreservesVisibleContentAddedToTheSameStream(bool inside)
+    {
+        var source = Path.Combine(_dir, "pagina.pdf");
+        var output = Path.Combine(_dir, "reconhecida.pdf");
+        var line = new SearchableTextLine(30, 200, 100, 14, "escaneado");
+        var stream = System.Text.Encoding.Latin1.GetString(SearchableTextLayerBuilder.BuildContentStream([line], "F1"));
+        const string visible = "BT /F1 14 Tf 0 Tr 30 320 Td (ORIGINAL) Tj ET\n";
+        var mixed = inside ? stream.Insert(stream.LastIndexOf("Q\n", StringComparison.Ordinal), visible) : stream + visible;
+        File.WriteAllBytes(source, SyntheticPdf.BuildWithImageAndText([128, 128, 128], SyntheticPdf.RawRgbDict(1, 1), mixed));
+        new IncrementalPatchWriter().ApplySearchableLayer(source, output, [new(0, [line with { Text = "adicionado" }])]);
+        var words = Palavras(output);
+        Assert.Contains("ORIGINAL", words);
+        Assert.Contains("adicionado", words);
+        Assert.DoesNotContain("escaneado", words);
+        var renderer = new PDFStudio.Rendering.PdfiumDocumentService();
+        using var before = renderer.Open(source);
+        using var after = renderer.Open(output);
+        using var originalPixels = before.RenderPage(0, 1);
+        using var savedPixels = after.RenderPage(0, 1);
+        Assert.True(originalPixels.GetPixelSpan().SequenceEqual(savedPixels.GetPixelSpan()));
+    }
+
+    [Theory]
+    [InlineData("R$ 750,00")]
+    [InlineData("")]
+    public void CamadaPesquisavel_TrocaOTexto_ENaoDeixaOAntigo(string novoTexto)
     {
         using var scan = S20Support.Desenhar([LinhaValor()]);
         var origem = Path.Combine(_dir, "scan.pdf");
@@ -107,24 +135,27 @@ public sealed class S20GravacaoTests : IDisposable
         // A pagina ja tinha passado pelo OCR (S19) antes da edicao: e o caso
         // real — o usuario roda o OCR, ve o texto, e corrige um valor.
         var comCamada = Path.Combine(_dir, "com-camada.pdf");
-        new IncrementalPatchWriter().ApplySearchableLayer(
-            origem,
-            comCamada,
-            [SearchableTextLayerBuilder.FromOcr(
-                S20Support.Pagina(linha), S20Support.LarguraPaginaPt, S20Support.AlturaPaginaPt)]);
+        var layer = SearchableTextLayerBuilder.FromOcr(
+            S20Support.Pagina(linha), S20Support.LarguraPaginaPt, S20Support.AlturaPaginaPt);
+        var writer = new IncrementalPatchWriter();
+        writer.ApplySearchableLayer(origem, comCamada, [layer]);
+        var reconhecidoDeNovo = Path.Combine(_dir, "ocr-repetido.pdf");
+        writer.ApplySearchableLayer(comCamada, reconhecidoDeNovo, [layer]);
 
         Assert.Equal(["R$", "500,00"], Palavras(comCamada));
+        Assert.Equal(["R$", "500,00"], Palavras(reconhecidoDeNovo));
 
         var regiao = S20Support.Regiao(linha);
-        using var resultado = ScannedRegionEditor.Edit(scan, regiao, "R$ 750,00");
+        using var resultado = ScannedRegionEditor.Edit(scan, regiao, novoTexto);
         var patch = S20Support.Patch(regiao, resultado, linha);
 
         var salvo = Path.Combine(_dir, "editado.pdf");
-        new IncrementalPatchWriter().ApplyScannedEdit(comCamada, salvo, [patch]);
+        writer.ApplyScannedEdit(reconhecidoDeNovo, salvo, [patch]);
 
         // Uma vez cada: a camada antiga saiu do /Contents. Se as duas ficassem,
         // "500,00" apareceria e a busca acharia os dois valores.
-        Assert.Equal(["R$", "750,00"], Palavras(salvo));
+        if (novoTexto.Length > 0) Assert.Equal(["R$", "750,00"], Palavras(salvo));
+        else Assert.Empty(Palavras(salvo));
     }
 
     [Fact]
@@ -275,6 +306,36 @@ public sealed class S20GravacaoTests : IDisposable
                 origem, Path.Combine(_dir, "x.pdf"), [patch]));
 
         Assert.Contains("mudaria tambem a outra pagina", erro.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EdicaoIsoladaDeScanCompartilhadoPreservaCadaPixelDaOutraPagina()
+    {
+        using var scan = S20Support.Desenhar([LinhaValor()]);
+        var original = Path.Combine(_dir, "original.pdf");
+        var duplicated = Path.Combine(_dir, "duplicado.pdf");
+        var saved = Path.Combine(_dir, "revisado.pdf");
+        S20Support.EscreverPdf(scan, original);
+        var sequence = new PageSequence(1);
+        sequence.ApplyDuplicate(sequence.All[0].Id);
+        var writer = new IncrementalPatchWriter();
+        writer.Apply(original, duplicated, [], sequence);
+        var model = new PDFStudio.Analysis.PdfAnalyzer().Analyze(duplicated);
+        var image = model.Pages[0].ImageObjects.Single();
+        Assert.Equal(image.XObjectObjectNumber, model.Pages[1].ImageObjects.Single().XObjectObjectNumber);
+        var line = LinhaDoValor(scan);
+        var region = S20Support.RegiaoCrua(line, image);
+        using var edit = ScannedRegionEditor.Edit(scan, region, "R$ 750,00");
+        var patch = S20Support.Patch(region, edit, line, sharedReferenceCount: 2) with { IsolateImage = true };
+        writer.ApplyScannedEdit(duplicated, saved, [patch]);
+        using var first = S20Support.LerImagem(saved);
+        using var second = S20Support.LerImagem(saved, 2);
+        using var baseline = S20Support.LerImagem(duplicated);
+        Assert.False(first.GetPixelSpan().SequenceEqual(baseline.GetPixelSpan()));
+        Assert.True(second.GetPixelSpan().SequenceEqual(baseline.GetPixelSpan()));
+        using var pdf = PdfDocument.Open(saved);
+        Assert.Contains("750,00", pdf.GetPage(1).Text);
+        Assert.DoesNotContain("750,00", pdf.GetPage(2).Text);
     }
 
     [Fact]

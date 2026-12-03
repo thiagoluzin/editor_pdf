@@ -1,6 +1,7 @@
 using System.IO;
 using Microsoft.Win32;
 using PDFStudio.Compression;
+using PDFStudio.Core.Pdf;
 using PDFStudio.Office;
 using PDFStudio.UI.Batch;
 using PDFStudio.UI.Compression;
@@ -25,6 +26,13 @@ public sealed class FileDialogService
     private readonly Func<SaveFileDialog, bool?> _showSaveDialog;
 
     public FileDialogService() : this(static dialog => dialog.ShowDialog()) { }
+
+    public PdfOptimizationOptions? ChooseOptimization(PdfOptimizationOptions current)
+    {
+        var owner = System.Windows.Application.Current?.Windows.OfType<BatchWindow>().FirstOrDefault(w => w.IsActive);
+        var window = new OptimizeCopyWindow(current) { Owner = (System.Windows.Window?)owner ?? MainWindow.ActiveDialogOwner };
+        return window.ShowDialog() == true ? window.Options : null;
+    }
 
     internal FileDialogService(Func<SaveFileDialog, bool?> showSaveDialog)
     {
@@ -115,15 +123,18 @@ public sealed class FileDialogService
     /// </remarks>
     public IReadOnlyList<string>? SelectFiles()
     {
+        var office = string.Join(";", PDFStudio.Core.Merge.MergeItem.OfficeExtensions.Order().Select(ext => "*" + ext));
+        var supported = "*.pdf;*.ps;*.eps;*.png;*.jpg;*.jpeg;*.webp;*.tiff;*.tif;*.bmp;*.txt;" + office;
         var dialog = new OpenFileDialog
         {
             Title = "Adicionar arquivos ao PDF",
-            Filter = "Todos os suportados (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.tiff;*.tif;*.bmp;*.txt;*.docx;*.xlsx;*.pptx)|" +
-                     "*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.tiff;*.tif;*.bmp;*.txt;*.docx;*.xlsx;*.pptx|" +
+            Filter = $"Todos os suportados|{supported}|" +
                      "Documentos PDF (*.pdf)|*.pdf|" +
+                     "PostScript (*.ps;*.eps)|*.ps;*.eps|" +
                      "Imagens (*.png;*.jpg;*.jpeg;*.webp;*.tiff;*.tif;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.tiff;*.tif;*.bmp|" +
                      "Texto (*.txt)|*.txt|" +
-                     "Office (*.docx;*.xlsx;*.pptx)|*.docx;*.xlsx;*.pptx|" +
+                     "Markdown e HTML|*.md;*.markdown;*.htm;*.html|" +
+                     $"Documentos, planilhas e apresentações|{office}|" +
                      "Todos os arquivos (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = true,
@@ -243,7 +254,7 @@ public sealed class FileDialogService
     /// origem — que é justamente o arquivo que a compressão promete não tocar.
     /// </remarks>
     public string? EscolherDestino(string filePath) =>
-        SavePdfAs(CompressionOutput.SugerirCaminho(filePath));
+        SavePdfAs(CompressionOutput.SugerirCaminho(PDFStudio.Core.Editing.EditableCopyPreparer.SugerirCaminhoDeGravacao(filePath)));
 
     /// <inheritdoc cref="ISplitFileDialog.OpenSourcePdf"/>
     public string? OpenSourcePdf() => OpenPdf();

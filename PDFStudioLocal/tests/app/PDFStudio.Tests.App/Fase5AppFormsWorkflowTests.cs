@@ -160,14 +160,14 @@ public sealed class Fase5AppFormsWorkflowTests
         }
     }
 
-    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs
+    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs
     {
         public string? OpenPdf() => null;
         public string? SavePdfAs(string? initialPath) => Path.Combine(folder, "out.pdf");
         public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => Path.Combine(folder, $"out.{format}");
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public MessageBoxResult Show(
             string text,
             string caption,

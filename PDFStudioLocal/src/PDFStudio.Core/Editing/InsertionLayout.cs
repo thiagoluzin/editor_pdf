@@ -88,6 +88,19 @@ public static class InsertionLayout
     /// </summary>
     public const double MaxJustifyExtraEm = 0.5;
 
+    internal static string? GeometryProblem(TextInsertionRequest request)
+    {
+        if (!double.IsFinite(request.FontSizePt) || request.FontSizePt <= 0)
+            return "O corpo da fonte tem de ser um número finito maior que zero.";
+        if (!double.IsFinite(request.LineSpacingPt))
+            return "Informe uma entrelinha em pontos, ou zero para usar a entrelinha automática.";
+        if (!double.IsFinite(request.BoxWidthPt) || !double.IsFinite(request.BaselineX) || !double.IsFinite(request.BaselineY))
+            return "A posição e a largura da caixa precisam ser números finitos.";
+        if (request.BoxWidthPt <= 0)
+            return "a caixa tem largura zero: arraste uma caixa com largura para inserir texto.";
+        return null;
+    }
+
     public static InsertionLayoutResult Layout(TextInsertionRequest request, IGlyphMeasurer measurer)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -99,16 +112,8 @@ public static class InsertionLayout
             return InsertionLayoutResult.Refuse("texto vazio: nao ha o que inserir.");
         }
 
-        if (request.BoxWidthPt <= 0)
-        {
-            return InsertionLayoutResult.Refuse(
-                "a caixa tem largura zero: arraste uma caixa com largura para inserir texto.");
-        }
-
-        if (request.FontSizePt <= 0)
-        {
-            return InsertionLayoutResult.Refuse("o corpo da fonte tem de ser maior que zero.");
-        }
+        if (GeometryProblem(request) is { } problem)
+            return InsertionLayoutResult.Refuse(problem);
 
         var step = request.LineSpacingPt > 0
             ? request.LineSpacingPt
@@ -198,7 +203,8 @@ public static class InsertionLayout
     private static List<string>? WrapParagraph(
         string paragraph, TextInsertionRequest request, IGlyphMeasurer measurer)
     {
-        var units = Units(paragraph);
+        var perCharacter = LayoutEngine.ContainsCjk(paragraph);
+        var units = LayoutEngine.WrapUnits(paragraph, perCharacter);
         if (units.Count == 0)
         {
             // Paragrafo vazio: uma linha vazia, que preserva o espaco em branco
@@ -206,7 +212,6 @@ public static class InsertionLayout
             return [string.Empty];
         }
 
-        var perCharacter = LayoutEngine.ContainsCjk(paragraph);
         var lines = new List<string>();
         string? current = null;
 
@@ -249,15 +254,6 @@ public static class InsertionLayout
 
         return lines;
     }
-
-    /// <summary>
-    /// Unidades indivisiveis do paragrafo: caracteres em CJK (que nao usa
-    /// espaco entre palavras), palavras separadas por espaco no resto.
-    /// </summary>
-    private static List<string> Units(string paragraph) =>
-        LayoutEngine.ContainsCjk(paragraph)
-            ? paragraph.Where(c => c != ' ').Select(c => c.ToString()).ToList()
-            : paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
 
     private static List<string> SplitParagraphs(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal)

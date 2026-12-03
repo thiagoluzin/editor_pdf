@@ -1,0 +1,34 @@
+<Window x:Class="PDFStudio.App.BookmarkWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Editar marcador" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button x:Name="ApplyButton" Content="Aplicar" Click="Apply" IsDefault="True" Padding="12,4"/>
+            <Button Content="Cancelar" IsCancel="True" Padding="12,4" Margin="6,0,0,0"/>
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Label Content="_Título" Target="{Binding ElementName=BookmarkTitle}"/>
+                <TextBox x:Name="BookmarkTitle" Padding="5"/>
+                <RadioButton GroupName="DestinationMode" Content="Manter destino original" IsChecked="True" Margin="0,12,0,4"/>
+                <RadioButton GroupName="DestinationMode" x:Name="CaptureView" Content="Usar página, posição e zoom atuais" Margin="0,0,0,4"/>
+                <RadioButton GroupName="DestinationMode" x:Name="ChangePage" Content="Alterar página de destino" Margin="0,0,0,4"/>
+                <TextBox x:Name="Destination" Padding="5" IsEnabled="{Binding IsChecked,ElementName=ChangePage}" AutomationProperties.Name="Página de destino"/>
+                <RadioButton GroupName="DestinationMode" x:Name="ChangeAddress" Content="Abrir endereço da web ou de e-mail" Margin="0,8,0,4"/>
+                <TextBox x:Name="WebAddress" Padding="5" IsEnabled="{Binding IsChecked,ElementName=ChangeAddress}" AutomationProperties.Name="Endereço do marcador"/>
+                <Label Content="_Posição" Target="{Binding ElementName=Placement}"/>
+                <ComboBox x:Name="Placement" SelectedIndex="0" SelectionChanged="PlacementChanged">
+                    <ComboBoxItem Content="Manter posição"/>
+                    <ComboBoxItem Content="Antes do marcador"/>
+                    <ComboBoxItem Content="Depois do marcador"/>
+                    <ComboBoxItem Content="Último filho do marcador"/>
+                </ComboBox>
+                <ComboBox x:Name="TargetBookmark" IsEnabled="False" DisplayMemberPath="Title" Margin="0,5,0,0"
+                          AutomationProperties.Name="Marcador de referência"/>
+                <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,5,0,0" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

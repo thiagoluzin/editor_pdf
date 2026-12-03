@@ -1,0 +1,37 @@
+<Window x:Class="PDFStudio.App.ArrangeObjectsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Mover, alinhar e distribuir objetos" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top" Text="Clique nos objetos da página para selecionar. Na lista, use Ctrl ou Shift para selecionar vários."
+                   TextWrapping="Wrap" Margin="0,0,0,8"/>
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <ComboBox x:Name="Operation" MinWidth="160" Margin="0,0,6,4" AutomationProperties.Name="Alinhamento ou distribuição" SelectionChanged="SelectionChanged">
+                <ComboBoxItem Tag="Left">Alinhar à esquerda</ComboBoxItem><ComboBoxItem Tag="HorizontalCenter">Centralizar horizontalmente</ComboBoxItem>
+                <ComboBoxItem Tag="Right">Alinhar à direita</ComboBoxItem><ComboBoxItem Tag="Top">Alinhar ao topo</ComboBoxItem>
+                <ComboBoxItem Tag="VerticalCenter">Centralizar verticalmente</ComboBoxItem><ComboBoxItem Tag="Bottom">Alinhar à base</ComboBoxItem>
+                <ComboBoxItem Tag="HorizontalSpacing">Distribuir espaços horizontais</ComboBoxItem>
+                <ComboBoxItem Tag="VerticalSpacing">Distribuir espaços verticais</ComboBoxItem>
+                <ComboBoxItem x:Name="MoveOperation" Tag="Move">Mover por distância</ComboBoxItem>
+            </ComboBox>
+            <Button Content="Cancelar" IsCancel="True" Padding="10,4" Margin="0,0,6,4"/>
+            <Button x:Name="ApplyButton" Content="Aplicar" IsDefault="True" Click="Apply" Padding="12,4" Margin="0,0,0,4"/>
+        </WrapPanel>
+        <WrapPanel x:Name="MoveFields" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,4">
+            <StackPanel Margin="0,0,12,2"><Label Target="{Binding ElementName=MoveRight}" Padding="0">_Direita (pt)</Label>
+                <TextBox x:Name="MoveRight" Text="0" MinWidth="80" TextChanged="MoveChanged"/></StackPanel>
+            <StackPanel Margin="0,0,12,2"><Label Target="{Binding ElementName=MoveDown}" Padding="0">Para _baixo (pt)</Label>
+                <TextBox x:Name="MoveDown" Text="0" MinWidth="80" TextChanged="MoveChanged"/></StackPanel>
+            <TextBlock VerticalAlignment="Center" Text="Use valores negativos para esquerda ou cima." TextWrapping="Wrap"/>
+        </WrapPanel>
+        <TextBlock x:Name="Status" DockPanel.Dock="Bottom" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+            <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1" Margin="0,0,8,0">
+                <Viewbox Stretch="Uniform"><Canvas x:Name="PageSurface" Background="White" ClipToBounds="True"/></Viewbox>
+            </Border>
+            <ListBox x:Name="Objects" Grid.Column="1" DisplayMemberPath="Label" SelectionMode="Extended" SelectionChanged="SelectionChanged"
+                     AutomationProperties.Name="Textos, imagens e desenhos da página"/>
+        </Grid>
+    </DockPanel>
+</Window>

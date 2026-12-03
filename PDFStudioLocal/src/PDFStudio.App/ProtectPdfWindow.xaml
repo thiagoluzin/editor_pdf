@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Segurança e Senha do PDF"
         Width="600"
-        Height="510"
-        MinWidth="520"
-        MinHeight="460"
+        Height="550"
+        MinWidth="325"
+        MinHeight="300"
         WindowStartupLocation="CenterOwner">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -57,6 +57,7 @@
         <!-- Painel Proteger -->
         <GroupBox Grid.Row="2" Header="Opções de proteção (AES)" Padding="10"
                   Visibility="{Binding IsProtectMode, Converter={StaticResource BoolToVis}}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -66,19 +67,26 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="165" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="2*" MaxWidth="180" />
+                    <ColumnDefinition Width="3*" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="Senha para abrir (opcional):" VerticalAlignment="Center" />
-                <PasswordBox x:Name="OpenPasswordBox" Grid.Row="0" Grid.Column="1" Padding="5,3" />
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Senha para abrir (opcional)" TextWrapping="Wrap" VerticalAlignment="Top" />
+                <StackPanel Grid.Row="0" Grid.Column="1">
+                    <PasswordBox x:Name="OpenPasswordBox" AutomationProperties.Name="Senha para abrir" Padding="5,3" PasswordChanged="PasswordStrengthChanged"/>
+                    <TextBlock x:Name="OpenStrength" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
 
-                <TextBlock Grid.Row="1" Grid.Column="0" Text="Senha de permissões (opcional):" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <PasswordBox x:Name="OwnerPasswordBox" Grid.Row="1" Grid.Column="1" Padding="5,3" Margin="0,8,0,0" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Senha de permissões (opcional)" TextWrapping="Wrap" VerticalAlignment="Top" Margin="0,8,0,0" />
+                <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,8,0,0">
+                    <PasswordBox x:Name="OwnerPasswordBox" AutomationProperties.Name="Senha de permissões" Padding="5,3" PasswordChanged="PasswordStrengthChanged"/>
+                    <TextBlock x:Name="OwnerStrength" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
 
                 <TextBlock Grid.Row="2" Grid.Column="0" Text="Criptografia:" VerticalAlignment="Center" Margin="0,10,0,0" />
-                <CheckBox Grid.Row="2" Grid.Column="1" Content="AES-256 bits (recomendado; desmarque para AES-128)"
-                          IsChecked="{Binding Use256Bits}" Margin="0,10,0,0" />
+                <CheckBox Grid.Row="2" Grid.Column="1" IsChecked="{Binding Use256Bits}" Margin="0,10,0,0">
+                    <TextBlock Text="Usar AES-256 (desmarque para AES-128)" TextWrapping="Wrap"/>
+                </CheckBox>
 
                 <TextBlock Grid.Row="3" Grid.Column="0" Text="Permissões:" VerticalAlignment="Top" Margin="0,10,0,0" />
                 <WrapPanel Grid.Row="3" Grid.Column="1" Margin="0,10,0,0">
@@ -86,12 +94,22 @@
                     <CheckBox Content="Copiar texto/imagens" IsChecked="{Binding AllowCopy}" Margin="0,0,14,4" />
                     <CheckBox Content="Editar páginas/anotações" IsChecked="{Binding AllowEdit}" Margin="0,0,14,4" />
                     <CheckBox Content="Preencher formulários" IsChecked="{Binding AllowFillForms}" Margin="0,0,0,4" />
+                    <CheckBox Content="Criptografar os metadados XMP" IsChecked="{Binding EncryptMetadata}" Margin="0,0,10,4"
+                              ToolTip="Desmarque para permitir que catálogos leiam os metadados XMP sem a senha do PDF."/>
+                    <CheckBox x:Name="EncryptAttachmentsOnlyCheck" Content="Criptografar apenas arquivos anexados (/EFF)" IsChecked="{Binding EncryptAttachmentsOnly}" Margin="0,0,10,4"
+                              ToolTip="Mantém páginas, textos e metadados abertos sem senha; protege somente os arquivos anexados."/>
                 </WrapPanel>
 
-                <TextBlock Grid.Row="4" Grid.Column="1"
-                           Text="Dica: se você não definir uma senha de permissões, leitores exigem apenas a senha de abertura."
-                           Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+                <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Margin="0,8,0,0">
+                <TextBlock Text="A política guarda a criptografia e as permissões. Digite as senhas para cada PDF."
+                           TextWrapping="Wrap" Margin="0,0,0,6" />
+                <WrapPanel>
+                    <Button Content="Carregar política..." Click="OnLoadPolicy" Padding="8,4" Margin="0,0,6,4" />
+                    <Button Content="Salvar política..." Click="OnSavePolicy" Padding="8,4" Margin="0,0,0,4" />
+                </WrapPanel>
+                </StackPanel>
             </Grid>
+            </ScrollViewer>
         </GroupBox>
 
         <!-- Painel Remover Senha -->

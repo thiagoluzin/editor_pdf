@@ -1,6 +1,13 @@
+using PDFStudio.Security;
 using System.Globalization;
 using System.Text;
 using PDFStudio.Core.Editing;
+using PDFStudio.Core.Pdf;
+using PDFStudio.DocumentModel;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Tokens;
+using UglyToad.PdfPig.Writer;
 
 namespace PDFStudio.Core.Split;
 
@@ -32,14 +39,76 @@ namespace PDFStudio.Core.Split;
 /// dicionário e um decoder UTF-8 engoliria bytes válidos.
 /// </para>
 /// </remarks>
-public sealed class PdfTextObjectReader : IPdfObjectReader
+public sealed class PdfTextObjectReader : IPdfObjectReader, IDisposable
 {
-    private readonly string _text;
+    private readonly string _text = string.Empty;
+    private readonly Stream? _source;
+    private readonly PdfDocument? _pdf;
+    private readonly Dictionary<long, IndirectReference>? _references;
+
+    internal FontInfo? ReadFontResource(string name, int number)
+    {
+        if (_pdf is null || _references is null || !_references.TryGetValue(number, out var reference)) return null;
+        return PdfFontResourceReader.Read(_pdf, name, new IndirectReferenceToken(reference));
+    }
+
+    internal string? ReadShortTextStream(int number, int generation, int maximumBytes, bool xml = false)
+    {
+        if (_pdf is null || _references?.TryGetValue(number, out var reference) != true || reference.Generation != generation ||
+            _pdf.Structure.GetObject(reference)?.Data is not StreamToken stream) return null;
+        if (!PdfStreamDecoder.TryDecode(_pdf, stream, out var bytes, out _, maximumBytes)) return null;
+        if (!xml) return PdfOutlineReader.DecodeTextBytes(bytes);
+        using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    private PdfTextObjectReader(Stream source, PdfDocument pdf)
+    {
+        _source = source;
+        _pdf = pdf;
+        _references = new();
+        foreach (var reference in pdf.Structure.CrossReferenceTable.ObjectOffsets.Keys)
+            if (!_references.TryGetValue(reference.ObjectNumber, out var current) || current.Generation < reference.Generation)
+                _references[reference.ObjectNumber] = reference;
+    }
 
     public PdfTextObjectReader(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         _text = text;
+    }
+
+    internal static PdfTextObjectReader OpenSignatureSnapshot(byte[] bytes)
+    {
+        var stream = new MemoryStream(bytes, writable: false);
+        PdfDocument? pdf = null;
+        try
+        {
+            pdf = PdfDocument.Open(stream, PdfReadOptions.Create());
+            if (pdf.IsEncrypted || pdf.Structure.Trailer.EncryptionToken is not null)
+                throw new NotSupportedException("Para assinar o PDF com sua criptografia original, use a assinatura do PdfCraft integrado.");
+            return new(stream, pdf);
+        }
+        catch { pdf?.Dispose(); stream.Dispose(); throw; }
+    }
+
+    internal int HighestIndexedObject => Math.Max(_pdf!.Structure.Trailer.Size - 1, checked((int)_references!.Keys.Max()));
+    internal int GenerationOf(int number) => _references?.TryGetValue(number, out var reference) == true ? reference.Generation : 0;
+    internal string AdditionalTrailerEntries()
+    {
+        if (_pdf is null) return string.Empty;
+        var trailer = _pdf.Structure.Trailer;
+        static string TokenText(IToken token)
+        {
+            using var stream = new MemoryStream();
+            new TokenWriter().WriteToken(token, stream);
+            return Encoding.Latin1.GetString(stream.GetBuffer(), 0, (int)stream.Length).Trim();
+        }
+        var entries = new StringBuilder();
+        if (trailer.Info is { } info) entries.Append(" /Info ").Append(TokenText(info));
+        if (trailer.Identifier is { Count: > 0 } ids)
+            entries.Append(" /ID [").Append(string.Join(" ", ids.Select(id => TokenText(id)))).Append(']');
+        return entries.ToString();
     }
 
     /// <summary>Abre o arquivo e decodifica em Latin-1.</summary>
@@ -49,11 +118,73 @@ public sealed class PdfTextObjectReader : IPdfObjectReader
         return new PdfTextObjectReader(Encoding.Latin1.GetString(File.ReadAllBytes(path)));
     }
 
+    public static PdfTextObjectReader OpenForNavigation(string path)
+    {
+        var file = File.OpenRead(path);
+        PdfDocument? pdf = null;
+        try
+        {
+            Span<byte> tail = stackalloc byte[(int)Math.Min(1024, file.Length)];
+            file.Seek(-tail.Length, SeekOrigin.End);
+            file.ReadExactly(tail);
+            file.Position = 0;
+            // The existing repair path recovers definitions appended after the last trailer.
+            if (Encoding.Latin1.GetString(tail).TrimEnd().EndsWith("%%EOF", StringComparison.Ordinal) || file.Length > 32L * 1024 * 1024)
+            {
+                pdf = PdfDocument.Open(file, PdfReadOptions.Create());
+                return new(file, pdf);
+            }
+        }
+        catch (Exception) when (file.Length <= 32L * 1024 * 1024) { }
+        catch { pdf?.Dispose(); file.Dispose(); throw; }
+        pdf?.Dispose();
+        file.Dispose();
+        return FromFile(path);
+    }
+
+    public void Dispose()
+    {
+        _pdf?.Dispose();
+        _source?.Dispose();
+    }
+
+    private string? IndexedBody(int objectNumber, bool requireDictionary)
+    {
+        if (!_references!.TryGetValue(objectNumber, out var reference)) return null;
+        var token = _pdf!.Structure.GetObject(reference)?.Data;
+        if (token is StreamToken stream) token = stream.StreamDictionary;
+        if (token is null || (requireDictionary && token is not DictionaryToken)) return null;
+        using var buffer = new MemoryStream();
+        new TokenWriter().WriteToken(token, buffer);
+        return Encoding.Latin1.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length));
+    }
+
     /// <summary>Texto completo (para quem precisa varrer o arquivo inteiro).</summary>
     public string Text => _text;
 
+    internal string? DictionaryEntry(string dictionary, string key)
+    {
+        var end = PdfDictionaryText.FindTopLevelKey(dictionary, key);
+        if (end < 0) return null;
+        var at = PdfDictionaryText.SkipWhitespace(dictionary, end);
+        if (dictionary.AsSpan(at).StartsWith("<<", StringComparison.Ordinal))
+            return PdfDictionaryText.ReadBalancedDictionary(dictionary, at);
+        var (number, _) = PdfDictionaryText.ReadReference(dictionary, at);
+        return number > 0 ? DictionaryOf(number) : null;
+    }
+
+    internal ModelBounds DefaultSignatureBox(int pageIndex, int rotation)
+    {
+        var page = PdfTokenNavigator.FindPage(_pdf!, pageIndex, default) ?? throw new InvalidDataException("Página da assinatura ausente.");
+        var (_, crop) = PdfTokenNavigator.PageBoxes(_pdf!, page, new ModelBounds(0, 0, 612, 792));
+        var width = rotation is 90 or 270 ? crop.Height : crop.Width;
+        var height = rotation is 90 or 270 ? crop.Width : crop.Height;
+        return ModelMatrix.DisplayToPage(crop, rotation).TransformBounds(Signatures.SignatureAppearance.DefaultDisplayBox(width, height));
+    }
+
     public string? DictionaryOf(int objectNumber)
     {
+        if (_pdf is not null) return IndexedBody(objectNumber, true);
         var at = FindObject(objectNumber);
         if (at < 0)
         {
@@ -84,6 +215,7 @@ public sealed class PdfTextObjectReader : IPdfObjectReader
     /// </remarks>
     public string? ObjectBodyOf(int objectNumber)
     {
+        if (_pdf is not null) return IndexedBody(objectNumber, false);
         var at = FindObject(objectNumber);
         if (at < 0)
         {
@@ -100,6 +232,7 @@ public sealed class PdfTextObjectReader : IPdfObjectReader
     /// </summary>
     public int RootObjectNumber()
     {
+        if (_pdf is not null) return checked((int)_pdf.Structure.Trailer.Root.ObjectNumber);
         var trailer = LastTrailerDictionary();
         if (trailer is null)
         {

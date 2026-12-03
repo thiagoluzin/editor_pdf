@@ -16,6 +16,8 @@ public partial class SplitWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         _viewModel = viewModel;
         InitializeComponent();
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width * .95);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height * .92);
         DataContext = viewModel;
     }
 

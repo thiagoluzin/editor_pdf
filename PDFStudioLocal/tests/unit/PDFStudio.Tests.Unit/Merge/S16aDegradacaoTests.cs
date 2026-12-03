@@ -60,7 +60,7 @@ public class S16aDegradacaoTests(ITestOutputHelper output) : IDisposable
         Assert.True(itens[1].Failed);
         Assert.NotNull(itens[1].FailureReason);
         Assert.Contains("conversor", itens[1].FailureReason, StringComparison.Ordinal);
-        Assert.Contains("docs/INSTALACAO.md", itens[1].FailureReason, StringComparison.Ordinal);
+        Assert.Contains("Repare a instalação do PDF Studio", itens[1].FailureReason, StringComparison.Ordinal);
 
         // O relatório mostra isso: de nada adianta o motivo existir no objeto e
         // não chegar na tela.
@@ -71,7 +71,7 @@ public class S16aDegradacaoTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
-    public async Task Conversor_indisponivel_diz_que_o_libreoffice_nao_esta_instalado()
+    public async Task Conversor_indisponivel_orienta_reparo_do_componente_incluido()
     {
         var itens = new[] { new MergeItem { Path = Criar("nota.docx"), Kind = MergeItemKind.Office } };
 
@@ -80,11 +80,9 @@ public class S16aDegradacaoTests(ITestOutputHelper output) : IDisposable
 
         output.WriteLine(relatorio.ToDisplayText());
 
-        // A mensagem distingue "não configurado" (teste acima) de "instalado em
-        // lugar nenhum" (este): são dois estados diferentes da máquina.
         Assert.NotNull(itens[0].FailureReason);
-        Assert.Contains("LibreOffice", itens[0].FailureReason, StringComparison.Ordinal);
-        Assert.Contains("não está instalado", itens[0].FailureReason, StringComparison.Ordinal);
+        Assert.Contains("indisponível", itens[0].FailureReason, StringComparison.Ordinal);
+        Assert.Contains("Repare a instalação do PDF Studio", itens[0].FailureReason, StringComparison.Ordinal);
 
         // Nada entrou: não se grava um PDF de zero páginas.
         Assert.Null(relatorio.OutputPath);

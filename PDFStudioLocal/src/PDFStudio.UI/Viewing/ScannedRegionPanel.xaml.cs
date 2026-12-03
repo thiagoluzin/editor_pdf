@@ -14,12 +14,19 @@ public partial class ScannedRegionPanel : UserControl
         InitializeComponent();
     }
 
+    private void ExpandEditor(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (DataContext is ScannedRegionPanelViewModel { HasSelectedRegion: true } vm)
+            new ScannedLineWindow(vm) { Owner = System.Windows.Window.GetWindow(this) }.ShowDialog();
+    }
+
     private void Row_Click(object sender, MouseButtonEventArgs e)
     {
         if (sender is System.Windows.FrameworkElement { DataContext: ScannedRegionRow row }
             && DataContext is ScannedRegionPanelViewModel vm)
         {
-            vm.SelecionarCommand.Execute(row);
+            if (!row.IsSelected) vm.SelecionarCommand.Execute(row);
+            if (e.ClickCount == 2) ExpandEditor(sender, e);
         }
     }
 }

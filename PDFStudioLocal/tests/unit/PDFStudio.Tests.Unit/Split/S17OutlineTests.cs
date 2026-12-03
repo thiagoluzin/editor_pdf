@@ -42,6 +42,54 @@ public class S17OutlineTests : IDisposable
     }
 
     [Fact]
+    public void StringNameTreeKeysAndIndirectActionsResolveToTheRightPages()
+    {
+        var path = Path.Combine(_dir, "destinos.pdf");
+        var data = S17Fixtures.Build(new Dictionary<int, string>
+        {
+            [1] = "<</Type/Catalog/Pages 2 0 R/Outlines 16 0 R/Names<</Dests 17 0 R>>>>",
+            [2] = "<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R]/Count 6>>",
+            [15] = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            [16] = "<</Type/Outlines/First 18 0 R/Last 19 0 R/Count 2>>",
+            [17] = "<</Names [(intro) [4 0 R /Fit] <FEFF00C1> [7 0 R /XYZ null null null]]>>",
+            [18] = "<</Title (Introdução)/Parent 16 0 R/Next 19 0 R/Dest (intro)>>",
+            [19] = "<</Title <FEFF00C1>/Parent 16 0 R/Prev 18 0 R/A 20 0 R>>",
+            [20] = "<</S/GoTo/D <FEFF00C1>>>"
+        });
+        File.WriteAllBytes(path, data);
+        var outline = PdfOutlineReader.ReadFile(path);
+        Assert.Empty(outline.Warnings);
+        Assert.Collection(outline.Items,
+            n => { Assert.Equal("Introdução", n.Title); Assert.Equal(2, n.OneBasedPage); },
+            n => { Assert.Equal("Á", n.Title); Assert.Equal(5, n.OneBasedPage); });
+    }
+
+    [Fact]
+    public void NavigationReadsTheIndexWithoutAllocatingTheLargeImageStream()
+    {
+        var path = Bookmarked();
+        var original = PdfOutlineReader.ReadFile(path);
+        var source = Encoding.Latin1.GetString(File.ReadAllBytes(path));
+        var previous = long.Parse(source[(source.LastIndexOf("startxref", StringComparison.Ordinal) + 9)..].Split("%%EOF")[0].Trim());
+        const int length = 64 * 1024 * 1024;
+        using (var file = new FileStream(path, FileMode.Append, FileAccess.Write))
+        {
+            var offset = file.Position;
+            file.Write(Encoding.ASCII.GetBytes($"28 0 obj\n<< /Length {length} >>\nstream\n"));
+            file.Seek(length, SeekOrigin.Current);
+            file.Write("\nendstream\nendobj\n"u8);
+            var xref = file.Position;
+            file.Write(Encoding.ASCII.GetBytes(FormattableString.Invariant(
+                $"xref\n28 1\n{offset:D10} 00000 n \ntrailer\n<</Size 29 /Root 1 0 R /Prev {previous}>>\nstartxref\n{xref}\n%%EOF\n")));
+        }
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var result = PdfOutlineReader.ReadFile(path);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.Equal(original.Items, result.Items);
+        Assert.InRange(allocated, 0, length / 4);
+    }
+
+    [Fact]
     public void Le_os_marcadores_do_arquivo()
     {
         var outline = PdfOutlineReader.ReadFile(Bookmarked());

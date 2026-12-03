@@ -41,7 +41,7 @@ public sealed class PageTreePlan
 /// streams, e pela mesma razao (duas operacoes na mesma sessao nao podem se
 /// atropelar em cima de ranges que mudam a cada gravacao).
 /// </remarks>
-public static class PageTreePlanner
+public static partial class PageTreePlanner
 {
     /// <summary>
     /// Monta o plano. <paramref name="allocate"/> devolve numeros de objeto novos
@@ -51,7 +51,7 @@ public static class PageTreePlanner
         PageSequence sequence,
         PdfPageTree tree,
         IPdfObjectReader reader,
-        Func<int> allocate)
+        Func<int> allocate, int catalogNumber = 0)
     {
         ArgumentNullException.ThrowIfNull(sequence);
         ArgumentNullException.ThrowIfNull(tree);
@@ -86,7 +86,7 @@ public static class PageTreePlanner
                 "herdados foram copiados para cada pagina.");
         }
 
-        var context = new BuildContext(tree, reader, patches, newObjects, allocate, warnings, isFlat);
+        var context = new BuildContext(tree, reader, patches, newObjects, allocate, warnings, isFlat, catalogNumber);
 
         // 1. Cada entrada visivel vira o objeto de pagina que a representa:
         //    o do arquivo, uma copia (duplicata) ou um novo (em branco).
@@ -95,6 +95,7 @@ public static class PageTreePlanner
         {
             finalOrder.Add(ResolvePageObject(entry, context));
         }
+        context.Tags?.WriteParentTree();
 
         // 2. Rotacao: sempre na pagina, nunca no ancestral.
         ApplyRotations(visible, tree, finalOrder, patches, newObjects);
@@ -127,7 +128,13 @@ public static class PageTreePlanner
         List<PageTreeNewObject> NewObjects,
         Func<int> Allocate,
         List<string> Warnings,
-        bool IsFlat);
+        bool IsFlat, int CatalogNumber)
+    {
+        public Dictionary<int, int> OriginalWidgets { get; } = [];
+        public StructureCopies? Tags { get; set; }
+        public string Dictionary(int number) => Patches.GetValueOrDefault(number) ?? Reader.DictionaryOf(number)
+            ?? throw new InvalidDataException($"Dicionário PDF ausente no objeto {number}.");
+    }
 
     private static int ResolvePageObject(PageEntry entry, BuildContext context)
     {
@@ -145,7 +152,7 @@ public static class PageTreePlanner
             if (!context.IsFlat)
             {
                 context.Patches[sourceNumber] = MaterializeInherited(
-                    context.Tree.Leaves[sourceNumber].Dictionary, sourceNumber, context.Tree);
+                    context.Patches.GetValueOrDefault(sourceNumber, context.Tree.Leaves[sourceNumber].Dictionary), sourceNumber, context.Tree);
             }
 
             return sourceNumber;
@@ -167,8 +174,6 @@ public static class PageTreePlanner
     private static int BuildDuplicate(int sourceNumber, BuildContext context)
     {
         var source = context.Tree.Leaves[sourceNumber];
-        if (source.HasAnnots)
-            throw new NotSupportedException("Duplicar páginas com anotações ou campos de formulário ainda não é suportado. Desfaça a duplicação; nenhum resultado foi publicado.");
         var pageNumber = context.Allocate();
 
         var contents = new List<int>();
@@ -186,6 +191,10 @@ public static class PageTreePlanner
         }
 
         var dictionary = SetEntry(source.Dictionary, "/Parent", Reference(context.Tree.RootObjectNumber));
+        if (source.HasAnnots)
+            dictionary = SetEntry(dictionary, "/Annots", CopyPageAnnotations(source, pageNumber, context));
+        if (EntryValue(dictionary, "StructParents") is { } pageKey)
+            dictionary = SetEntry(dictionary, "/StructParents", (context.Tags ??= new(context)).CopyPage(pageKey, pageNumber));
         dictionary = contents.Count > 0
             ? SetEntry(dictionary, "/Contents", contents.Count == 1
                 ? Reference(contents[0])

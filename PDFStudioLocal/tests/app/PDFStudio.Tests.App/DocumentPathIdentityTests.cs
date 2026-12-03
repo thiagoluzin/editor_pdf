@@ -225,7 +225,7 @@ public sealed class DocumentPathIdentityTests
         }
     }
 
-    private sealed class RecordingDialogs : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs, ICompressionTargetPicker
+    private sealed class RecordingDialogs : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs, ICompressionTargetPicker
     {
         private readonly FileDialogService _real;
         public List<(string Name, string Directory)> Shown { get; } = [];
@@ -248,7 +248,7 @@ public sealed class DocumentPathIdentityTests
         { CompressionIdentity = origem; return _real.EscolherDestino(origem); }
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public MessageBoxResult Show(string text, string caption, MessageBoxButton buttons = MessageBoxButton.OK,
             MessageBoxImage icon = MessageBoxImage.None, MessageBoxResult defaultResult = MessageBoxResult.None)
             => buttons == MessageBoxButton.OK ? MessageBoxResult.OK : MessageBoxResult.No;

@@ -28,7 +28,7 @@ namespace PDFStudio.Core.Editing;
 /// leitor continua sendo um leitor.
 /// </para>
 /// </remarks>
-public sealed class TrueTypeFontProgram
+public sealed partial class TrueTypeFontProgram
 {
     private const uint SfntTrueType = 0x00010000;
     private const uint SfntTrue = 0x74727565;   // 'true' (Apple)
@@ -91,6 +91,9 @@ public sealed class TrueTypeFontProgram
     /// <summary>Italico declarado em <c>post italicAngle</c> ou <c>head macStyle</c>.</summary>
     public bool IsItalic { get; private init; }
 
+    public double ItalicAngle { get; private init; }
+    public string? PostScriptName { get; private init; }
+
     /// <summary>Negrito declarado em <c>head macStyle</c> ou pelo peso.</summary>
     public bool IsBold { get; private init; }
 
@@ -129,7 +132,7 @@ public sealed class TrueTypeFontProgram
             var offset = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(record + 8, 4));
             var length = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(record + 12, 4));
 
-            if (offset < 0 || length < 0 || offset + length > bytes.Length)
+            if (offset < 0 || length < 0 || offset > bytes.Length - length)
             {
                 continue;
             }
@@ -210,9 +213,38 @@ public sealed class TrueTypeFontProgram
             XMax = BinaryPrimitives.ReadInt16BigEndian(bytes.AsSpan(head.Offset + 40, 2)),
             YMax = BinaryPrimitives.ReadInt16BigEndian(bytes.AsSpan(head.Offset + 42, 2)),
             WeightClass = weight == 0 ? 400 : weight,
+            ItalicAngle = italicAngle,
+            PostScriptName = tables.TryGetValue("name", out var names)
+                ? ReadPostScriptName(bytes.AsSpan(names.Offset, names.Length)) : null,
             IsItalic = (macStyle & 0x02) != 0 || italicAngle != 0,
             IsBold = (macStyle & 0x01) != 0 || weight >= 600,
         };
+    }
+
+    private static string? ReadPostScriptName(ReadOnlySpan<byte> names)
+    {
+        if (names.Length < 6) return null;
+        int count = BinaryPrimitives.ReadUInt16BigEndian(names[2..]);
+        int strings = BinaryPrimitives.ReadUInt16BigEndian(names[4..]);
+        if (6 + count * 12 > names.Length || strings > names.Length) return null;
+        for (int i = 0; i < count; i++)
+        {
+            var record = names.Slice(6 + i * 12, 12);
+            if (BinaryPrimitives.ReadUInt16BigEndian(record[6..]) != 6) continue;
+            int platform = BinaryPrimitives.ReadUInt16BigEndian(record);
+            int length = BinaryPrimitives.ReadUInt16BigEndian(record[8..]);
+            int start = strings + BinaryPrimitives.ReadUInt16BigEndian(record[10..]);
+            if (length == 0 || length > 126 || start > names.Length - length) continue;
+            var data = names.Slice(start, length);
+            string? name = platform switch
+            {
+                0 or 3 when length % 2 == 0 => Encoding.BigEndianUnicode.GetString(data),
+                1 => Encoding.Latin1.GetString(data),
+                _ => null,
+            };
+            if (name is { Length: <= 63 } && name.All(c => c is >= '!' and <= '~' && !"[](){}<>/%#".Contains(c))) return name;
+        }
+        return null;
     }
 
     /// <summary>
@@ -222,14 +254,14 @@ public sealed class TrueTypeFontProgram
     /// GID 0 e <c>.notdef</c> — o quadrado vazio. Devolver 0 e o sinal de
     /// "esta fonte nao serve para este caractere" (armadilha nº 10).
     /// </remarks>
-    public int GetGlyphId(char ch)
+    public int GetGlyphId(int ch)
     {
         if (_cmapFormat == 12)
         {
             return LookupFormat12(ch);
         }
 
-        return LookupFormat4(ch);
+        return ch is >= 0 and <= char.MaxValue ? LookupFormat4((char)ch) : 0;
     }
 
     /// <summary>
@@ -258,14 +290,14 @@ public sealed class TrueTypeFontProgram
     /// <summary>Verdadeiro quando todos os caracteres tem glifo (GID != 0).</summary>
     public bool CoversAll(string text)
     {
-        foreach (var ch in text.Normalize(NormalizationForm.FormC))
+        foreach (var ch in text.Normalize(NormalizationForm.FormC).EnumerateRunes())
         {
-            if (char.IsWhiteSpace(ch))
+            if (Rune.IsWhiteSpace(ch))
             {
                 continue;
             }
 
-            if (GetGlyphId(ch) == 0)
+            if (GetGlyphId(ch.Value) == 0)
             {
                 return false;
             }
@@ -277,7 +309,7 @@ public sealed class TrueTypeFontProgram
     // --------------------------------------------------------------- cmap --
 
     private static (int Offset, int Format)? SelectCmap(
-        byte[] bytes, Dictionary<string, (int Offset, int Length)> tables)
+        byte[] bytes, Dictionary<string, (int Offset, int Length)> tables, bool unicodeOnly = false)
     {
         if (!tables.TryGetValue("cmap", out var cmap) || cmap.Length < 4)
         {
@@ -298,7 +330,10 @@ public sealed class TrueTypeFontProgram
 
             var platform = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(record, 2));
             var encoding = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(record + 2, 2));
-            var offset = cmap.Offset + (int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(record + 4, 4));
+            if (unicodeOnly && !(platform == 0 || (platform == 3 && encoding is 1 or 10))) continue;
+            var relative = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(record + 4, 4));
+            if (relative > cmap.Length - 4) continue;
+            var offset = cmap.Offset + (int)relative;
 
             if (offset + 4 > bytes.Length)
             {
@@ -326,6 +361,74 @@ public sealed class TrueTypeFontProgram
         }
 
         return best;
+    }
+
+    // A glyph shared by several Unicode scalars cannot identify the original text.
+    internal IReadOnlyDictionary<int, int> UniqueUnicodeByGlyph()
+    {
+        var result = new Dictionary<int, int>();
+        if (SelectCmap(_bytes, _tables, unicodeOnly: true) is not { } selected) return result;
+        var cmap = _tables["cmap"];
+        var table = _bytes.AsSpan(selected.Offset, cmap.Offset + cmap.Length - selected.Offset);
+        if (selected.Format == 12)
+        {
+            if (table.Length < 16) return result;
+            var length = BinaryPrimitives.ReadUInt32BigEndian(table[4..]);
+            var groups = BinaryPrimitives.ReadUInt32BigEndian(table[12..]);
+            if (length > table.Length || length < 16 || groups > (length - 16) / 12) return result;
+            long previous = -1;
+            for (int i = 0; i < groups; i++)
+            {
+                var group = table[(16 + i * 12)..];
+                var start = BinaryPrimitives.ReadUInt32BigEndian(group);
+                var end = BinaryPrimitives.ReadUInt32BigEndian(group[4..]);
+                var firstGlyph = BinaryPrimitives.ReadUInt32BigEndian(group[8..]);
+                if (start <= previous || end < start || end > 0x10ffff || (long)firstGlyph + end - start >= GlyphCount)
+                    return new Dictionary<int, int>();
+                previous = end;
+                for (var c = start; c <= end; c++) Add((int)c, (int)(firstGlyph + c - start));
+            }
+        }
+        else
+        {
+            if (table.Length < 16) return result;
+            var length = BinaryPrimitives.ReadUInt16BigEndian(table[2..]);
+            var twice = BinaryPrimitives.ReadUInt16BigEndian(table[6..]);
+            if (length > table.Length || twice % 2 != 0 || 16 + 4 * twice > length) return result;
+            table = table[..length];
+            int previous = -1;
+            for (int i = 0; i < twice; i += 2)
+            {
+                int end = BinaryPrimitives.ReadUInt16BigEndian(table[(14 + i)..]);
+                int start = BinaryPrimitives.ReadUInt16BigEndian(table[(16 + twice + i)..]);
+                if (start <= previous || end < start) return new Dictionary<int, int>();
+                previous = end;
+                var delta = BinaryPrimitives.ReadInt16BigEndian(table[(16 + 2 * twice + i)..]);
+                int at = 16 + 3 * twice + i;
+                var offset = BinaryPrimitives.ReadUInt16BigEndian(table[at..]);
+                for (int c = start; c <= end; c++)
+                {
+                    var glyph = c;
+                    if (offset != 0)
+                    {
+                        int address = at + offset + (c - start) * 2;
+                        if (address + 2 > table.Length) return new Dictionary<int, int>();
+                        glyph = BinaryPrimitives.ReadUInt16BigEndian(table[address..]);
+                        if (glyph == 0) continue;
+                    }
+                    Add(c, (glyph + delta) & 0xffff);
+                }
+            }
+        }
+        return result.Where(pair => Rune.IsValid(pair.Value) && Rune.GetUnicodeCategory(new Rune(pair.Value))
+                is not (System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.PrivateUse or System.Globalization.UnicodeCategory.OtherNotAssigned))
+            .ToDictionary();
+
+        void Add(int scalar, int glyph)
+        {
+            if (glyph <= 0 || glyph >= GlyphCount) return;
+            if (!result.TryAdd(glyph, scalar)) result[glyph] = -1;
+        }
     }
 
     private int LookupFormat4(char ch)
@@ -388,7 +491,7 @@ public sealed class TrueTypeFontProgram
         return 0;
     }
 
-    private int LookupFormat12(char ch)
+    private int LookupFormat12(int ch)
     {
         var baseOffset = _cmapOffset;
         var groups = (int)BinaryPrimitives.ReadUInt32BigEndian(_bytes.AsSpan(baseOffset + 12, 4));

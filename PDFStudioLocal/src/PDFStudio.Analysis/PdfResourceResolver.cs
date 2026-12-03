@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using PDFStudio.Core.Pdf;
 using PDFStudio.DocumentModel;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Tokens;
@@ -25,25 +25,6 @@ namespace PDFStudio.Analysis;
 internal static class PdfResourceResolver
 {
     private const int MaxParentDepth = 32;
-
-    /// <summary>Prefixo de subset: seis maiusculas seguidas de <c>+</c> (ex.: <c>ABCDEE+</c>).</summary>
-    private static readonly Regex SubsetPrefixPattern = new(
-        "^[A-Z]{6}\\+",
-        RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// Fontes "Standard 14": nao vem embutidas em PDF nenhum e o leitor tem que
-    /// conhecer as metricas. Serve para distinguir "nao embutida porque e
-    /// Standard-14" (normal) de "nao embutida e deveria estar" (sintoma de PDF
-    /// gerado errado).
-    /// </summary>
-    private static readonly HashSet<string> Standard14Names = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
-        "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
-        "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
-        "Symbol", "ZapfDingbats",
-    };
 
     /// <summary>Recursos efetivos da pagina, seguindo a cadeia de <c>/Parent</c>.</summary>
     public static PageResources Resolve(
@@ -83,7 +64,7 @@ internal static class PdfResourceResolver
             {
                 try
                 {
-                    fonts[name] = BuildFontInfo(document, name, value);
+                    fonts[name] = PdfFontResourceReader.Read(document, name, value);
                 }
                 catch (Exception ex)
                 {
@@ -159,152 +140,4 @@ internal static class PdfResourceResolver
 
         return (null, false, 0);
     }
-
-    private static FontInfo BuildFontInfo(PdfDocument document, string resourceName, IToken value)
-    {
-        var reference = PdfTokenNavigator.ReferenceOf(value);
-        var dictionary = PdfTokenNavigator.ResolveDictionary(document, value) ?? DictionaryToken.Empty;
-
-        var subtype = PdfTokenNavigator.GetName(dictionary, "Subtype") ?? string.Empty;
-        var baseFont = PdfTokenNavigator.GetName(dictionary, "BaseFont") ?? string.Empty;
-        var encodingToken = PdfTokenNavigator.Get(dictionary, "Encoding");
-
-        var (isSubset, subsetPrefix) = SplitSubsetPrefix(baseFont);
-        var descriptor = FindFontDescriptor(document, dictionary, subtype);
-        var embeddedKey = FindEmbeddedFileKey(descriptor);
-
-        var weight = (int)Math.Round(PdfTokenNavigator.GetNumber(descriptor, "FontWeight", 400));
-        if (weight <= 0)
-        {
-            weight = 400;
-        }
-
-        if (baseFont.Contains("Bold", StringComparison.OrdinalIgnoreCase))
-        {
-            weight = Math.Max(weight, 700);
-        }
-
-        var italicAngle = PdfTokenNavigator.GetNumber(descriptor, "ItalicAngle", 0);
-        var flags = (int)Math.Round(PdfTokenNavigator.GetNumber(descriptor, "Flags", 0));
-
-        // S14: a faixa declarada e o sinal de "glifo ausente" na fonte simples.
-        // Lida SEMPRE, mesmo sem /Widths: o corpus (hard-09) declara a faixa e
-        // omite o array, e e justamente nele que a deteccao tem de funcionar.
-        // Ausente => -1 (desconhecida), e nesse caso ninguem afirma que falta.
-        var hasWidths = PdfTokenNavigator.Has(dictionary, "Widths");
-        var firstChar = (int)Math.Round(PdfTokenNavigator.GetNumber(dictionary, "FirstChar", -1));
-        var lastChar = (int)Math.Round(PdfTokenNavigator.GetNumber(dictionary, "LastChar", -1));
-        var hasToUnicode = PdfTokenNavigator.Has(dictionary, "ToUnicode");
-        var unicodeToCid = ResolveUnicodeToCid(document, dictionary, subtype, hasToUnicode);
-
-        return new FontInfo
-        {
-            ResourceName = resourceName,
-            BaseFont = baseFont,
-            Subtype = subtype,
-            Encoding = DescribeEncoding(encodingToken),
-            HasToUnicode = hasToUnicode,
-            UnicodeToCid = unicodeToCid,
-            IsSubset = isSubset,
-            SubsetPrefix = subsetPrefix,
-            IsEmbedded = embeddedKey is not null,
-            EmbeddedFileKey = embeddedKey,
-            Weight = weight,
-            IsStandard14 = embeddedKey is null && Standard14Names.Contains(StripSubset(baseFont)),
-            IsItalic = italicAngle != 0 || (flags & 64) != 0,
-            ItalicAngle = italicAngle,
-            Reference = reference,
-            FirstChar = firstChar,
-            LastChar = lastChar,
-            HasWidths = hasWidths,
-        };
-    }
-
-    /// <summary>
-    /// <c>/FontDescriptor</c> da fonte. Em <c>Type0</c> ele nao fica na fonte:
-    /// fica no <c>/DescendantFonts</c> — e la que mora <c>/FontFile2</c>.
-    /// </summary>
-    private static DictionaryToken? FindFontDescriptor(
-        PdfDocument document,
-        DictionaryToken fontDictionary,
-        string subtype)
-    {
-        var descriptor = PdfTokenNavigator.GetDictionary(document, fontDictionary, "FontDescriptor");
-        if (descriptor is not null || !string.Equals(subtype, "Type0", StringComparison.Ordinal))
-        {
-            return descriptor;
-        }
-
-        var descendants = PdfTokenNavigator.GetArray(document, fontDictionary, "DescendantFonts");
-        if (descendants.Count == 0)
-        {
-            return null;
-        }
-
-        var descendant = PdfTokenNavigator.ResolveDictionary(document, descendants[0]);
-        return PdfTokenNavigator.GetDictionary(document, descendant, "FontDescriptor");
-    }
-
-    private static string? FindEmbeddedFileKey(DictionaryToken? descriptor)
-    {
-        if (descriptor is null)
-        {
-            return null;
-        }
-
-        foreach (var key in new[] { "FontFile", "FontFile2", "FontFile3" })
-        {
-            if (PdfTokenNavigator.Has(descriptor, key))
-            {
-                return key;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Descreve <c>/Encoding</c> sem traduzir: nome literal, <c>Differences</c>
-    /// quando o encoding e um dicionario com diferencas, ou <c>(sem /Encoding)</c>.
-    /// </summary>
-    private static string DescribeEncoding(IToken? token) => token switch
-    {
-        null => "(sem /Encoding)",
-        NameToken name => name.Data,
-        DictionaryToken dictionary when PdfTokenNavigator.Has(dictionary, "Differences") => "Differences",
-        DictionaryToken dictionary => PdfTokenNavigator.GetName(dictionary, "BaseEncoding") ?? "Encoding(dicionario)",
-        _ => token.ToString() ?? "(sem /Encoding)",
-    };
-
-    private static (bool IsSubset, string Prefix) SplitSubsetPrefix(string baseFont)
-    {
-        var match = SubsetPrefixPattern.Match(baseFont);
-        return match.Success
-            ? (true, match.Value.TrimEnd('+'))
-            : (false, string.Empty);
-    }
-
-    private static IReadOnlyDictionary<int, ushort>? ResolveUnicodeToCid(
-        PdfDocument document,
-        DictionaryToken fontDictionary,
-        string subtype,
-        bool hasToUnicode)
-    {
-        if (!hasToUnicode || !string.Equals(subtype, "Type0", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var toUnicodeToken = PdfTokenNavigator.Get(fontDictionary, "ToUnicode");
-        var stream = PdfTokenNavigator.ResolveStream(document, toUnicodeToken);
-        if (stream is null || !PdfStreamDecoder.TryDecode(document, stream, out var bytes, out _))
-        {
-            return null;
-        }
-
-        return ToUnicodeCMapParser.ParseReverseMap(bytes);
-    }
-
-    private static string StripSubset(string baseFont) =>
-        SubsetPrefixPattern.Replace(baseFont, string.Empty);
 }

@@ -1,14 +1,22 @@
 namespace PDFStudio.DocumentModel;
 
+public sealed record VectorPaintSource(string StreamId, OperatorRange Range, ModelMatrix Ctm,
+    ModelBounds NativeBounds, bool Filled, bool Stroked, bool HasExplicitClip, IReadOnlyList<FormInvocation> FormPath)
+{
+    public string? FillInk { get; init; }
+    public string? StrokeInk { get; init; }
+    public bool IsAxisAlignedRectangle { get; init; }
+}
+
+public sealed record VectorAppearance(double LeftOffset = 0, double BottomOffset = 0, double ScaleX = 1,
+    double ScaleY = 1, ModelColor? Fill = null, ModelColor? Stroke = null, bool Deleted = false)
+{
+    public static VectorAppearance Original { get; } = new();
+}
+
 /// <summary>
 /// Um caminho vetorial (path) de uma pagina: retangulo, linha, curva ou recorte.
 /// </summary>
-/// <remarks>
-/// Nao guardamos os comandos individuais do path nesta sessao: a S07 precisa
-/// <b>registrar</b> os caminhos relevantes (posicao, se preenche ou contorna, se
-/// e recorte) para o inspetor da S09 e para a deteccao de tabela da S22. Quem
-/// precisar dos comandos vai ao PdfPig de novo.
-/// </remarks>
 public sealed class VectorPath
 {
     public required string Id { get; init; }
@@ -35,8 +43,17 @@ public sealed class VectorPath
     public int SegmentCount { get; init; }
 
     public string SourceStreamId { get; init; } = string.Empty;
+    public VectorPaintSource? Source { get; set; }
+    public VectorOutline? Outline { get; set; }
+    public VectorAppearance Appearance { get; set; } = VectorAppearance.Original;
+    public ModelBounds EditedBounds => new(BoundingBox.Left + Appearance.LeftOffset, BoundingBox.Bottom + Appearance.BottomOffset,
+        BoundingBox.Width * Appearance.ScaleX, BoundingBox.Height * Appearance.ScaleY);
 
     public override string ToString() =>
         $"{Id} {(IsFilled ? "fill" : string.Empty)}{(IsStroked ? "stroke" : string.Empty)}" +
         $"{(IsClipping ? "clip" : string.Empty)} n={SegmentCount} {BoundingBox}";
 }
+
+/// <summary>Editable outline in extractor coordinates (SVG y down), with its origin in displayed PDF points.</summary>
+public sealed record VectorOutline(string SvgPath, ModelPoint Origin, bool EvenOdd, IReadOnlyList<double> DashArray,
+    double DashPhase, int LineCap, int LineJoin);

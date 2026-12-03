@@ -1,5 +1,6 @@
 using System.Globalization;
 using OpenCvSharp;
+using PDFStudio.DocumentModel;
 using SkiaSharp;
 
 namespace PDFStudio.ScannedEdit;
@@ -17,7 +18,11 @@ public sealed record ScannedRenderReport(
     double HorizontalScale,
     double BaselineOffsetPx,
     double AngleDegrees,
-    string? Warning);
+    string? Warning)
+{
+    internal OcrQuad? DrawnQuad { get; init; }
+    internal double BaselineFraction { get; init; }
+}
 
 /// <summary>
 /// Redesenha o texto novo sobre o fundo já reconstruído (S20).
@@ -100,7 +105,7 @@ public static class ScannedTextRenderer
             IsAntialias = true,
         };
 
-        var medido = font.MeasureText(newText);
+        var medido = font.MeasureText(newText, out var ink, paint);
         var (escala, aviso) = Fit(medido, geometria.Width, opt);
 
         using var canvas = new SKCanvas(page);
@@ -113,8 +118,17 @@ public static class ScannedTextRenderer
         canvas.DrawText(newText, 0f, (float)geometria.BaselineOffset, SKTextAlign.Left, font, paint);
         canvas.Restore();
 
-        return new ScannedRenderReport(
-            medido, geometria.Width, escala, geometria.BaselineOffset, geometria.Angle, aviso);
+        double angle = geometria.Angle * Math.PI / 180, c = Math.Cos(angle), s = Math.Sin(angle);
+        OcrPoint PointAt(double x, double y) => new(geometria.Origin.X + opt.OffsetX + x * c - y * s,
+            geometria.Origin.Y + opt.OffsetY + x * s + y * c);
+        double ascent = Math.Max(1, -ink.Top), descent = Math.Max(1, ink.Bottom);
+        double top = geometria.BaselineOffset - ascent, bottom = geometria.BaselineOffset + descent;
+        double width = medido * escala;
+        return new ScannedRenderReport(medido, geometria.Width, escala, geometria.BaselineOffset, geometria.Angle, aviso)
+        {
+            DrawnQuad = new(PointAt(0, top), PointAt(width, top), PointAt(width, bottom), PointAt(0, bottom)),
+            BaselineFraction = ascent / (ascent + descent),
+        };
     }
 
     /// <summary>
@@ -169,7 +183,11 @@ public static class ScannedTextRenderer
     {
         using var esquerda = CropZoom(before, region, zoom);
         using var direita = CropZoom(after, region, zoom);
+        return CompareCrops(esquerda, direita);
+    }
 
+    internal static SKBitmap CompareCrops(SKBitmap esquerda, SKBitmap direita)
+    {
         const int divisor = 4;
         var juntos = new SKBitmap(
             esquerda.Width + direita.Width + divisor,
@@ -248,7 +266,8 @@ public static class ScannedTextRenderer
         {
             "serif" => new[] { "Times New Roman", "Georgia" },
             "monospace" => new[] { "Consolas", "Courier New" },
-            _ => ["Segoe UI", "Arial"],
+            "sans-serif" => ["Segoe UI", "Arial"],
+            _ => [style.Family, "Segoe UI", "Arial"],
         };
 
         foreach (var familia in candidatas)
@@ -325,6 +344,11 @@ public static class ScannedTextRenderer
 
             var baseX = region.Text.X + (region.Text.Width / 2.0);
             var offset = ((baseX - p0.X) * nx) + ((region.Text.Baseline - p0.Y) * ny);
+            if (region.Text.Quad.LineHeight > 0 && region.Text.Height > 0)
+            {
+                var fraction = Math.Clamp((region.Text.Baseline - region.Text.Y) / region.Text.Height, 0, 1);
+                offset = region.Text.Quad.LineHeight * fraction;
+            }
 
             return new Geometry((p0.X, p0.Y), comprimento, angulo, Math.Max(0, offset));
         }

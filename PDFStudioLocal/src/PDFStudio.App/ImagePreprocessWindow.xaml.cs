@@ -1,6 +1,6 @@
 ﻿using System.Windows;
-using System.Windows.Controls;
-using PDFStudio.App.ViewModels;
+using Mat = OpenCvSharp.Mat;
+using PDFStudio.Imaging;
 using PDFStudio.UI.Viewing;
 
 namespace PDFStudio.App;
@@ -15,15 +15,24 @@ public partial class ImagePreprocessWindow : Window
     /// <summary>O view-model do painel, para a janela principal ler a escolha.</summary>
     public ImagePreprocessViewModel ViewModel { get; }
 
-    public ImagePreprocessWindow()
+    public ImagePreprocessWindow(Mat source, PreprocessProfile profile, bool cleanupOnly = false)
     {
         InitializeComponent();
 
-        ViewModel = new ImagePreprocessViewModel();
-        var painel = Content is DockPanel raiz ? raiz.Children.OfType<ImagePreprocessPanel>().FirstOrDefault() : null;
-        if (painel is not null)
+        ViewModel = new ImagePreprocessViewModel(cleanupOnly);
+        if (cleanupOnly)
         {
-            painel.DataContext = ViewModel;
+            Title = "Limpar imagem digitalizada";
+            ApplyButton.Content = "Aplicar à imagem";
         }
+        DataContext = ViewModel;
+        ViewModel.SelectedProfile = ViewModel.Profiles.Single(p => p.Value == profile);
+        ViewModel.SetSource(source);
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width * .94);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height * .94);
+        Loaded += async (_, _) => await ViewModel.ApplyAsync();
+        Closed += (_, _) => ViewModel.Dispose();
     }
+
+    private void Accept(object sender, RoutedEventArgs e) => DialogResult = true;
 }

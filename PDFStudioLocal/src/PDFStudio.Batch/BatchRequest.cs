@@ -25,7 +25,15 @@ public sealed record BatchRequest(
     string? PastaSaida = null,
     CompressionProfile Perfil = CompressionProfile.Balanced,
     string? Senha = null,
-    bool AvisoDeDegradacaoAceito = false);
+    bool AvisoDeDegradacaoAceito = false,
+    string? TextoParaTarjar = null,
+    PDFStudio.Office.OfficeExportFormat FormatoOffice = PDFStudio.Office.OfficeExportFormat.Word,
+    PDFStudio.OCR.OcrRecognitionProfile? IdiomaOcr = null,
+    IReadOnlyDictionary<string, string>? PaginasPorArquivo = null)
+{
+    public PDFStudio.Core.Pdf.PdfOptimizationOptions Otimizacao { get; init; } = new(false, false, false);
+    public bool IncluirSubpastas { get; init; }
+}
 
 /// <summary>
 /// Confere o pedido antes de o lote começar.
@@ -55,6 +63,8 @@ public static class BatchValidator
         ArgumentNullException.ThrowIfNull(pedido);
 
         var bloqueios = new List<string>();
+        if (pedido.Operacao == BatchOperation.TarjarTexto && string.IsNullOrWhiteSpace(pedido.TextoParaTarjar))
+            bloqueios.Add("Digite o texto que deve receber a tarja.");
 
         // A operação vem primeiro: se ela não existe, reclamar da senha ou do
         // perfil manda o usuário consertar coisas que não são o problema.

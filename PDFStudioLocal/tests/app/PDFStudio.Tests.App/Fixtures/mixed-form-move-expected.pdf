@@ -1,0 +1,62 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /MediaBox [0 0 200 200] /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F 5 0 R >> /XObject << /Outer 6 0 R /Inner 7 0 R /Expected 8 0 R /InnerExpected 9 0 R >> >> >>
+endobj
+4 0 obj
+<<  /Length 105 >>
+stream
+q 1 0 0 1 20 130 cm /Outer Do Q
+q 1 0 0 1 20 80 cm /Expected Do Q
+BT /F 10 Tf 1 0 0 1 45 38 Tm (AB) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 90 25] /Length 40 >>
+stream
+q .1 .4 .2 rg 0 23 90 5 re f Q /Inner Do
+endstream
+endobj
+7 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 90 25] /Length 80 >>
+stream
+q .8 .9 .5 rg -5 -5 130 27 re f Q BT /F 10 Tf 1 0 0 1 2 8 Tm (AB) Tj (FIM) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 90 25] /Length 48 >>
+stream
+q .1 .4 .2 rg 0 23 90 5 re f Q /InnerExpected Do
+endstream
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 90 25] /Length 83 >>
+stream
+q .8 .9 .5 rg -5 -5 130 27 re f Q BT /F 10 Tf 1 0 0 1 2 8 Tm [-1334] TJ (FIM) Tj ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000318 00000 n 
+0000000475 00000 n 
+0000000545 00000 n 
+0000000683 00000 n 
+0000000861 00000 n 
+0000001007 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1188
+%%EOF

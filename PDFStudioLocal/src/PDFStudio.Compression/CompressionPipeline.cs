@@ -1,3 +1,4 @@
+using PDFStudio.Security;
 using PDFStudio.DocumentModel;
 using UglyToad.PdfPig;
 
@@ -111,7 +112,8 @@ public sealed class CompressionPipeline : ICompressionPipeline
             .SelectMany(p => p.ImageObjects)
             .ToDictionary(i => i.Id);
 
-        using var document = PdfDocument.Open(pdfPath);
+        using var pdfStream = File.OpenRead(pdfPath);
+        using var document = PdfDocument.Open(pdfStream, PdfReadOptions.Create());
 
         foreach (var decision in plan.Decisions)
         {

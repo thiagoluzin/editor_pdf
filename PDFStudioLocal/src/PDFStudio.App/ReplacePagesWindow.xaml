@@ -1,0 +1,16 @@
+<Window x:Class="PDFStudio.App.ReplacePagesWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" WindowStartupLocation="CenterOwner" Title="Substituir conteúdo de páginas"
+        Width="465" Height="320" MinWidth="300" MinHeight="240">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Substituir" IsDefault="True" Click="ApplySelection" Padding="10,4"/>
+            <Button Content="Cancelar" IsCancel="True" Margin="6,0,0,0" Padding="10,4"/>
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+            <Label Name="Existing" Target="{Binding ElementName=Dest}"/><TextBox Name="Dest" Margin="0,0,0,6"/>
+            <Label Name="Incoming" Target="{Binding ElementName=From}"/><TextBox Name="From"/>
+            <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Text="Use números ou intervalos, como 1-3, 5. As páginas são combinadas na ordem do documento."/>
+            <TextBlock Name="Message" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel></ScrollViewer>
+    </DockPanel>
+</Window>

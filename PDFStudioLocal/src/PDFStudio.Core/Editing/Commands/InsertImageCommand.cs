@@ -24,7 +24,7 @@ namespace PDFStudio.Core.Editing.Commands;
 /// </para>
 /// <para>
 /// <b>Validacao no construtor.</b> Um bloco que o motor nao consegue gravar
-/// (arquivo ausente, JPEG CMYK, JPEG com EXIF orientado, PNG com alfa, caixa sem
+/// (arquivo ausente, JPEG CMYK, caixa sem
 /// area) <b>nao chega a ser criado</b>. A interface mostra o motivo, em vez de
 /// deixar o usuario descobrir no PDF salvo que a imagem nao entrou.
 /// </para>
@@ -70,7 +70,7 @@ public sealed class InsertImageCommand : ICommand
                 stream.Warning ?? "A imagem de origem nao pode ser convertida para o PDF.");
         }
 
-        _block = NewBlock(page.PageIndex, box, sourceFilePath, sequence, stream.Width, stream.Height);
+        _block = NewBlock(page.PageIndex, box, sourceFilePath, sequence, stream.Width, stream.Height, stream);
 
         var plan = ImageEngine.PlanInsertion(_block, stream);
         if (!plan.CanApply)
@@ -170,7 +170,10 @@ public sealed class InsertImageCommand : ICommand
         string sourceFilePath,
         int sequence,
         int widthInSamples,
-        int heightInSamples) =>
+        int heightInSamples) => NewBlock(pageIndex, box, sourceFilePath, sequence, widthInSamples, heightInSamples, null);
+
+    private static ImageObject NewBlock(int pageIndex, ModelBounds box, string sourceFilePath, int sequence,
+        int widthInSamples, int heightInSamples, ImageXObjectStream? selectedImage) =>
         new()
         {
             Id = $"p{pageIndex}/img{sequence}",
@@ -178,10 +181,11 @@ public sealed class InsertImageCommand : ICommand
             IsInserted = true,
             BoundingBox = box,
             SourceFilePath = sourceFilePath,
+            SelectedImage = selectedImage,
             WidthInSamples = widthInSamples,
             HeightInSamples = heightInSamples,
             BitsPerComponent = 8,
-            ColorSpace = "DeviceRGB",
+            ColorSpace = selectedImage?.ColorSpace ?? "DeviceRGB",
             IsInline = false,
             ResourceName = null,
             SourceStreamId = string.Empty,

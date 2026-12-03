@@ -1,0 +1,41 @@
+<Window x:Class="PDFStudio.App.ComparisonWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Comparar documentos" Width="1000" Height="750" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="12">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8" VerticalAlignment="Center">
+            <TextBlock Text="Página" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <ComboBox x:Name="Page" MinWidth="100" DisplayMemberPath="PageLabel" AutomationProperties.Name="Páginas comparadas" SelectionChanged="SelectionChanged" Margin="0,0,14,0"/>
+            <CheckBox x:Name="ChangesOnly" Content="Só páginas alteradas" Click="FilterPages" VerticalAlignment="Center" Margin="0,0,14,0"/>
+            <CheckBox x:Name="Highlight" Content="Destacar diferenças" IsChecked="True" Click="ToggleColors" VerticalAlignment="Center" Margin="0,0,14,0"/>
+            <ComboBox x:Name="Zoom" SelectedIndex="0" AutomationProperties.Name="Ampliação dos dois documentos"
+                      SelectionChanged="ChangeZoom" Margin="0,0,10,0">
+                <ComboBoxItem Content="Ajustar à janela"/><ComboBoxItem Content="150%"/><ComboBoxItem Content="200%"/><ComboBoxItem Content="300%"/>
+            </ComboBox>
+            <Button Content="Salvar relatório…" Click="SaveReport" Padding="10,4" ToolTip="O relatório inclui todas as categorias nas páginas comparadas."/>
+        </WrapPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Mostrar alterações de" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <CheckBox x:Name="TextChanges" Content="Texto" Click="ToggleColors" IsChecked="True" Margin="0,0,12,0"/>
+            <CheckBox x:Name="StyleChanges" Content="Formatação e posição" Click="ToggleColors" IsChecked="True" Margin="0,0,12,0"/>
+            <CheckBox x:Name="ImageChanges" Content="Imagens" Click="ToggleColors" IsChecked="True" Margin="0,0,12,0"/>
+            <CheckBox x:Name="AnnotationChanges" Content="Anotações e campos" Click="ToggleColors" IsChecked="True" Margin="0,0,12,0"/>
+            <CheckBox x:Name="GraphicChanges" Content="Fundo e gráficos" Click="ToggleColors" IsChecked="True" Margin="0,0,12,0"/>
+        </WrapPanel>
+        <TextBox x:Name="Details" DockPanel.Dock="Bottom" IsReadOnly="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" MaxHeight="115" Margin="0,8,0,0"/>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" x:Name="CurrentName" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                <ScrollViewer x:Name="CurrentScroll" Background="#E6E7EB" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                              SizeChanged="ResizeImages" ScrollChanged="SyncScroll"><Image x:Name="CurrentImage" Stretch="Uniform"/></ScrollViewer>
+            </DockPanel>
+            <DockPanel Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" x:Name="OtherName" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                <ScrollViewer x:Name="OtherScroll" Background="#E6E7EB" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                              SizeChanged="ResizeImages" ScrollChanged="SyncScroll"><Image x:Name="OtherImage" Stretch="Uniform"/></ScrollViewer>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -18,22 +18,25 @@ public readonly record struct TextAnchor(int Page, int Word)
 /// <summary>Um retangulo de destaque em uma pagina, no espaco do controle.</summary>
 /// <param name="Page">Indice zero-based da pagina.</param>
 /// <param name="Rect">Retangulo em DIPs relativos ao canto da pagina.</param>
-public readonly record struct PageHighlight(int Page, PdfRect Rect);
+public readonly record struct PageHighlight(int Page, PdfRect Rect, PdfRect SourceBounds = default, WordSlice? Slice = null);
 
 /// <summary>Resultado de uma selecao: os retangulos e o texto escolhido.</summary>
 public sealed class SelectionResult
 {
-    public SelectionResult(IReadOnlyList<PageHighlight> highlights, string text)
+    public SelectionResult(IReadOnlyList<PageHighlight> highlights, string text, bool isCharacterSelection = false)
     {
         Highlights = highlights;
         Text = text;
+        IsCharacterSelection = isCharacterSelection;
     }
 
     public IReadOnlyList<PageHighlight> Highlights { get; }
 
     public string Text { get; }
 
-    public bool IsEmpty => Highlights.Count == 0;
+    public bool IsCharacterSelection { get; }
+
+    public bool IsEmpty => Highlights.Count == 0 && Text.Length == 0;
 }
 
 /// <summary>
@@ -55,6 +58,38 @@ public sealed class SelectionResult
 /// </remarks>
 public static class SelectionResolver
 {
+    public sealed record DocumentSelection(string Text, IReadOnlyList<PdfRect[]> PageBounds);
+
+    public static DocumentSelection ReadDocument(string path, CancellationToken token)
+    {
+        using var extractor = new PdfPigTextExtractor(path);
+        var pages = new PdfRect[extractor.PageCount][];
+        var text = new StringBuilder();
+        for (int index = 0; index < pages.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = extractor.Extract(index, out var geometry);
+            var bounds = pages[index] = new PdfRect[page.Words.Count];
+            if (bounds.Length == 0) continue;
+            if (text.Length > 0) text.AppendLine();
+            AppendWords(text, page.Words);
+            for (int w = 0; w < bounds.Length; w++)
+                bounds[w] = geometry.ToPixels(page.Words[w].Bounds);
+        }
+        return new(text.ToString(), pages);
+    }
+
+    public static SelectionResult ResolveColumn(PageText page, PageGeometry geometry, PdfRect bounds)
+    {
+        var highlights = new List<PageHighlight>();
+        var text = new StringBuilder();
+        var selected = page.Words.Where(word => !bounds.Intersect(word.Bounds).IsEmpty).ToArray();
+        foreach (var word in selected)
+            highlights.Add(new PageHighlight(page.PageIndex, geometry.ToPixels(word.Bounds), word.Bounds));
+        AppendWords(text, selected);
+        return new SelectionResult(highlights, text.ToString());
+    }
+
     /// <summary>
     /// Resolve o intervalo entre duas ancoras (em qualquer ordem).
     /// </summary>
@@ -75,10 +110,6 @@ public static class SelectionResolver
         var highlights = new List<PageHighlight>();
         var text = new StringBuilder();
 
-        // "No inicio de uma linha" controla o separador: depois de uma quebra
-        // nao se poe espaco, senao sai "linha\r\n palavra".
-        var afterBreak = true;
-
         for (var page = start.Page; page <= end.Page; page++)
         {
             var pageText = provider.GetPageText(page);
@@ -91,29 +122,11 @@ public static class SelectionResolver
             var from = page == start.Page ? Math.Max(0, start.Word) : 0;
             var to = page == end.Page ? Math.Min(pageText.Words.Count - 1, end.Word) : pageText.Words.Count - 1;
 
-            for (var w = from; w <= to; w++)
-            {
-                var word = pageText.Words[w];
-                highlights.Add(new PageHighlight(page, g.ToPixels(word.Bounds)));
-
-                if (afterBreak)
-                {
-                    afterBreak = false;
-                }
-                else
-                {
-                    text.Append(IsNewLine(pageText, w) ? Environment.NewLine : ' ');
-                }
-
-                text.Append(word.Text);
-            }
-
-            // Fim de pagina tambem e fim de linha ao colar.
-            if (page != end.Page && text.Length > 0)
-            {
-                text.Append(Environment.NewLine);
-                afterBreak = true;
-            }
+            var selected = pageText.Words.Skip(from).Take(to - from + 1).ToArray();
+            foreach (var word in selected)
+                highlights.Add(new PageHighlight(page, g.ToPixels(word.Bounds), word.Bounds));
+            if (text.Length > 0 && selected.Length > 0) text.AppendLine();
+            AppendWords(text, selected);
         }
 
         return new SelectionResult(highlights, text.ToString());
@@ -161,19 +174,18 @@ public static class SelectionResolver
         return Math.Sqrt((dx * dx) + (dy * dy));
     }
 
-    /// <summary>
-    /// A palavra anterior e de outra linha? Compara a base: mesma linha tem
-    /// base (quase) igual, tolerando meio corpo de glifo.
-    /// </summary>
-    private static bool IsNewLine(PageText pageText, int wordIndex)
+    internal static void AppendWords(StringBuilder text, IReadOnlyList<WordBox> selected)
     {
-        if (wordIndex == 0)
+        var words = SelectionReplacement.Apply(selected);
+        for (int i = 0; i < words.Count; i++)
         {
-            return false;
+            if (i > 0) text.Append(IsNewLine(words[i - 1].Bounds, words[i].Bounds) ? Environment.NewLine : " ");
+            text.Append(words[i].Text);
         }
+    }
 
-        var previous = pageText.Words[wordIndex - 1].Bounds;
-        var current = pageText.Words[wordIndex].Bounds;
+    internal static bool IsNewLine(PdfRect previous, PdfRect current)
+    {
         var tolerance = Math.Max(previous.Height, current.Height) * 0.5;
 
         return Math.Abs(previous.Bottom - current.Bottom) > tolerance;

@@ -34,6 +34,20 @@ public static class TextObjectHitTester
         return new PageGeometry(page.WidthPt, page.HeightPt, rotation: 0, scale);
     }
 
+    /// <summary>Convert a click on a rendered MediaBox to the PDF coordinates used by annotations.</summary>
+    public static PdfPoint MediaPoint(PageModel page, double xFraction, double yFraction)
+    {
+        var media = page.MediaBox;
+        var point = FromDisplayFraction(new(media.Width, media.Height), page.Rotation, xFraction, yFraction);
+        return new PdfPoint(media.Left + point.X, media.Bottom + point.Y);
+    }
+
+    public static PdfPoint FromDisplayFraction(PdfSize size, int rotation, double xFraction, double yFraction)
+    {
+        var geometry = new PageGeometry(size.Width, size.Height, rotation, 1);
+        return geometry.ToPoints(xFraction * geometry.PixelWidth, yFraction * geometry.PixelHeight);
+    }
+
     /// <summary>
     /// Objeto sob o ponto informado, em <b>pixels de dispositivo</b>, ou
     /// <c>null</c> quando o ponto cai no vazio.
@@ -50,7 +64,8 @@ public static class TextObjectHitTester
     /// usuario ve por cima.
     /// </para>
     /// </remarks>
-    public static TextObject? HitTest(PageModel page, PageGeometry geometry, double xPx, double yPx)
+    public static TextObject? HitTest(PageModel page, PageGeometry geometry, double xPx, double yPx,
+        IReadOnlyDictionary<TextObject,ModelQuad[]>? written = null)
     {
         ArgumentNullException.ThrowIfNull(page);
 
@@ -71,7 +86,8 @@ public static class TextObjectHitTester
         {
             var text = page.TextObjects[i];
             if (text.IsDeleted) continue;
-            if (text.Quad.Contains(point.X, point.Y))
+            if (written != null && written.TryGetValue(text,out var quads)
+                ? quads.Any(q => q.Contains(point.X,point.Y)) : text.Quad.Contains(point.X, point.Y))
             {
                 return text;
             }
@@ -125,7 +141,8 @@ public static class TextObjectHitTester
     {
         ArgumentNullException.ThrowIfNull(page);
 
-        var ordered = page.TextObjects
+        var ordered = page.TextObjects.Concat(page.InsertedTextObjects)
+            .Where(t => !t.IsDeleted)
             .OrderByDescending(t => t.BoundingBox.Top)
             .ThenBy(t => t.BoundingBox.Left)
             .ToList();

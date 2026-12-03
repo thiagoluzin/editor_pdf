@@ -394,10 +394,10 @@ internal static class S20Support
     /// <c>TryGetPng</c> do leitor, então uma diferença medida entre eles é
     /// diferença de conteúdo, não de decodificação.
     /// </remarks>
-    public static SKBitmap LerImagem(string caminhoPdf)
+    public static SKBitmap LerImagem(string caminhoPdf, int pagina = 1)
     {
         using var documento = UglyToad.PdfPig.PdfDocument.Open(caminhoPdf);
-        var imagem = documento.GetPage(1).GetImages().First();
+        var imagem = documento.GetPage(pagina).GetImages().First();
         Assert.True(imagem.TryGetPng(out var png) && png.Length > 0, "O leitor nao montou PNG da imagem.");
 
         var bitmap = SKBitmap.Decode(png);

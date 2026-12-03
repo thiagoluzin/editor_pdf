@@ -1,0 +1,38 @@
+<Window x:Class="PDFStudio.App.FindReplaceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Localizar e substituir texto" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <StackPanel DockPanel.Dock="Top">
+            <Label Target="{Binding ElementName=Query}" Content="_Localizar" Padding="0,0,0,3"/>
+            <TextBox x:Name="Query" TextChanged="QueryChanged" Padding="6,4" />
+            <Label Target="{Binding ElementName=Replacement}" Content="_Substituir por" Padding="0,8,0,3"/>
+            <TextBox x:Name="Replacement" Padding="6,4"/>
+            <WrapPanel Margin="0,8,0,4">
+                <CheckBox x:Name="MatchCase" Content="Diferenciar maiúsculas" Click="QueryChanged" Margin="0,0,12,5"/>
+                <CheckBox x:Name="WholeWords" Content="Palavras inteiras" Click="QueryChanged" Margin="0,0,12,5"/>
+                <CheckBox x:Name="CurrentOnly" Content="Somente a página atual" Click="QueryChanged" Margin="0,0,0,5"/>
+            </WrapPanel>
+            <Button x:Name="FindButton" Content="Localizar ocorrências" IsDefault="True" Click="FindClick"
+                    HorizontalAlignment="Left" Padding="10,4" Margin="0,0,0,8"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <CheckBox x:Name="AllowLayoutChange" Content="Permitir ajustes de fonte e espaçamento" Margin="0,7,0,4"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button x:Name="One" Content="Substituir seleção" Click="ReplaceSelection" Padding="9,4" Margin="0,4,6,0"/>
+                <Button x:Name="All" Content="Substituir todas" Click="ReplaceAll" Padding="9,4" Margin="0,4,6,0"/>
+                <Button Content="Fechar" IsCancel="True" Padding="9,4" Margin="0,4,0,0"/>
+            </WrapPanel>
+        </StackPanel>
+        <ListBox x:Name="Results" SelectionMode="Extended" SelectionChanged="SelectionChanged"
+                 AutomationProperties.Name="Ocorrências no texto editável" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock TextWrapping="Wrap" Margin="3,4"><Run Text="{Binding Location, Mode=OneWay}"/><Run Text="{Binding Before, Mode=OneWay}"/><Run Text="{Binding Found, Mode=OneWay}" FontWeight="Bold"/><Run Text="{Binding After, Mode=OneWay}"/></TextBlock>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

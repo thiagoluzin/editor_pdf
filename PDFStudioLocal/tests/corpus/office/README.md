@@ -2,14 +2,15 @@
 
 Amostras de verdade para o conversor Office → PDF (`LibreOfficeConverter`).
 **Não** são geradas em tempo de teste: o conversor é justamente quem está sob
-teste, e um fixture produzido por ele não provaria nada. Os três arquivos estão
-versionados, com tamanho de 5 a 8 KB.
+teste, e um fixture produzido por ele não provaria nada. As dez amostras têm conteúdo conhecido e são lidas do corpus durante os testes.
 
 | Arquivo | O que exercita |
 |---|---|
 | `nota.docx` | texto simples (Writer) — filtro `writer_pdf_Export` |
 | `tabela.xlsx` | planilha com cabeçalho e números (Calc) — `calc_pdf_Export` |
 | `slide.pptx` | apresentação de 1 slide (Impress) — `impress_pdf_Export` |
+
+Os arquivos `nota.doc`, `nota.odt` e `nota.rtf` preservam o conteúdo de `nota.docx`. Os arquivos `tabela.xls` e `tabela.ods` derivam de `tabela.xlsx`. As apresentações `slide.ppt` e `slide.odp` derivam de `slide.pptx`. Essas sete conversões foram geradas com o LibreOffice privado antes dos testes.
 
 ## Como foram gerados
 

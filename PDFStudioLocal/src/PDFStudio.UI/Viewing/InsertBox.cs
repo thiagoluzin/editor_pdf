@@ -26,6 +26,7 @@ public sealed class InsertBox : ObservableObject
     private double _y;
     private double _width;
     private double _height;
+    public int Angle { get; set => SetProperty(ref field, value); }
 
     public double X
     {

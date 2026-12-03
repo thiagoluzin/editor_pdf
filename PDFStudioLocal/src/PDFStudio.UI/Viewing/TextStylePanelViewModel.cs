@@ -54,6 +54,7 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
     private Func<TextStyleRequest, TextStylePreview, bool>? _apply;
 
     private bool _familiesLoaded;
+    private (string? Family, double? Size, ModelColor? Color) _loadedStyle;
     private bool _suppressRefresh;
 
     private string? _family;
@@ -288,6 +289,7 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
         }
 
         EnsureFamilies(target);
+        _loadedStyle = (target.CurrentFontFamily, target.CurrentFontSize, target.CurrentFillColor);
 
         // Os setters disparam Refresh() a cada campo; sem esta supressao a
         // previa seria recalculada quatro vezes e o motor rodaria a cada uma.
@@ -316,6 +318,12 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedColor));
 
         Refresh();
+    }
+
+    internal void RefreshAppliedStyle()
+    {
+        if (_target is { } t && _engine != null && _apply != null &&
+            _loadedStyle != (t.CurrentFontFamily, t.CurrentFontSize, t.CurrentFillColor)) Load(t, _engine, _obstacles, _apply);
     }
 
     /// <summary>Esvazia o painel (nenhum objeto selecionado).</summary>
@@ -417,7 +425,7 @@ public sealed partial class TextStylePanelViewModel : ObservableObject
 
         return Families.FirstOrDefault(f => string.Equals(f.Family, _family, StringComparison.OrdinalIgnoreCase))
             is { } choice && choice.CanEmbed
-            ? choice.FilePath
+            ? choice.GetEmbeddingPath()
             : null;
     }
 

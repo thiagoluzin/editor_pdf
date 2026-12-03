@@ -135,7 +135,7 @@ public sealed class OfficeExportPipeline : IOfficeExportPipeline
         // nele, e exportar o que esta na tela seria gravar um estado que so
         // existe na memoria desta sessao.
         var settings = mode ?? ExportMode.Fidelity;
-        var layout = new LayoutEngine(new LayoutOptions { UseOcrText = settings == ExportMode.Editable })
+        var layout = new LayoutEngine(new LayoutOptions { UseOcrText = settings == ExportMode.Editable || format == OfficeExportFormat.Excel })
             .Build(_analyzer.Analyze(pdfPath, cancellationToken));
 
         var avisosDeAbertura = new List<string>();
@@ -144,13 +144,30 @@ public sealed class OfficeExportPipeline : IOfficeExportPipeline
             ? OpenPageSource(layout, pdfPath, avisosDeAbertura, renderAllPages)
             : null;
 
-        return format switch
+        string destination = Path.GetFullPath(outputPath);
+        if (string.Equals(destination, Path.GetFullPath(pdfPath), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Escolha um destino diferente do PDF de origem.");
+        string folder = Path.GetDirectoryName(destination)!;
+        var stage = Directory.CreateDirectory(Path.Combine(folder, ".pdfstudio-office-" + Guid.NewGuid().ToString("N")));
+        string name = Path.GetFileName(destination);
+        string staged = Path.Combine(stage.FullName, name);
+        bool keepBackup = false;
+        try
         {
-            OfficeExportFormat.Word => ExportWord(layout, outputPath, settings, paginas, avisosDeAbertura, cancellationToken),
-            OfficeExportFormat.Excel => ExportExcel(layout, outputPath, avisosDeAbertura, cancellationToken),
-            OfficeExportFormat.PowerPoint => ExportPowerPoint(layout, outputPath, settings, paginas, avisosDeAbertura, cancellationToken),
-            _ => throw new ArgumentOutOfRangeException(nameof(format), format, "formato de exportacao desconhecido."),
-        };
+            var result = format switch
+            {
+                OfficeExportFormat.Word => ExportWord(layout, staged, settings, paginas, avisosDeAbertura, cancellationToken),
+                OfficeExportFormat.Excel => ExportExcel(layout, staged, avisosDeAbertura, cancellationToken),
+                OfficeExportFormat.PowerPoint => ExportPowerPoint(layout, staged, settings, paginas, avisosDeAbertura, cancellationToken),
+                _ => throw new ArgumentOutOfRangeException(nameof(format), format, "formato de exportacao desconhecido."),
+            };
+            if (!result.Success) return result;
+            string? report = result.ReportPath is null ? null : Path.GetFileName(result.ReportPath);
+            PDFStudio.Core.StagedFilePublication.Publish(stage.FullName, folder, report is null ? [name] : new[] { name, report },
+                true, cancellationToken, ref keepBackup);
+            return result with { OutputPath = outputPath, ReportPath = report is null ? null : Path.Combine(Path.GetDirectoryName(outputPath) ?? "", report) };
+        }
+        finally { if (!keepBackup) stage.Delete(true); }
     }
 
     private static OfficeExportResult ExportWord(

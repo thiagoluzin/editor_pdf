@@ -4,8 +4,12 @@ namespace PDFStudio.Core.Editing;
 /// <param name="Preparada">A copia existe no disco e <b>foi reconferida</b> gravavel.</param>
 /// <param name="Caminho">Onde a copia ficou. Vazio quando nao foi preparada.</param>
 /// <param name="Motivo">Por que nao foi preparada, em texto legivel. Nulo em sucesso.</param>
-public sealed record ResultadoCopiaDeGravacao(bool Preparada, string Caminho, string? Motivo)
+public sealed record ResultadoCopiaDeGravacao(bool Preparada, string Caminho, string? Motivo) : IDisposable
 {
+    private Action? _release;
+    internal static ResultadoCopiaDeGravacao Temporaria(string caminho, Action release) =>
+        new(true, caminho, null) { _release = release };
+    public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
     /// <summary>A copia esta pronta em <paramref name="caminho"/>.</summary>
     public static ResultadoCopiaDeGravacao Ok(string caminho) => new(true, caminho, null);
 
@@ -100,55 +104,23 @@ public sealed class CopiaDeGravacaoPorQpdf : ICopiaDeGravacao
                 "(native/qpdf/qpdf.exe — rode tools/fetch-native.ps1).");
         }
 
-        var destino = CaminhoDoTemporario(pdfPath);
-
-        // O temporario e DONO desta sessao de gravacao: uma copia anterior de
-        // um salvamento interrompido nao vale nada e pode ser apagada. (A copia
-        // da S26b, ao lado do original, tem a politica OPOSTA — nunca
-        // sobrescreve — porque la o arquivo e do usuario.)
+        var pasta = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "gravacao"));
+        var destino = Path.Combine(pasta.FullName, $"{Guid.NewGuid():N}-normalizado.pdf");
+        bool entregue = false;
         try
         {
-            File.Delete(destino);
+            var resultado = _qpdf.DisableObjectStreams(pdfPath, destino);
+            if (!resultado.Success)
+                return ResultadoCopiaDeGravacao.Falha(
+                    $"o qpdf nao conseguiu normalizar o arquivo ({PrimeiraLinha(resultado.StandardError)}).");
+            if (!SuporteDeGravacao.AvaliarArquivo(destino, permitirPerdaDeAssinatura).PodeGravar)
+                return ResultadoCopiaDeGravacao.Falha(
+                    "a copia normalizada ainda nao e gravavel pelo gravador incremental.");
+            var copia = ResultadoCopiaDeGravacao.Temporaria(destino, () => Apagar(destino));
+            entregue = true;
+            return copia;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Se nao deu para apagar, o qpdf sobrescreve ou falha com o motivo
-            // dele — a conferencia de baixo decide.
-        }
-
-        var resultado = _qpdf.DisableObjectStreams(pdfPath, destino);
-        if (!resultado.Success)
-        {
-            return ResultadoCopiaDeGravacao.Falha(
-                $"o qpdf nao conseguiu normalizar o arquivo ({PrimeiraLinha(resultado.StandardError)}).");
-        }
-
-        // Copia conferida, nao presumida (mesma regra da S26b): o que vale e a
-        // MEDIDA do gravador sobre o resultado, nao o exit code do qpdf. "Saiu
-        // com zero" nao prova que o marcador sumiu.
-        if (!SuporteDeGravacao.AvaliarArquivo(destino, permitirPerdaDeAssinatura).PodeGravar)
-        {
-            Apagar(destino);
-            return ResultadoCopiaDeGravacao.Falha(
-                "a copia normalizada ainda nao e gravavel pelo gravador incremental.");
-        }
-
-        return ResultadoCopiaDeGravacao.Ok(destino);
-    }
-
-    /// <summary>
-    /// Onde a copia nasce: pasta do aplicativo dentro do temporario do usuario,
-    /// com o nome do original e um hash curto do caminho — dois arquivos de
-    /// mesmo nome em pastas diferentes nao caem no mesmo temporario.
-    /// </summary>
-    private static string CaminhoDoTemporario(string pdfPath)
-    {
-        var pasta = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "gravacao");
-        Directory.CreateDirectory(pasta);
-
-        var hash = (uint)Path.GetFullPath(pdfPath).GetHashCode(StringComparison.Ordinal);
-        var nome = Path.GetFileNameWithoutExtension(pdfPath);
-        return Path.Combine(pasta, $"{nome}-{hash:X8}-normalizado.pdf");
+        finally { if (!entregue) Apagar(destino); }
     }
 
     /// <summary>A primeira linha nao vazia do stderr do qpdf, ou um texto generico.</summary>
@@ -231,7 +203,7 @@ public static class GravadorComResgate
         catch (NotSupportedException ex) when (ERecusaResgatavel(sourcePath, permitirPerdaDeAssinatura))
         {
             var preparador = copia ?? new CopiaDeGravacaoPorQpdf(new QpdfTool());
-            var resultado = preparador.Preparar(sourcePath, permitirPerdaDeAssinatura);
+            using var resultado = preparador.Preparar(sourcePath, permitirPerdaDeAssinatura);
             if (!resultado.Preparada)
             {
                 throw new NotSupportedException(

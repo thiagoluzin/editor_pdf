@@ -8,7 +8,10 @@ public sealed record CommandPaletteItem(
     string Title,
     string Category,
     string Shortcut,
-    ICommand Command);
+    ICommand Command)
+{
+    internal ICommand? MenuCommand { get; init; }
+}
 
 public static class CommandPaletteFilter
 {

@@ -361,10 +361,26 @@ public class S16EvidenceTests : IDisposable
     }
 
     [Fact]
-    public async Task Tiff_aparece_no_relatorio_com_o_motivo_real()
+    public void ArchiveKeepsNativePixelsWhenTiffOmitsPhysicalResolution()
     {
-        // Medido: o SkiaSharp desta versao nao decodifica TIFF. O item tem de
-        // falhar dizendo ISSO, nao "arquivo corrompido".
+        var source = Criar("sem-resolucao.tif", S16Fixtures.MultiPageTiff(2, 60, 35));
+        var output = Saida("sem-resolucao.pdf");
+        ArchivalScanDocument.Write(source, output, default);
+        using var doc = UglyToad.PdfPig.PdfDocument.Open(output);
+        Assert.Equal(2, doc.NumberOfPages);
+        foreach (var page in doc.GetPages())
+        {
+            Assert.Equal(ImagePageLayout.A4WidthPt, page.Width, 2);
+            Assert.Equal(ImagePageLayout.A4HeightPt, page.Height, 2);
+            var image = Assert.Single(page.GetImages());
+            Assert.Equal((60, 35), (image.WidthInSamples, image.HeightInSamples));
+            Assert.Equal(60d / 35, image.BoundingBox.Width / image.BoundingBox.Height, 3);
+        }
+    }
+
+    [Fact]
+    public async Task Tiff_multipagina_grava_todas_as_paginas()
+    {
         var tiff = Criar("multi.tiff", S16Fixtures.MultiPageTiff(3, 64, 64));
 
         var items = new[] { new MergeItem { Path = tiff, Kind = MergeItemKind.Image } };
@@ -372,8 +388,9 @@ public class S16EvidenceTests : IDisposable
 
         _output.WriteLine(report.ToDisplayText());
 
-        Assert.Single(report.Failed);
-        Assert.Contains("TIFF", report.Failed[0].FailureReason!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(report.Failed);
+        using var doc = UglyToad.PdfPig.PdfDocument.Open(Saida("tiff.pdf"));
+        Assert.Equal(3, doc.NumberOfPages);
     }
 
     [Fact]

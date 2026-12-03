@@ -81,6 +81,33 @@ public sealed class Fase2ShellUxTests
     });
 
     [Fact]
+    public Task PrintIncludesUnpublishedRedactionAndLeavesOriginalAndUndoIntact() => Sta(async () =>
+    {
+        using var scope = new TempScope();
+        var printer = new RecordingPrintService();
+        using var vm = CreateVm(new StubDialogs(scope.Folder), printer);
+        var original = File.ReadAllBytes(scope.Sample1Page);
+        await vm.OpenFileAsync(scope.Sample1Page);
+        for (var i = 0; i < 800 && (vm.IsClassifying || vm.IsIndexing); i++) await Task.Delay(25);
+        vm.SelectedRedactionPreset = PDFStudio.Core.Redaction.RedactionPreset.Custom;
+        vm.RedactionSearchText = "uma pagina";
+        vm.RedactSensitiveDataCommand.Execute(null);
+        Assert.True(vm.HasUnsavedEdits);
+        await vm.PrintCommand.ExecuteAsync(null);
+        Assert.Single(printer.Requests);
+        Assert.NotNull(printer.PrintedBytes);
+        using var printed = UglyToad.PdfPig.PdfDocument.Open(printer.PrintedBytes);
+        Assert.DoesNotContain("uma pagina", printed.GetPage(1).Text);
+        using var source = UglyToad.PdfPig.PdfDocument.Open(original);
+        Assert.Contains("uma pagina", source.GetPage(1).Text);
+        Assert.Equal(original, File.ReadAllBytes(scope.Sample1Page));
+        Assert.False(File.Exists(printer.PrintedPath));
+        Assert.True(vm.HasUnsavedEdits);
+        vm.UndoCommand.Execute(null);
+        Assert.False(vm.HasUnsavedEdits);
+    });
+
+    [Fact]
     public Task MultiTabAndSplitView_IsolateTabsAndPopulateSecondaryViewer() => Sta(async () =>
     {
         using var scope = new TempScope();
@@ -222,10 +249,14 @@ public sealed class Fase2ShellUxTests
 
     private sealed class RecordingPrintService : IPdfPrintService
     {
+        public byte[]? PrintedBytes { get; private set; }
+        public string? PrintedPath { get; private set; }
         public List<PrintRequest> Requests { get; } = [];
 
         public bool Print(IPdfDocument document, PrintRequest request)
         {
+            PrintedPath = document.SourcePath;
+            PrintedBytes = File.ReadAllBytes(PrintedPath);
             Requests.Add(request);
             return true;
         }
@@ -273,21 +304,75 @@ public sealed class Fase2ShellUxTests
         }
     }
 
-    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs
+    [Theory]
+    [InlineData(MessageBoxResult.Yes)]
+    [InlineData(MessageBoxResult.No)]
+    [InlineData(MessageBoxResult.Cancel)]
+    public Task WindowClose_RespectsDirtyBackgroundTab(MessageBoxResult answer) => Sta(async () =>
     {
+        using var scope = new TempScope();
+        var dialogs = new StubDialogs(scope.Folder) { CloseAnswer = answer };
+        using var vm = CreateVm(dialogs);
+        await vm.OpenFileAsync(scope.Sample1Page);
+        var first = vm.ActiveTab;
+        await vm.OpenInNewTabAsync(scope.Sample3Pages);
+        await WaitForAnalysis(vm);
+        var second = vm.ActiveTab;
+        vm.Thumbnails!.SelectedIndex = 0;
+        vm.Thumbnails.RotateClockwiseCommand.Execute(null);
+        vm.SelectTabCommand.Execute(first);
+        Assert.True(second!.IsDirty);
+        Assert.Equal(answer != MessageBoxResult.Cancel, await vm.ConfirmWindowCloseAsync());
+        Assert.Equal(1, dialogs.ClosePrompts);
+        Assert.Equal(answer == MessageBoxResult.Yes ? 90 : 0,
+            new PDFStudio.Analysis.PdfAnalyzer().Analyze(scope.Sample3Pages).Pages[0].Rotation);
+        if (answer == MessageBoxResult.Cancel) Assert.True(vm.HasUnsavedEdits);
+    });
+
+    [Fact]
+    public Task WindowClose_SavesBothDirtyTabs() => Sta(async () =>
+    {
+        using var scope = new TempScope();
+        var dialogs = new StubDialogs(scope.Folder) { CloseAnswer = MessageBoxResult.Yes };
+        using var vm = CreateVm(dialogs);
+        await vm.OpenFileAsync(scope.Sample1Page);
+        await WaitForAnalysis(vm);
+        vm.Thumbnails!.SelectedIndex = 0;
+        vm.Thumbnails.RotateClockwiseCommand.Execute(null);
+        await vm.OpenInNewTabAsync(scope.Sample3Pages);
+        await WaitForAnalysis(vm);
+        vm.Thumbnails!.SelectedIndex = 0;
+        vm.Thumbnails.RotateClockwiseCommand.Execute(null);
+        Assert.True(await vm.ConfirmWindowCloseAsync());
+        Assert.Equal(2, dialogs.ClosePrompts);
+        foreach (var path in new[] { scope.Sample1Page, scope.Sample3Pages })
+            Assert.Equal(90, new PDFStudio.Analysis.PdfAnalyzer().Analyze(path).Pages[0].Rotation);
+    });
+
+    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs
+    {
+        public MessageBoxResult CloseAnswer { get; init; } = MessageBoxResult.Cancel;
+        public int ClosePrompts { get; private set; }
         public string? OpenPdf() => null;
         public string? SavePdfAs(string? initialPath) => Path.Combine(folder, "out.pdf");
         public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => Path.Combine(folder, $"out.{format}");
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public MessageBoxResult Show(
             string text,
             string caption,
             MessageBoxButton buttons = MessageBoxButton.OK,
             MessageBoxImage icon = MessageBoxImage.None,
-            MessageBoxResult defaultResult = MessageBoxResult.None) =>
-            buttons == MessageBoxButton.YesNo ? MessageBoxResult.Yes : MessageBoxResult.OK;
+            MessageBoxResult defaultResult = MessageBoxResult.None)
+        {
+            if (buttons == MessageBoxButton.YesNoCancel)
+            {
+                ClosePrompts++;
+                return CloseAnswer;
+            }
+            return buttons == MessageBoxButton.YesNo ? MessageBoxResult.Yes : MessageBoxResult.OK;
+        }
     }
 
     private sealed class StubExport : IOfficeExportPipeline

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using PDFStudio.Core.Editing.Commands;
 using PDFStudio.Core.Pdf;
 using PDFStudio.DocumentModel;
@@ -25,9 +26,11 @@ namespace PDFStudio.Core.Editing;
 public sealed record TextInsertionDraft(
     string? Text,
     string? Family,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
     double FontSizePt,
     ModelColor FillColor,
     TextAlignment Alignment = TextAlignment.Left,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
     double LineSpacingPt = 0)
 {
     /// <summary>

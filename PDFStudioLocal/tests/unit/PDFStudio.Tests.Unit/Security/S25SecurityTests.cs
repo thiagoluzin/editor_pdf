@@ -239,6 +239,22 @@ public sealed class S25SecurityTests : IDisposable
     // -------------------------------------------------------------- desproteger
 
     [Fact]
+    public void Proteger_e_desproteger_preservam_arquivos_vizinhos_ao_destino()
+    {
+        var source = CriarPdf("contrato.pdf");
+        var locked = Caminho("protegido.pdf");
+        var opened = Caminho("aberto.pdf");
+        var neighbours = new[] { Caminho(".pdfstudio-protegido.pdf.tmp"), Caminho(".pdfstudio-aberto.pdf.tmp") };
+        foreach (var path in neighbours) File.WriteAllText(path, "anotações pendentes");
+        var saved = new PdfProtector().Protect(source, locked, new(SenhaAbertura, SenhaPermissao));
+        Assert.True(saved.Sucesso, saved.Mensagem);
+        var cleared = new PdfUnprotector().RemoverSenha(locked, opened, SenhaPermissao);
+        Assert.True(cleared.Sucesso, cleared.Mensagem);
+        foreach (var path in neighbours) Assert.Equal("anotações pendentes", File.ReadAllText(path));
+        Assert.Equal(neighbours.Order(), Directory.GetFiles(_dir, "*.tmp").Order());
+    }
+
+    [Fact]
     public void Remover_senha_sem_informa_la_e_recusado()
     {
         var protegido = CriarProtegido("sem-senha.pdf");
@@ -412,6 +428,29 @@ public sealed class S25SecurityTests : IDisposable
 
         Assert.False(info.Assinado);
         Assert.Null(info.Faixa);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EmptySignatureFieldAndUnreferencedSignatureDoNotMarkDocumentAsSigned(bool useQpdf)
+    {
+        var path = Caminho("campo-vazio.pdf");
+        var bytes = SyntheticPdf.BuildSignedPage();
+        // Blank the field's value without changing offsets. The earlier signature object
+        // still exists in the file but plays no part in the current document.
+        var reference = "/V 6 0 R"u8;
+        int offset = bytes.AsSpan().IndexOf(reference);
+        Assert.True(offset >= 0);
+        bytes.AsSpan(offset, reference.Length).Fill((byte)' ');
+        File.WriteAllBytes(path, bytes);
+        var detector = useQpdf ? new SignatureDetector() : new SignatureDetector(executablePath: Caminho("sem-qpdf.exe"));
+        var info = detector.Detect(path);
+        Assert.Null(info.Faixa);
+        Assert.False(info.Assinado);
+        Assert.Equal(useQpdf ? "qpdf --json" : "catálogo PDF", info.Origem);
+        File.WriteAllBytes(path, SyntheticPdf.BuildSignedPage());
+        Assert.True(detector.Detect(path).Assinado);
     }
 
     [Fact]

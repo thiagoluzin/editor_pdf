@@ -61,6 +61,23 @@ public class S17PipelineTests : IDisposable
     private string Source() => Path.Combine(_dir, "origem.bin");
 
     [Fact]
+    public async Task PublicationFailureRestoresThePreviousFilesAndRemovesOnlyNewParts()
+    {
+        await File.WriteAllTextAsync(Source(), "origem");
+        var plan = SplitPlanner.Plan(new SplitOptions(SplitMode.FixedSize, _dir, Overwrite: true), 3);
+        var paths = plan.Parts.Select(p => Path.Combine(_dir, p.FileName)).ToArray();
+        await File.WriteAllTextAsync(paths[0], "primeira parte anterior");
+        Directory.CreateDirectory(paths[2]);
+        var result = await new SplitPipeline(new FakeQpdf()).RunAsync(Source(), plan);
+        Assert.False(result.Success);
+        Assert.Equal(0, result.WrittenCount);
+        Assert.Equal("primeira parte anterior", await File.ReadAllTextAsync(paths[0]));
+        Assert.False(File.Exists(paths[1]));
+        Assert.True(Directory.Exists(paths[2]));
+        Assert.Empty(Directory.GetDirectories(_dir, ".pdfstudio-split-*"));
+    }
+
+    [Fact]
     public async Task Overwrite_false_nao_sobrescreve_arquivo_existente_e_sinaliza_erro()
     {
         await File.WriteAllTextAsync(Source(), "origem-nao-e-pdf");

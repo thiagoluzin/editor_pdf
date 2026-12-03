@@ -56,11 +56,40 @@ public sealed record PageRangeParseResult(
 /// </remarks>
 public static class PageRangeParser
 {
+    /// <summary>Lê as faixas na ordem de montagem, mantendo cada página uma vez.</summary>
+    public static PageRangeParseResult ParseInOrder(string spec, int pageCount) => Parse(spec, pageCount, true);
+
+    private static PageRangeParseResult InOrder(List<PageRange> input, List<PageRangeError> errors)
+    {
+        var seen = new HashSet<int>();
+        var ranges = new List<PageRange>();
+        var pages = new List<int>();
+        foreach (var part in input)
+        {
+            foreach (int page in Enumerable.Range(part.From, part.Count))
+            {
+                if (!seen.Add(page)) continue;
+                pages.Add(page);
+            }
+        }
+        for (int start = 0; start < pages.Count;)
+        {
+            int end = start;
+            while (end + 1 < pages.Count && pages[end + 1] - pages[end] == 1) end++;
+            ranges.Add(new(pages[start], pages[end]));
+            start = end + 1;
+        }
+        return new(ranges, pages, errors);
+    }
+
     /// <summary>
     /// Interpreta a entrada do usuário contra um documento de
     /// <paramref name="pageCount"/> páginas.
     /// </summary>
     public static PageRangeParseResult Parse(string? spec, int pageCount)
+        => Parse(spec, pageCount, false);
+
+    private static PageRangeParseResult Parse(string? spec, int pageCount, bool keepOrder)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCount);
 
@@ -133,6 +162,7 @@ public static class PageRangeParser
             rawRanges.Add(new PageRange(from, to));
         }
 
+        if (keepOrder) return InOrder(rawRanges, errors);
         var ranges = MergeOverlapping(rawRanges);
         var pages = new SortedSet<int>();
         foreach (var range in ranges)

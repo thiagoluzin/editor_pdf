@@ -55,7 +55,7 @@ public sealed class NativeEditCapabilityEvaluator : IEditCapabilityEvaluator
                 input.BaseFont);
         }
 
-        if (input.IsCid && !input.HasToUnicode)
+        if (input.IsCid && !input.HasToUnicode && !input.HasRecoveredText)
         {
             // Sem /ToUnicode o PdfPig devolve os codigos CID crus ("\x01\x02...").
             // Isso nao e texto: mostrar na tela faria a UI exibir lixo e a S11

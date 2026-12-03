@@ -116,18 +116,19 @@ public sealed class SplitPipeline : ISplitPipeline
         }
 
         var staging = Path.Combine(
-            outputDirectory, StagingPrefix + Guid.NewGuid().ToString("n", CultureInfo.InvariantCulture)[..8]);
+            outputDirectory, StagingPrefix + Guid.NewGuid().ToString("n", CultureInfo.InvariantCulture));
 
         var reports = new List<SplitPartReport>();
         var errors = new List<string>();
         var canceled = false;
+        bool preserveBackup = false;
 
         try
         {
             Directory.CreateDirectory(staging);
 
             var results = await ExtractAllAsync(
-                sourcePdf, plan, staging, outputDirectory, progress, cancellationToken)
+                sourcePdf, plan, staging, progress, cancellationToken)
                 .ConfigureAwait(false);
 
             foreach (var (part, result) in results)
@@ -139,6 +140,12 @@ public sealed class SplitPipeline : ISplitPipeline
                     // que parecem o resultado completo.
                     errors.Add(FormattableString.Invariant(
                         $"'{part.FileName}' não foi gerado: {Describe(result)}"));
+                    continue;
+                }
+
+                if (plan.Mode == SplitMode.FileSize && new FileInfo(Path.Combine(staging, part.FileName)).Length > plan.Options.MaxBytes)
+                {
+                    errors.Add($"O arquivo {part.FileName} excede o limite de tamanho. Aumente o limite ou comprima o PDF.");
                     continue;
                 }
 
@@ -154,7 +161,9 @@ public sealed class SplitPipeline : ISplitPipeline
                 // (spec S17 §5/§7: nada sobrescreve sem confirmação).
                 foreach (var report in reports)
                 {
-                    if (!plan.Options.Overwrite && File.Exists(report.FullPath))
+                    if (string.Equals(Path.GetFullPath(sourcePdf), Path.GetFullPath(report.FullPath), StringComparison.OrdinalIgnoreCase))
+                        errors.Add("Escolha outro nome para a saída. O destino coincide com o documento de origem.");
+                    else if (!plan.Options.Overwrite && File.Exists(report.FullPath))
                     {
                         errors.Add(FormattableString.Invariant(
                             $"'{report.FileName}' já existe e a sobrescrita está desligada (Overwrite=false)."));
@@ -164,26 +173,37 @@ public sealed class SplitPipeline : ISplitPipeline
 
             if (errors.Count == 0)
             {
-                foreach (var report in reports)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    var staged = Path.Combine(staging, report.FileName);
-                    File.Move(staged, report.FullPath, overwrite: plan.Options.Overwrite);
-                }
+                StagedFilePublication.Publish(staging, outputDirectory, reports.Select(r => r.FileName),
+                    plan.Options.Overwrite, cancellationToken, ref preserveBackup);
             }
         }
         catch (OperationCanceledException)
         {
             canceled = true;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { errors.Add(ex.Message); }
         finally
         {
-            TryDeleteDirectory(staging);
+            if (!preserveBackup) TryDeleteDirectory(staging);
         }
 
-        return new SplitReport(outputDirectory, reports, canceled, errors, plan.Warnings);
+        return new SplitReport(outputDirectory, canceled || errors.Count > 0 ? [] : reports, canceled, errors, plan.Warnings);
     }
+
+    public static long[] MeasurePageFiles(IQpdfTool tool, string source, int pageCount, CancellationToken token)
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-medicao-");
+        try
+        {
+            var result = tool.SplitPages(source, Path.Combine(folder.FullName, "folha-%d.pdf"), 1, token);
+            if (!result.Success) throw new IOException(Describe(result));
+            var parts = folder.GetFiles("folha-*.pdf").OrderBy(file => NumericSuffix(Path.GetFileNameWithoutExtension(file.Name))).ToArray();
+            if (parts.Length != pageCount) throw new IOException("A medição não devolveu todas as páginas do PDF.");
+            return parts.Select(file => file.Length).ToArray();
+        }
+        finally { TryDeleteDirectory(folder.FullName); }
+    }
+
 
     /// <summary>
     /// Extrai todas as partes, com no máximo <see cref="MaxParallelism"/>
@@ -206,7 +226,6 @@ public sealed class SplitPipeline : ISplitPipeline
         string sourcePdf,
         SplitPlan plan,
         string staging,
-        string outputDirectory,
         IProgress<SplitProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -224,45 +243,19 @@ public sealed class SplitPipeline : ISplitPipeline
         // subir processo, que paraleliza, então mais voos aceleram a operação
         // até o limite de CPU/E/S do disco.
         var parallelism = Math.Max(1, Math.Min(Environment.ProcessorCount * 2, MaxParallelism));
-        using var semaphore = new SemaphoreSlim(parallelism, parallelism);
-
         var total = plan.PartCount;
         var completed = 0;
-        var tasks = new List<Task<(int Index, SplitPart Part, QpdfResult Result)>>(plan.PartCount);
-
-        for (var i = 0; i < plan.Parts.Count; i++)
+        var results = new (SplitPart Part, QpdfResult Result)[total];
+        var options = new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = cancellationToken };
+        await Parallel.ForEachAsync(Enumerable.Range(0, total), options, (index, token) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            var part = plan.Parts[i];
-            var index = i;
-
-            tasks.Add(Task.Run(
-                () =>
-                {
-                    try
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        var staged = Path.Combine(staging, part.FileName);
-                        var result = _qpdf.ExtractPages(sourcePdf, staged, part.PageNumbers);
-
-                        var done = Interlocked.Increment(ref completed);
-                        progress?.Report(new SplitProgress(done, total, part.FileName));
-
-                        return (index, part, result);
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                    }
-                },
-                cancellationToken));
-        }
-
-        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
-        return results.OrderBy(r => r.Index).Select(r => (r.Part, r.Result)).ToList();
+            token.ThrowIfCancellationRequested();
+            var part = plan.Parts[index];
+            results[index] = (part, _qpdf.ExtractPages(sourcePdf, Path.Combine(staging, part.FileName), part.PageNumbers));
+            progress?.Report(new SplitProgress(Interlocked.Increment(ref completed), total, part.FileName));
+            return ValueTask.CompletedTask;
+        }).ConfigureAwait(false);
+        return results.ToList();
     }
 
     /// <summary>
@@ -282,14 +275,13 @@ public sealed class SplitPipeline : ISplitPipeline
         IProgress<SplitProgress>? progress,
         CancellationToken cancellationToken)
     {
-        var pattern = Path.Combine(staging, "splitpart-%d.pdf");
-        var result = _qpdf.SplitPages(sourcePdf, pattern, 1);
+        var raw = Directory.CreateDirectory(Path.Combine(staging, "partes"));
+        var pattern = Path.Combine(raw.FullName, "splitpart-%d.pdf");
+        var result = await Task.Run(() => _qpdf.SplitPages(sourcePdf, pattern, 1, cancellationToken), cancellationToken).ConfigureAwait(false);
 
-        var produced = Directory.Exists(staging)
-            ? Directory.GetFiles(staging, "splitpart-*.pdf")
+        var produced = Directory.GetFiles(raw.FullName, "splitpart-*.pdf")
                 .OrderBy(f => NumericSuffix(Path.GetFileNameWithoutExtension(f)))
-                .ToList()
-            : new List<string>();
+                .ToList();
 
         var list = new List<(SplitPart Part, QpdfResult Result)>(plan.PartCount);
 

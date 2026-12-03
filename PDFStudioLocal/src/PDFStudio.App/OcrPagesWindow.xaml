@@ -1,0 +1,30 @@
+<Window x:Class="PDFStudio.App.OcrPagesWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Reconhecer texto em páginas" Width="450" Height="397" MinWidth="280" MinHeight="215"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Reconhecer texto" Click="Accept" IsDefault="True" Padding="10,4"/>
+            <Button Content="Cancelar" IsCancel="True" Margin="6,0,0,0" Padding="10,4"/>
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Label Content="_Páginas (por exemplo, 1, 3-5)" Target="{Binding ElementName=Range}"/>
+                <DockPanel>
+                    <Button Content="Todas" DockPanel.Dock="Right" Click="SelectAllPages" Margin="6,0,0,0" Padding="8,2"/>
+                    <TextBox x:Name="Range" VerticalContentAlignment="Center"/>
+                </DockPanel>
+                <Label Content="_Idioma do texto" Target="{Binding ElementName=RecognitionLanguage}"/>
+                <ComboBox x:Name="RecognitionLanguage" DisplayMemberPath="Title"/>
+                <Label Content="Resolução do _reconhecimento (dpi)" Target="{Binding ElementName=Resolution}"/>
+                <ComboBox x:Name="Resolution" ToolTip="Use uma resolução menor para acelerar o reconhecimento. O PDF mantém a imagem original."/>
+                <Label Content="Tratamento da _imagem para leitura" Target="{Binding ElementName=Treatment}"/>
+                <ComboBox x:Name="Treatment" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                <CheckBox Name="SkipTextPages" Content="Pular páginas que já contêm texto" IsChecked="True" Margin="0,10,0,0"
+                          ToolTip="Desmarque para reconhecer também o texto de imagens em páginas que já têm texto pesquisável."/>
+                <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

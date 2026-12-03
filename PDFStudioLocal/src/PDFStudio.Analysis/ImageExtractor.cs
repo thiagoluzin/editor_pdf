@@ -1,3 +1,4 @@
+using PDFStudio.Security;
 using System.Buffers.Binary;
 using PDFStudio.Core.Editing;
 using PDFStudio.DocumentModel;
@@ -61,7 +62,8 @@ public static class ImageExtractor
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
         ArgumentNullException.ThrowIfNull(image);
 
-        using var document = PdfDocument.Open(pdfPath);
+        using var input = File.OpenRead(pdfPath);
+        using var document = PdfDocument.Open(input, PdfReadOptions.Create());
         return Plan(document, image);
     }
 

@@ -1,48 +1,17 @@
 using System.Text;
 using SkiaSharp;
+using PDFStudio.DocumentModel;
+
+[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(PDFStudio.Core.Editing.ImageXObjectStream))]
 
 namespace PDFStudio.Core.Editing;
-
-/// <summary>
-/// Uma imagem pronta para virar XObject <c>/Image</c> no PDF.
-/// </summary>
-/// <param name="CanApply">Falso quando a origem nao pode ser convertida com seguranca.</param>
-/// <param name="Warning">Motivo legivel da recusa.</param>
-/// <param name="Data">Bytes do stream (ja no filtro declarado).</param>
-/// <param name="Dictionary">
-/// Dicionario do XObject <b>sem</b> <c>/Length</c> — quem grava acrescenta, porque
-/// so ele sabe o tamanho final e a posicao do objeto no arquivo.
-/// </param>
-/// <param name="Width">Largura em amostras.</param>
-/// <param name="Height">Altura em amostras.</param>
-/// <param name="ColorSpace">Espaco de cor declarado no dicionario.</param>
-/// <param name="FilterName">
-/// Filtro declarado (<c>DCTDecode</c>, <c>FlateDecode</c>). Vai separado do
-/// dicionario porque quem <b>troca</b> uma imagem precisa remover as chaves
-/// ligadas aos pixels da imagem antiga e reinserir as novas — e para isso
-/// precisa dos valores como texto, nao de um dicionario ja montado.
-/// </param>
-public sealed record ImageXObjectStream(
-    bool CanApply,
-    string? Warning,
-    byte[] Data,
-    string Dictionary,
-    int Width,
-    int Height,
-    string ColorSpace,
-    string FilterName)
-{
-    /// <summary>Recusa sem bytes.</summary>
-    public static ImageXObjectStream Refuse(string reason) =>
-        new(false, reason, [], string.Empty, 0, 0, string.Empty, string.Empty);
-}
 
 /// <summary>
 /// Converte um arquivo de imagem num XObject <c>/Image</c> do PDF.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>JPEG entra cru.</b> Um JPEG e um <c>/DCTDecode</c> valido: os bytes do
+/// <b>JPEG sem rotação entra cru.</b> Um JPEG e um <c>/DCTDecode</c> valido: os bytes do
 /// arquivo vao inteiros para o stream, sem decodificar nem recodificar. Alem de
 /// ser o unico caminho sem perda, e o que mantem o arquivo pequeno — uma foto
 /// recodificada como Flate multiplicaria o tamanho por varias vezes.
@@ -59,10 +28,6 @@ public sealed record ImageXObjectStream(
 /// <list type="bullet">
 ///   <item>JPEG CMYK — exige <c>/Decode</c> invertendo quatro canais, e o
 ///   marcador APP14 da Adobe muda qual inversao se aplica.</item>
-///   <item>JPEG com EXIF <c>Orientation</c> &gt; 1 — o PDF nao tem EXIF, entao a
-///   imagem apareceria girada em relacao ao que o usuario viu no Explorer.</item>
-///   <item>PNG com alfa — PDF nao tem canal alfa; exige um <b>segundo</b> objeto
-///   <c>/SMask</c>, senao as areas transparentes saem <b>pretas</b>.</item>
 ///   <item>16 bits por componente e espacos de cor indexados.</item>
 /// </list>
 /// </remarks>
@@ -111,7 +76,7 @@ public static class ImageStreamBuilder
     /// </para>
     /// <para>
     /// <b>O veredito é o mesmo do caminho por arquivo.</b> A detecção de JPEG,
-    /// a recusa de CMYK/orientado/alfa e a montagem do dicionário são as mesmas
+    /// a leitura dos canais de cor e transparência e a montagem do dicionário são as mesmas
     /// funções — a diferença é só de onde os bytes vieram.
     /// </para>
     /// </remarks>
@@ -193,9 +158,9 @@ public static class ImageStreamBuilder
 
         if (jpeg.IsOriented)
         {
-            return ImageXObjectStream.Refuse(
-                $"'{fileName}' tem EXIF Orientation={jpeg.ExifOrientation}: o PDF nao tem EXIF, " +
-                "entao a imagem apareceria girada em relacao ao que voce viu. Gire o arquivo antes.");
+            var converted = BuildFromRaster(bytes, fileName, jpeg.ExifOrientation);
+            return converted.CanApply ? converted : ImageXObjectStream.Refuse(
+                $"EXIF Orientation={jpeg.ExifOrientation}: {converted.Warning}");
         }
 
         if (jpeg.ComponentCount is not (1 or 3))
@@ -217,12 +182,22 @@ public static class ImageStreamBuilder
             true, null, bytes, dictionary, jpeg.Width, jpeg.Height, jpeg.ColorSpaceName!, "DCTDecode");
     }
 
-    private static ImageXObjectStream BuildFromRaster(byte[] bytes, string fileName)
+    private static ImageXObjectStream BuildFromRaster(byte[] bytes, string fileName, int orientation = 1)
     {
         SKBitmap? decoded = null;
         try
         {
-            decoded = SKBitmap.Decode(bytes);
+            using var input = new MemoryStream(bytes, false);
+            using var codec = SKCodec.Create(input);
+            if (codec is not null)
+            {
+                var info = codec.Info;
+                if ((long)info.Width * info.Height > int.MaxValue / 4)
+                    return ImageXObjectStream.Refuse($"'{fileName}' excede o tamanho de imagem suportado.");
+                // PDF stores unassociated RGB with a separate opacity plane.
+                var alpha = info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Unpremul;
+                decoded = SKBitmap.Decode(codec, new SKImageInfo(info.Width, info.Height, SKColorType.Bgra8888, alpha));
+            }
         }
         catch (Exception ex)
         {
@@ -244,36 +219,29 @@ public static class ImageStreamBuilder
                     $"'{fileName}' tem {decoded.Info.BitsPerPixel} bits por pixel; so 8 por componente.");
             }
 
-            if (decoded.AlphaType != SKAlphaType.Opaque)
-            {
-                return ImageXObjectStream.Refuse(
-                    $"'{fileName}' tem canal alfa: o PDF exige um /SMask separado e ignora-lo " +
-                    "deixaria as areas transparentes pretas. Achate o arquivo antes.");
-            }
-
-            var width = decoded.Width;
-            var height = decoded.Height;
+            using var rotated = orientation is >= 2 and <= 8 ? Merge.ImageToPdfNormalizer.ApplyExifOrientation(decoded, orientation) : null;
+            var pixels = rotated ?? decoded;
+            var width = pixels.Width;
+            var height = pixels.Height;
 
             // Bgra8888 e a unica ordem de bytes que o Skia documenta de forma
             // estavel (B, G, R, A) — foi a armadilha de medicao da S11b. Copiar
             // para ela e reordenar e mais seguro que adivinhar o layout de
             // Rgb888x, que varia por plataforma.
-            using var bgra = decoded.Copy(SKColorType.Bgra8888);
-            if (bgra is null)
-            {
-                return ImageXObjectStream.Refuse($"'{fileName}' nao pode ser convertido para RGB.");
-            }
-
-            var source = bgra.GetPixelSpan();
+            var source = pixels.GetPixelSpan();
             var rgb = new byte[width * height * 3];
+            var alpha = pixels.AlphaType == SKAlphaType.Opaque ? null : new byte[width * height];
             for (int i = 0, j = 0; i < source.Length; i += 4, j += 3)
             {
                 rgb[j] = source[i + 2];
                 rgb[j + 1] = source[i + 1];
                 rgb[j + 2] = source[i];
+                if (alpha is not null) alpha[i / 4] = source[i + 3];
             }
 
-            return FromRgb(rgb, width, height, fileName);
+            var stream = FromRgb(rgb, width, height, fileName);
+            return alpha is not null && alpha.AsSpan().IndexOfAnyExcept((byte)255) >= 0
+                ? stream with { CompressedAlpha = Deflate(alpha) } : stream;
         }
     }
 
@@ -288,9 +256,44 @@ public static class ImageStreamBuilder
     /// entrega isso. O preço é o tamanho do arquivo (um scan em JPEG cresce
     /// bastante ao virar Flate) — está registrado em <c>SESSOES/PENDENCIAS.md</c>.
     /// </remarks>
-    private static ImageXObjectStream FromRgb(byte[] rgb, int width, int height, string fileName)
+    private static ImageXObjectStream FromRgb(byte[] rgb, int width, int height, string fileName) =>
+        FromSamples(rgb, width, height, fileName, PdfDeviceColorSpace.DeviceRGB);
+
+    public static ImageXObjectStream ConvertBgra(byte[] bgra, int width, int height, PdfDeviceColorSpace space)
     {
-        var compressed = Deflate(rgb);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        int count = checked(width * height);
+        if (bgra.Length != checked(count * 4)) throw new ArgumentException("Tamanho de imagem inválido.", nameof(bgra));
+        int components = space switch { PdfDeviceColorSpace.DeviceGray => 1, PdfDeviceColorSpace.DeviceRGB => 3,
+            PdfDeviceColorSpace.DeviceCMYK => 4, _ => throw new ArgumentOutOfRangeException(nameof(space)) };
+        var samples = new byte[checked(count * components)];
+        byte[]? alpha = null;
+        for (int i = 0, p = 0; i < count; i++)
+        {
+            int j = i * 4;
+            var color = new ModelColor(bgra[j + 3], bgra[j + 2], bgra[j + 1], bgra[j]);
+            if (color.A != 255 && alpha == null) { alpha = new byte[count]; Array.Fill(alpha, (byte)255, 0, i); }
+            if (alpha != null) alpha[i] = color.A;
+            switch (space)
+            {
+                case PdfDeviceColorSpace.DeviceGray: samples[p++] = color.ToGray().R; break;
+                case PdfDeviceColorSpace.DeviceRGB: samples[p++] = color.R; samples[p++] = color.G; samples[p++] = color.B; break;
+                case PdfDeviceColorSpace.DeviceCMYK:
+                    var (c, m, y, k) = color.DeviceCmyk();
+                    samples[p++] = (byte)Math.Round(c * 255);
+                    samples[p++] = (byte)Math.Round(m * 255);
+                    samples[p++] = (byte)Math.Round(y * 255);
+                    samples[p++] = (byte)Math.Round(k * 255);
+                    break;
+            }
+        }
+        return FromSamples(samples, width, height, "Imagem", space) with { CompressedAlpha = alpha == null ? null : Deflate(alpha) };
+    }
+
+    private static ImageXObjectStream FromSamples(byte[] samples, int width, int height, string fileName, PdfDeviceColorSpace space)
+    {
+        var compressed = Deflate(samples);
         if (compressed.Length == 0)
         {
             // Pendencia da S20 fechada: a recusa nomeia o ARQUIVO (a versao
@@ -303,13 +306,13 @@ public static class ImageStreamBuilder
             .Append("<< /Type /XObject /Subtype /Image")
             .Append(" /Width ").Append(width)
             .Append(" /Height ").Append(height)
-            .Append(" /ColorSpace /DeviceRGB")
+            .Append(" /ColorSpace /").Append(space)
             .Append(" /BitsPerComponent 8")
             .Append(" /Filter /FlateDecode >>")
             .ToString();
 
         return new ImageXObjectStream(
-            true, null, compressed, dictionary, width, height, "DeviceRGB", "FlateDecode");
+            true, null, compressed, dictionary, width, height, space.ToString(), "FlateDecode");
     }
 
     /// <summary>

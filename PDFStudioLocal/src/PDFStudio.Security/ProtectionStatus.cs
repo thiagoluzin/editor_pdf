@@ -42,7 +42,9 @@ public sealed record ProtectionStatus(
     string? Metodo,
     PdfPermissions? Permissoes,
     string? Mensagem,
-    bool LeituraOk = true)
+    bool LeituraOk = true,
+    bool SomenteAnexosCriptografados = false,
+    string? MetodoAnexos = null)
 {
     /// <summary>
     /// Os campos descrevem o arquivo? Quando a leitura falhou, tudo o mais é
@@ -122,6 +124,18 @@ public sealed record ProtectionStatus(
                 : null;
 
         var revisao = LerNumero(texto, "R =");
+        var metodoStreams = LerValorCampo(texto, "stream encryption method:");
+        var metodoStrings = LerValorCampo(texto, "string encryption method:");
+        var metodoAnexos = LerValorCampo(texto, "file encryption method:");
+        bool somenteAnexos =
+            string.Equals(metodoStreams, "none", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(metodoStrings, "none", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(metodoAnexos) &&
+            !string.Equals(metodoAnexos, "none", StringComparison.OrdinalIgnoreCase);
+
+        if (somenteAnexos)
+            exigeSenha = false;
+
         var permissoes = new PdfPermissions(
             Imprimir: LerPermissao(texto, "print high resolution"),
             Copiar: LerPermissao(texto, "extract for any purpose"),
@@ -136,11 +150,15 @@ public sealed record ProtectionStatus(
             SenhaEhDeProprietario: ehProprietario,
             Bits: DerivarBits(revisao),
             Revisao: revisao,
-            Metodo: LerMetodo(texto),
+            Metodo: metodoStreams,
             Permissoes: permissoes,
-            Mensagem: exigeSenha
-                ? "O arquivo é protegido e exige senha para abrir."
-                : "O arquivo é protegido, mas abre sem senha: só as permissões são restritas.");
+            Mensagem: somenteAnexos
+                ? "O PDF abre sem senha; apenas os arquivos anexados estão criptografados (/EFF)."
+                : exigeSenha
+                    ? "O arquivo é protegido e exige senha para abrir."
+                    : "O arquivo é protegido, mas abre sem senha: só as permissões são restritas.",
+            SomenteAnexosCriptografados: somenteAnexos,
+            MetodoAnexos: metodoAnexos);
     }
 
     /// <summary>
@@ -175,9 +193,8 @@ public sealed record ProtectionStatus(
         return null;
     }
 
-    private static string? LerMetodo(string texto)
+    private static string? LerValorCampo(string texto, string marcador)
     {
-        const string marcador = "stream encryption method:";
         foreach (var linha in Linhas(texto))
         {
             if (linha.StartsWith(marcador, StringComparison.Ordinal))

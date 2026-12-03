@@ -1,7 +1,9 @@
+using PDFStudio.Security;
 using System.IO.Compression;
 using System.Text;
 using PDFStudio.Core.Annotations;
 using PDFStudio.Core.Forms;
+using PDFStudio.Core.Pdf;
 using PDFStudio.Core.Outlines;
 using PDFStudio.DocumentModel;
 
@@ -49,7 +51,7 @@ namespace PDFStudio.Core.Editing;
 /// filtro, com <c>/Length</c> correto).
 /// </para>
 /// </remarks>
-public sealed class IncrementalPatchWriter : IPatchWriter
+public sealed partial class IncrementalPatchWriter : IPatchWriter
 {
     /// <summary>Marcador do tamanho do stream, preenchido ao montar o objeto.</summary>
     private const string LengthPlaceholder = "@LENGTH@";
@@ -83,7 +85,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 nameof(plans));
         }
 
-        var sourceBytes = File.ReadAllBytes(sourcePath);
+        using var originalSource = new PatchSource(sourcePath);
+        var sourceBytes = originalSource;
 
         // 1. Localiza o ultimo startxref (offset do ultimo xref) e o trailer.
         var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
@@ -98,10 +101,22 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             throw new InvalidDataException("Nao foi possivel construir o mapa de objetos do PDF.");
         }
 
+        var formCalls = new Dictionary<int, ContentEdit>();
+        var sharedStreams = FindSharedPageStreams(sourceBytes, objectMap, plans);
+        using var isolated = sharedStreams.Count > 0 || plans.Any(plan => plan.State.FormPath.Count > 0)
+            ? PatchSource.CreateTemporary() : null;
+        if (isolated is not null)
+        {
+            plans = IsolatePageContent(sourceBytes, objectMap, lastXrefOffset, plans, sharedStreams, formCalls, isolated.Stream);
+            sourceBytes = isolated;
+            lastXrefOffset = FindLastTrailerOffset(sourceBytes);
+            objectMap = BuildObjectMap(sourceBytes, lastXrefOffset);
+        }
+
         // 4. S14/S11b: fontes novas. Aloca numeros de objeto acima do maior
         //    existente e descobre onde cada recurso novo entra. Cobre as duas
         //    origens: troca de fonte de um trecho e bloco de texto novo.
-        var allocator = new ObjectNumberAllocator(objectMap.Keys.Max());
+        var allocator = new ObjectNumberAllocator(sourceBytes.HighestObject);
         var fonts = new FontPlanSet();
         CollectFontResources(plans, sourceBytes, objectMap, allocator, fonts);
         ApplyFontResourcesToOwners(sourceBytes, objectMap, fonts);
@@ -116,17 +131,15 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         // 5. Agrupa os planos por content stream (numero do objeto) e monta
         //    os novos bytes de cada stream, combinando multiplas edicoes.
-        var editsByContent = BuildContentEdits(plans, sourceBytes, objectMap, fonts);
+        var appended = new List<AppendedObject>();
+        var editsByContent = BuildContentEdits(plans, sourceBytes, objectMap, fonts, formCalls, allocator, appended);
 
         // 5b. S11b: blocos de texto novo. Cada um ganha um content stream
         //     proprio, anexado ao /Contents da pagina — nenhum operador
         //     existente e tocado.
-        var insertions = BuildInsertions(plans, sourceBytes, objectMap, allocator, fonts);
-
-        // 5c. S14b: troca de imagem. Redefine o proprio objeto do XObject com os
-        //     bytes novos — o content stream nao muda, entao posicao e tamanho
-        //     ficam preservados sem recalcular matriz nenhuma.
-        var imageReplacements = BuildImageReplacements(plans, sourceBytes, objectMap);
+        foreach (var font in plans.Select(p => p.State.RecoveredFont).OfType<FontInfo>().DistinctBy(f => f.Reference))
+            AddRecoveredCharacterMap(font, sourceBytes, objectMap, fonts, allocator, appended);
+        var insertions = BuildInsertions(plans, sourceBytes, objectMap, allocator, fonts, appended);
 
         // 5d. S15: arvore de paginas. Roda DEPOIS das alocacoes de fonte e de
         //     imagem para que os numeros novos nao colidam com os delas — o
@@ -148,14 +161,12 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         // 6. Monta a lista de definicoes a anexar: streams + objetos de fonte +
         //    dicionarios redefinidos.
-        var appended = new List<AppendedObject>();
         foreach (var edit in editsByContent.Values)
         {
             appended.Add(new AppendedObject(edit.ContentObjectNumber, BuildContentStreamObject(edit)));
         }
 
-        appended.AddRange(imageReplacements);
-        AppendImageInsertions(sourceBytes, objectMap, fonts, imageInsertions, appended);
+        AppendImageInsertions(sourceBytes, objectMap, fonts, imageInsertions, allocator, appended);
 
         foreach (var insertion in insertions)
         {
@@ -169,6 +180,12 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         foreach (var font in fonts.ByKey.Values)
         {
+            if (font.PositioningOnly)
+            {
+                appended.Add(new AppendedObject(font.FontObjectNumber,
+                    BuildDictionaryObject(font.FontObjectNumber, SearchableFontDictionary)));
+                continue;
+            }
             appended.Add(new AppendedObject(
                 font.FontFileObjectNumber, BuildFontFileObject(font.FontFileObjectNumber, font.Font.FontFile)));
             appended.Add(new AppendedObject(
@@ -176,11 +193,9 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 BuildDictionaryObject(
                     font.DescriptorObjectNumber,
                     font.Font.BuildDescriptorDictionary(font.FontFileObjectNumber))));
-            appended.Add(new AppendedObject(
-                font.FontObjectNumber,
-                BuildDictionaryObject(
-                    font.FontObjectNumber,
-                    font.Font.BuildFontDictionary(font.DescriptorObjectNumber))));
+            if (font.DescendantNumber != 0) AddUnicodeFontObjects(font, appended);
+            else appended.Add(new AppendedObject(font.FontObjectNumber, BuildDictionaryObject(
+                font.FontObjectNumber, font.Font.BuildFontDictionary(font.DescriptorObjectNumber))));
         }
 
         foreach (var patch in fonts.DictionaryPatches)
@@ -205,19 +220,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         }
 
         // 7. Copia o original inteiro (prefixo byte-identico) e anexa tudo.
-        var output = BuildOutput(sourceBytes, objectMap, appended, lastXrefOffset);
-
-        // 8. Gravacao atomica: .tmp + replace/move.
-        var tmpPath = outputPath + ".tmp";
-        File.WriteAllBytes(tmpPath, output);
-        if (File.Exists(outputPath))
-        {
-            SubstituirComReretentativa(tmpPath, outputPath);
-        }
-        else
-        {
-            File.Move(tmpPath, outputPath);
-        }
+        PublishOutput(outputPath, sourceBytes, objectMap, appended, lastXrefOffset);
     }
 
     // ===================================================================
@@ -250,13 +253,13 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         ArgumentNullException.ThrowIfNull(pages);
 
-        var targetPages = pages.Where(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified)).ToList();
+        var targetPages = pages.Where(p => p.HasOverlayChanges).ToList();
         if (targetPages.Count == 0 && !writeOutlines)
         {
             return;
         }
 
-        var sourceBytes = File.ReadAllBytes(sourcePath);
+        using var sourceBytes = new PatchSource(sourcePath);
         var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
         RejectUnsupportedFeatures(sourceBytes, permitirPerdaDeAssinatura);
 
@@ -266,17 +269,38 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             throw new InvalidDataException("Nao foi possivel construir o mapa de objetos do PDF.");
         }
 
-        var allocator = new ObjectNumberAllocator(objectMap.Keys.Max());
+        var allocator = new ObjectNumberAllocator(sourceBytes.HighestObject);
         var fonts = new FontPlanSet();
         var appended = new List<AppendedObject>();
-        var newAcroFormFieldObjNumbers = new List<int>();
+        var newWidgets = new List<(int Number, PdfFormField Field, int Page, int Appearance, int? Off)>();
+        var updatedLockOwners = new HashSet<int>();
+        var updatedChoiceOwners = new HashSet<int>();
+        string SetChoiceCopy(string dictionary, ChoiceCopyRule? rule)
+        {
+            var actions = PdfDictionaryText.FindTopLevelKey(dictionary, "AA") < 0 ? "<< >>" :
+                SubDictionary(dictionary, "AA", n => PendingDictionary(sourceBytes, objectMap, fonts, n) ??
+                    throw new InvalidDataException("Ações do campo ausentes."));
+            actions = rule == null ? PdfDictionaryText.RemoveEntry(actions, "K") :
+                SetDictEntryValue(actions, "K", AcroFormEngine.SelectionAction(rule));
+            return SetDictEntryValue(dictionary, "AA", actions);
+        }
+        string SetSignatureLock(string dictionary, SignatureFieldLock? rule)
+        {
+            if (rule is null) return PdfDictionaryText.RemoveEntry(dictionary, "Lock");
+            var (root, _) = ReadRootAndInfo(sourceBytes);
+            var catalog = PendingDictionary(sourceBytes, objectMap, fonts, root) ?? throw new InvalidDataException("Catálogo ausente.");
+            var updated = AcroFormEngine.EnsureFieldLockVersion(catalog, sourceBytes.Read(0, Math.Min(1024, sourceBytes.Length)));
+            if (updated != catalog) fonts.DictionaryPatches[root] = updated;
+            int number = allocator.Next();
+            appended.Add(new(number, BuildDictionaryObject(number,
+                $"<< /Type /SigFieldLock {AcroFormEngine.FieldLockEntries(rule)} >>")));
+            return SetDictEntryValue(dictionary, "Lock", PdfDictionaryText.Reference(number));
+        }
         var flattenedWidgetObjNumbers = new HashSet<int>();
-        var helvFontObjForAcroForm = -1;
 
         if (targetPages.Count > 0)
         {
             var fontObjectNumber = allocator.Next();
-            helvFontObjForAcroForm = fontObjectNumber;
             var hlGsObjectNumber = allocator.Next();
             var wmGsObjectNumber = allocator.Next();
 
@@ -294,7 +318,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
                 var flattenedFields = page.FormFields.Where(f => f.IsFlattened).ToList();
                 var modifiedInteractive = page.FormFields.Where(f => !f.IsFlattened && f.IsModified).ToList();
-                var needsContentStream = page.Annotations.Count > 0 || flattenedFields.Count > 0;
+                var permanent = page.Annotations.Where(a => !PdfAnnotationEngine.IsInteractiveCommentAnnotation(a.Kind)).ToArray();
+                var needsContentStream = permanent.Length > 0 || flattenedFields.Count > 0;
 
                 var displayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber);
                 if (needsContentStream)
@@ -314,7 +339,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                         [fontObjectNumber],
                         (_, chosen) => fontName = chosen);
 
-                    if (page.Annotations.Count > 0)
+                    if (permanent.Length > 0)
                     {
                         resourcesDict = InsertNamedResourceEntries(
                             sourceBytes,
@@ -331,35 +356,38 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                             });
                     }
 
+                    var flatBytes = flattenedFields.Count == 0 ? null : FlattenWidgetAppearances(sourceBytes,
+                        objectMap, fonts, flattenedFields, allocator, appended, ref resourcesDict);
                     WriteOwnerResources(fonts, owner, pageObjectNumber, resourcesDict);
 
-                    if (page.Annotations.Count > 0)
+                    for (var first = 0; first < permanent.Length;)
                     {
+                        bool bates = permanent[first].Kind == PdfAnnotationKind.BatesNumber;
+                        int end = first + 1;
+                        while (end < permanent.Length && (permanent[end].Kind == PdfAnnotationKind.BatesNumber) == bates) end++;
                         var overlayBytes = PdfAnnotationEngine.BuildOverlayContentStream(
-                            page.Annotations,
+                            permanent[first..end],
                             fontName,
                             hlGsName,
                             wmGsName,
                             displayFrameCm);
 
                         var contentObjectNumber = allocator.Next();
+                        var mark = bates ? " /PDFStudioMark /Bates" : string.Empty;
                         appended.Add(new AppendedObject(
                             contentObjectNumber,
-                            BuildStreamObject(contentObjectNumber, $"<< /Length {LengthPlaceholder} >>", overlayBytes)));
-                        AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, contentObjectNumber);
+                            BuildStreamObject(contentObjectNumber, $"<< /Length {LengthPlaceholder}{mark} >>", overlayBytes)));
+                        AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, contentObjectNumber, allocator, appended, isolateAppearance: true);
+                        first = end;
                     }
 
-                    if (flattenedFields.Count > 0)
+                    if (flatBytes is not null)
                     {
-                        var flatBytes = AcroFormEngine.BuildFlattenedContentStream(
-                            flattenedFields,
-                            fontName,
-                            displayFrameCm);
                         var flatContentObj = allocator.Next();
                         appended.Add(new AppendedObject(
                             flatContentObj,
                             BuildStreamObject(flatContentObj, $"<< /Length {LengthPlaceholder} >>", flatBytes)));
-                        AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, flatContentObj);
+                        AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, flatContentObj, allocator, appended, isolateAppearance: true);
 
                         foreach (var ff in flattenedFields)
                         {
@@ -372,42 +400,150 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 }
 
                 var pageAnnotNumbers = new List<int>();
-                foreach (var ann in page.Annotations)
+                var (rotation, crop) = ResolvePageRotationAndBox(sourceBytes, objectMap, pageObjectNumber);
+                var frame = ModelMatrix.DisplayToPage(crop, rotation);
+                foreach (var ann in page.Annotations.Where(a => PdfAnnotationEngine.IsInteractiveCommentAnnotation(a.Kind))
+                    .Concat(page.ExistingComments.Where(a => !a.Removed && (a.TextChanged || a.MetadataChanged || a.PopupMoved || a.EditedInk != null))))
                 {
-                    var annDict = PdfAnnotationEngine.BuildAnnotationDictionary(ann);
-                    if (annDict is null)
+                    int? retainedInkAppearance = null;
+                    var annDict = ann.SourceObject > 0
+                        ? PendingDictionary(sourceBytes, objectMap, fonts, ann.SourceObject) ??
+                            throw new InvalidDataException("O comentário original está ausente.")
+                        : PdfAnnotationEngine.BuildAnnotationDictionary(ann, frame)!;
+                    int parent = ann.SourceObject > 0 ? ann.SourceObject : allocator.Next();
+                    if (ann.SourceObject == 0) pageAnnotNumbers.Add(parent);
+                    bool parentModified = ann.SourceObject == 0;
+                    if (ann.PopupMoved && ann.PopupBounds is { } popupBounds)
                     {
-                        continue;
+                        var box = frame.TransformBounds(popupBounds);
+                        string rect = $"[{Num(box.Left)} {Num(box.Bottom)} {Num(box.Right)} {Num(box.Top)}]";
+                        if (ann.PopupObject > 0)
+                        {
+                            var popup = PendingDictionary(sourceBytes, objectMap, fonts, ann.PopupObject)
+                                ?? throw new InvalidDataException("A janela original do comentário está ausente.");
+                            fonts.DictionaryPatches[ann.PopupObject] = SetDictEntryValue(popup, "Rect", rect);
+                        }
+                        else
+                        {
+                            int child = allocator.Next();
+                            string parentRef = PdfDictionaryText.ReferenceWithGeneration(parent, ann.SourceGeneration);
+                            string pageRef = PdfDictionaryText.ReferenceWithGeneration(pageObjectNumber, objectMap[pageObjectNumber].gen);
+                            string open = ann.PopupInitiallyOpen ? "true" : "false";
+                            string popup = $"<< /Type /Annot /Subtype /Popup /Parent {parentRef} /P {pageRef} /Rect {rect} /Open {open} >>";
+                            appended.Add(new AppendedObject(child, BuildDictionaryObject(child, popup)));
+                            pageAnnotNumbers.Add(child);
+                            annDict = SetDictEntryValue(annDict, "Popup", $"{child} 0 R");
+                            parentModified = true;
+                        }
                     }
-
-                    var annObjNum = allocator.Next();
-                    appended.Add(new AppendedObject(annObjNum, BuildDictionaryObject(annObjNum, annDict)));
-                    pageAnnotNumbers.Add(annObjNum);
+                    if (ann.SourceObject > 0)
+                    {
+                        if (!objectMap.TryGetValue(ann.SourceObject, out var entry) || entry.gen != ann.SourceGeneration)
+                            throw new InvalidDataException("A referência do comentário mudou.");
+                        if (ann.Author != ann.OriginalAuthor) { annDict = SetDictEntryValue(annDict, "T", PdfDictionaryText.TextString(ann.Author)); parentModified = true; }
+                        if (ann.Subject != ann.OriginalSubject) { annDict = SetDictEntryValue(annDict, "Subj", PdfDictionaryText.TextString(ann.Subject)); parentModified = true; }
+                        if (ann.TextChanged)
+                        {
+                            annDict = SetDictEntryValue(PdfDictionaryText.RemoveEntry(annDict, "RC"), "Contents", PdfDictionaryText.TextString(ann.Text));
+                            parentModified = true;
+                        }
+                        if (ann.EditedInk != null)
+                        {
+                            parentModified = true;
+                            var b = frame.TransformBounds(ann.Bounds);
+                            if (ann.Kind == PdfAnnotationKind.StickyNote)
+                            {
+                                foreach (var key in new[] { "InkList", "AP", "AS", "BS", "Border", "Rotate" })
+                                    annDict = PdfDictionaryText.RemoveEntry(annDict, key);
+                                annDict = SetDictEntryValue(SetDictEntryValue(annDict,"Subtype","/Text"),"Name","/Comment");
+                                fonts.DictionaryPatches[ann.SourceObject] = SetDictEntryValue(annDict,"Rect",
+                                    $"[{Num(b.Left)} {Num(b.Bottom)} {Num(b.Right)} {Num(b.Top)}]");
+                                continue;
+                            }
+                            retainedInkAppearance = ClipInkAppearance(ann, annDict, b, frame, sourceBytes, objectMap, fonts, allocator, appended);
+                            annDict = SetDictEntryValue(annDict, "Rect", $"[{Num(b.Left)} {Num(b.Bottom)} {Num(b.Right)} {Num(b.Top)}]");
+                            annDict = SetDictEntryValue(annDict, "InkList", PdfAnnotationEngine.InkList(ann, frame));
+                        }
+                        else if (!ann.TextChanged || ann.Kind != PdfAnnotationKind.FreeText)
+                        { if (parentModified) fonts.DictionaryPatches[ann.SourceObject] = annDict; continue; }
+                    }
+                    var rectangle = frame.TransformBounds(ann.Bounds);
+                    var appearanceRotation = ann.SourceObject > 0 ? ann.AppearanceRotation : rotation;
+                    var appearance = ann.Kind == PdfAnnotationKind.FreeText
+                        ? AddWidgetAppearance(new PdfFormField { PageIndex = ann.PageIndex, Name = ann.Id,
+                            Kind = PdfFormFieldKind.TextField, Bounds = rectangle, Value = ann.Text, IsMultiline = true,
+                            TextSize = ann.FontSizePt, TextColor = ann.Color, BorderWidth = 0,
+                            SourceFont = ann.TextFont, TextFont = ann.TextFont?.BaseFont ?? "Helvetica", TextAlignment = ann.Alignment,
+                            BackgroundColor = ann.Background, AppearanceRotation = appearanceRotation },
+                            null, sourceBytes, objectMap, allocator, appended, fonts, false, ann.Opacity)
+                        : retainedInkAppearance ?? AddMarkupAppearance(ann, rectangle, displayFrameCm, fontObjectNumber, allocator, appended);
+                    annDict = SetDictEntryValue(annDict, "AP", $"<< /N {appearance} 0 R >>");
+                    if (ann.Kind == PdfAnnotationKind.FreeText && appearanceRotation != 0)
+                        annDict = SetDictEntryValue(annDict, "Rotate", Num(appearanceRotation));
+                    annDict = SetDictEntryValue(annDict, "P", PdfDictionaryText.ReferenceWithGeneration(pageObjectNumber, objectMap[pageObjectNumber].gen));
+                    if (ann.SourceObject > 0) { fonts.DictionaryPatches[ann.SourceObject] = annDict; continue; }
+                    appended.Add(new AppendedObject(parent, BuildDictionaryObject(parent, annDict)));
                 }
 
                 foreach (var field in modifiedInteractive)
                 {
-                    var (apDict, apBytes) = AcroFormEngine.BuildWidgetAppearanceStream(field);
-                    var apObjNum = allocator.Next();
-                    appended.Add(new AppendedObject(apObjNum, BuildStreamObject(apObjNum, apDict, apBytes)));
+                    if (!field.IsNew && field.ChoiceCopy != field.OriginalChoiceCopy)
+                    {
+                        int owner = field.ParentFieldObjectNumber > 0 ? field.ParentFieldObjectNumber : field.WidgetObjectNumber;
+                        if (updatedChoiceOwners.Add(owner))
+                        {
+                            var dictionary = PendingDictionary(sourceBytes, objectMap, fonts, owner) ??
+                                throw new InvalidDataException("Campo de escolha ausente.");
+                            fonts.DictionaryPatches[owner] = SetChoiceCopy(dictionary, field.ChoiceCopy);
+                        }
+                        if (!field.HasModifiedAnswer) continue;
+                    }
+                    if (!field.IsNew && field.Kind == PdfFormFieldKind.SignatureField && field.SignatureLock != field.OriginalSignatureLock)
+                    {
+                        int owner = field.ParentFieldObjectNumber > 0 ? field.ParentFieldObjectNumber : field.WidgetObjectNumber;
+                        if (updatedLockOwners.Add(owner))
+                        {
+                            var dictionary = PendingDictionary(sourceBytes, objectMap, fonts, owner)
+                                ?? throw new InvalidDataException("Campo de assinatura ausente.");
+                            fonts.DictionaryPatches[owner] = SetSignatureLock(dictionary, field.SignatureLock);
+                        }
+                        if (owner != field.WidgetObjectNumber && PendingDictionary(sourceBytes, objectMap, fonts, field.WidgetObjectNumber) is { } widget &&
+                            PdfDictionaryText.FindTopLevelKey(widget, "Lock") >= 0)
+                            fonts.DictionaryPatches[field.WidgetObjectNumber] = PdfDictionaryText.RemoveEntry(widget, "Lock");
+                        continue;
+                    }
+                    int AddAppearance(bool? state)
+                    {
+                        return AddWidgetAppearance(field, state, sourceBytes, objectMap, allocator, appended, fonts);
+                    }
+                    // Existing button faces may contain the designer's artwork.
+                    var keepAppearance = field.IsToggle && !field.IsNew && field.HasStateAppearances;
+                    var apObjNum = keepAppearance ? 0 : AddAppearance(field.IsToggle ? true : null);
+                    int? offAppearance = !keepAppearance && field.IsToggle ? AddAppearance(false) : null;
 
                     if (field.IsNew)
                     {
                         var widgetObjNum = allocator.Next();
-                        var widgetDict = AcroFormEngine.BuildNewWidgetDictionary(field, pageObjectNumber, apObjNum);
-                        appended.Add(new AppendedObject(widgetObjNum, BuildDictionaryObject(widgetObjNum, widgetDict)));
                         pageAnnotNumbers.Add(widgetObjNum);
-                        newAcroFormFieldObjNumbers.Add(widgetObjNum);
+                        newWidgets.Add((widgetObjNum, field, pageObjectNumber, apObjNum, offAppearance));
                     }
                     else if (objectMap.ContainsKey(field.WidgetObjectNumber))
                     {
                         var wDict = PendingDictionary(sourceBytes, objectMap, fonts, field.WidgetObjectNumber);
                         if (wDict is not null)
                         {
-                            wDict = SetDictEntryValue(wDict, "AP", $"<< /N {PdfDictionaryText.Reference(apObjNum)} >>");
-                            if (field.Kind == PdfFormFieldKind.CheckBox)
+                            if (!keepAppearance)
                             {
-                                var state = field.IsChecked ? "/Yes" : "/Off";
+                                if (field.Barcode is { } type && PdfDictionaryText.FindTopLevelKey(wDict, "PSBarcodeSources") >= 0)
+                                    wDict = SetDictEntryValue(wDict, "PMD", PaperBarcode.Parameters(field, type));
+                                var appearance = offAppearance.HasValue
+                                    ? $"<< /Off {offAppearance} 0 R /{field.OnState} {apObjNum} 0 R >>"
+                                    : PdfDictionaryText.Reference(apObjNum);
+                                wDict = SetDictEntryValue(wDict, "AP", $"<< /N {appearance} >>");
+                            }
+                            if (field.IsToggle)
+                            {
+                                var state = field.IsChecked ? "/" + field.OnState : "/Off";
                                 wDict = SetDictEntryValue(wDict, "AS", state);
                                 if (field.ParentFieldObjectNumber <= 0)
                                 {
@@ -416,9 +552,18 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                             }
                             else if (field.ParentFieldObjectNumber <= 0)
                             {
-                                wDict = SetDictEntryValue(wDict, "V", $"({PdfAnnotationEngine.EscapePdfString(field.Value)})");
+                                wDict = field.IsChoice ? AcroFormEngine.WriteChoiceValue(wDict, field) :
+                                    SetDictEntryValue(wDict, "V", PdfDictionaryText.TextString(field.Value));
+                                if (field.IsRichText && field.RichValue != null)
+                                    wDict = SetDictEntryValue(wDict, "RV", PdfDictionaryText.TextString(field.RichValue));
                             }
 
+                            if (field.ParentFieldObjectNumber > 0)
+                            {
+                                wDict = PdfDictionaryText.RemoveEntry(wDict, "V");
+                                if (field.IsRichText) wDict = PdfDictionaryText.RemoveEntry(wDict, "RV");
+                                if (field.IsChoice) wDict = PdfDictionaryText.RemoveEntry(wDict, "I");
+                            }
                             fonts.DictionaryPatches[field.WidgetObjectNumber] = wDict;
                         }
 
@@ -427,10 +572,14 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                             var pDict = PendingDictionary(sourceBytes, objectMap, fonts, field.ParentFieldObjectNumber);
                             if (pDict is not null)
                             {
-                                var vTok = field.Kind == PdfFormFieldKind.CheckBox
-                                    ? (field.IsChecked ? "/Yes" : "/Off")
-                                    : $"({PdfAnnotationEngine.EscapePdfString(field.Value)})";
-                                fonts.DictionaryPatches[field.ParentFieldObjectNumber] = SetDictEntryValue(pDict, "V", vTok);
+                                var vTok = field.IsToggle
+                                    ? "/" + field.Value
+                                    : PdfDictionaryText.TextString(field.Value);
+                                fonts.DictionaryPatches[field.ParentFieldObjectNumber] = field.IsChoice ?
+                                    AcroFormEngine.WriteChoiceValue(pDict, field) : SetDictEntryValue(pDict, "V", vTok);
+                                if (field.IsRichText && field.RichValue != null)
+                                    fonts.DictionaryPatches[field.ParentFieldObjectNumber] = SetDictEntryValue(
+                                        fonts.DictionaryPatches[field.ParentFieldObjectNumber], "RV", PdfDictionaryText.TextString(field.RichValue));
                             }
                         }
                     }
@@ -441,27 +590,51 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     AddAnnotReferences(sourceBytes, objectMap, fonts, pageObjectNumber, pageAnnotNumbers);
                 }
 
-                if (flattenedFields.Any(f => f.WidgetObjectNumber > 0))
+                var removed = flattenedFields.Where(f => f.WidgetObjectNumber > 0).Select(f => f.WidgetObjectNumber).ToHashSet();
+                foreach (var comment in page.ExistingComments.Where(a => a.Removed))
                 {
-                    RemoveAnnotReferences(
-                        sourceBytes,
-                        objectMap,
-                        fonts,
-                        pageObjectNumber,
-                        flattenedFields.Where(f => f.WidgetObjectNumber > 0).Select(f => f.WidgetObjectNumber).ToHashSet());
+                    if (!objectMap.TryGetValue(comment.SourceObject, out var entry) || entry.gen != comment.SourceGeneration)
+                        throw new InvalidDataException("A referência do comentário mudou desde a abertura do PDF.");
+                    removed.Add(comment.SourceObject);
+                    if (comment.PopupObject > 0) removed.Add(comment.PopupObject);
                 }
+                if (removed.Count > 0) RemoveAnnotReferences(sourceBytes, objectMap, fonts, pageObjectNumber, removed);
             }
         }
 
-        if (newAcroFormFieldObjNumbers.Count > 0 || flattenedWidgetObjNumbers.Count > 0)
+        foreach (var font in fonts.ByKey.Values)
         {
-            PatchCatalogAcroForm(
+            appended.Add(new(font.FontFileObjectNumber, BuildFontFileObject(font.FontFileObjectNumber, font.Font.FontFile)));
+            appended.Add(new(font.DescriptorObjectNumber, BuildDictionaryObject(font.DescriptorObjectNumber,
+                font.Font.BuildDescriptorDictionary(font.FontFileObjectNumber))));
+            AddUnicodeFontObjects(font, appended);
+        }
+
+        if (newWidgets.Count > 0 || flattenedWidgetObjNumbers.Count > 0)
+        {
+            var formFont = -1;
+            if (newWidgets.Count > 0)
+            {
+                formFont = allocator.Next();
+                appended.Add(new(formFont, BuildDictionaryObject(formFont,
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")));
+            }
+            var defaultFont = PatchCatalogAcroForm(
                 sourceBytes,
                 objectMap,
                 fonts,
-                newAcroFormFieldObjNumbers,
+                newWidgets.Select(w => w.Number).ToArray(),
                 flattenedWidgetObjNumbers,
-                helvFontObjForAcroForm);
+                formFont, newWidgets.Any(w => w.Field.Barcode.HasValue),
+                newWidgets.Where(w => w.Field.BarcodeSources.Count > 0).Select(w => w.Number).ToArray());
+            foreach (var w in newWidgets)
+            {
+                var dictionary = AcroFormEngine.BuildNewWidgetDictionary(w.Field, w.Page, w.Appearance, w.Off,
+                    defaultFont, objectMap[w.Page].gen);
+                if (w.Field.SignatureLock != null) dictionary = SetSignatureLock(dictionary, w.Field.SignatureLock);
+                if (w.Field.ChoiceCopy != null) dictionary = SetChoiceCopy(dictionary, w.Field.ChoiceCopy);
+                appended.Add(new(w.Number, BuildDictionaryObject(w.Number, dictionary)));
+            }
         }
 
         if (writeOutlines)
@@ -471,7 +644,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             var (outlinesRootObj, outlineObjects) = PdfOutlineEngine.BuildOutlines(
                 bookmarks ?? [],
                 tree.PageOrder,
-                allocator.Next);
+                allocator.Next,
+                number => objectMap.TryGetValue(number, out var reference) ? reference.gen : null);
 
             foreach (var obj in outlineObjects)
             {
@@ -510,21 +684,11 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             appended.Add(new AppendedObject(patch.Key, BuildDictionaryObject(patch.Key, patch.Value)));
         }
 
-        var output = BuildOutput(sourceBytes, objectMap, appended, lastXrefOffset);
-        var tmpPath = outputPath + ".tmp";
-        File.WriteAllBytes(tmpPath, output);
-        if (File.Exists(outputPath))
-        {
-            SubstituirComReretentativa(tmpPath, outputPath);
-        }
-        else
-        {
-            File.Move(tmpPath, outputPath);
-        }
+        PublishOutput(outputPath, sourceBytes, objectMap, appended, lastXrefOffset);
     }
 
     private static void AddAnnotReferences(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet fonts,
         int pageObjectNumber,
@@ -606,7 +770,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     }
 
     private static void RemoveAnnotReferences(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet fonts,
         int pageObjectNumber,
@@ -615,55 +779,27 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         var dict = PendingDictionary(sourceBytes, objectMap, fonts, pageObjectNumber);
         if (dict is null) return;
 
-        var at = PdfDictionaryText.FindTopLevelKey(dict, "Annots");
-        if (at < 0) return;
-
-        var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
-        var valueEnd = PdfDictionaryText.SkipValue(dict, valueAt);
-        var existing = dict[valueAt..valueEnd].Trim();
-
-        string arrayText = existing;
-        if (!existing.StartsWith('['))
-        {
-            var indirect = PdfDictionaryText.ReadReference(dict, valueAt);
-            if (indirect.objNum > 0 && objectMap.TryGetValue(indirect.objNum, out var entry))
-            {
-                var raw = Encoding.Latin1.GetString(ReadObjectBytes(sourceBytes, entry.offset));
-                var lb = raw.IndexOf('[');
-                var rb = raw.LastIndexOf(']');
-                if (lb >= 0 && rb > lb)
-                {
-                    arrayText = raw[lb..(rb + 1)];
-                }
-            }
-        }
-
-        var refs = System.Text.RegularExpressions.Regex.Matches(arrayText, @"(\d+)\s+\d+\s+R")
-            .Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
-            .Where(n => !objNumsToRemove.Contains(n))
-            .Select(n => PdfDictionaryText.Reference(n))
-            .ToList();
-
-        var updated = ReplaceRange(dict, valueAt, valueEnd, "[" + string.Join(' ', refs) + "]");
-        fonts.DictionaryPatches[pageObjectNumber] = updated;
+        if (PdfDictionaryText.FindTopLevelKey(dict, "Annots") < 0) return;
+        var entries = RemainingArrayEntries(sourceBytes, objectMap, dict, "Annots", objNumsToRemove);
+        fonts.DictionaryPatches[pageObjectNumber] = SetDictEntryValue(dict, "Annots", "[" + string.Join(' ', entries) + "]");
     }
 
-    private static void PatchCatalogAcroForm(
-        byte[] sourceBytes,
+    private static string PatchCatalogAcroForm(
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet fonts,
         IReadOnlyList<int> newFieldObjNumbers,
         HashSet<int> flattenedObjNumbers,
-        int helvFontObjNumber)
+        int helvFontObjNumber, bool addBarcode, IReadOnlyList<int> calculated)
     {
         var (rootObjNum, _) = ReadRootAndInfo(sourceBytes);
         if (rootObjNum <= 0 || !objectMap.ContainsKey(rootObjNum))
         {
-            return;
+            throw new InvalidDataException("Catálogo de formulário ausente.");
         }
 
         var catalogDict = PendingDictionary(sourceBytes, objectMap, fonts, rootObjNum);
-        if (catalogDict is null) return;
+        if (catalogDict is null) throw new InvalidDataException("Catálogo de formulário ilegível.");
 
         var afAt = PdfDictionaryText.FindTopLevelKey(catalogDict, "AcroForm");
         var acroDict = "<< >>";
@@ -687,39 +823,66 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             }
         }
 
-        var currentRefs = new List<int>();
-        var fieldsAt = PdfDictionaryText.FindTopLevelKey(acroDict, "Fields");
-        if (fieldsAt >= 0)
+        var removed = new HashSet<int>(flattenedObjNumbers);
+        var ancestors = new Queue<int>(flattenedObjNumbers);
+        while (ancestors.TryDequeue(out var child))
         {
-            var fValAt = PdfDictionaryText.SkipWhitespace(acroDict, fieldsAt);
-            var fValEnd = PdfDictionaryText.SkipValue(acroDict, fValAt);
-            var fText = acroDict[fValAt..fValEnd];
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(fText, @"(\d+)\s+\d+\s+R"))
-            {
-                var n = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                if (!flattenedObjNumbers.Contains(n))
-                {
-                    currentRefs.Add(n);
-                }
-            }
+            var childDict = PendingDictionary(sourceBytes, objectMap, fonts, child);
+            if (childDict is null) continue;
+            var parentAt = PdfDictionaryText.FindTopLevelKey(childDict, "Parent");
+            if (parentAt < 0) continue;
+            var (parent, _) = PdfDictionaryText.ReadReference(childDict, parentAt);
+            if (!objectMap.ContainsKey(parent) || removed.Contains(parent)) continue;
+            var parentDict = PendingDictionary(sourceBytes, objectMap, fonts, parent);
+            if (parentDict is null || PdfDictionaryText.FindTopLevelKey(parentDict, "Kids") < 0) continue;
+            var children = RemainingEntries(parentDict, "Kids");
+            if (children.Count == 0 && removed.Add(parent)) ancestors.Enqueue(parent);
+            else fonts.DictionaryPatches[parent] = SetDictEntryValue(parentDict, "Kids", "[" + string.Join(' ', children) + "]");
         }
 
-        foreach (var n in newFieldObjNumbers)
+        var rootFields = RemainingEntries(acroDict, "Fields");
+        rootFields.AddRange(newFieldObjNumbers.Select(PdfDictionaryText.Reference));
+        acroDict = SetDictEntryValue(acroDict, "Fields", "[" + string.Join(' ', rootFields) + "]");
+        if (calculated.Count > 0 || removed.Count > 0 && PdfDictionaryText.FindTopLevelKey(acroDict, "CO") >= 0)
         {
-            if (!currentRefs.Contains(n))
-            {
-                currentRefs.Add(n);
-            }
+            var order = RemainingEntries(acroDict, "CO");
+            order.AddRange(calculated.Select(PdfDictionaryText.Reference));
+            acroDict = SetDictEntryValue(acroDict, "CO", "[" + string.Join(' ', order) + "]");
         }
-
-        acroDict = SetDictEntryValue(
-            acroDict,
-            "Fields",
-            "[" + string.Join(' ', currentRefs.Select(n => PdfDictionaryText.Reference(n))) + "]");
-        acroDict = SetDictEntryValue(acroDict, "NeedAppearances", "true");
-        if (helvFontObjNumber > 0 && PdfDictionaryText.FindTopLevelKey(acroDict, "DR") < 0)
+        if (addBarcode)
         {
-            acroDict = SetDictEntryValue(acroDict, "DR", $"<< /Font << /Helv {PdfDictionaryText.Reference(helvFontObjNumber)} >> >>");
+            string Dict(string parent, string key) => PdfDictionaryText.FindTopLevelKey(parent, key) < 0 ? "<< >>" :
+                SubDictionary(parent, key, n => PendingDictionary(sourceBytes, objectMap, fonts, n) ?? throw new InvalidDataException("Extensão do PDF ilegível."));
+            static string Token(string dict, string key)
+            {
+                int pos = PdfDictionaryText.FindTopLevelKey(dict, key);
+                if (pos < 0) return "";
+                pos = PdfDictionaryText.SkipWhitespace(dict, pos);
+                return dict[pos..PdfDictionaryText.SkipValue(dict, pos)];
+            }
+            var extensions = Dict(catalogDict, "Extensions");
+            var adobe = Dict(extensions, "ADBE");
+            if (!int.TryParse(Token(adobe, "ExtensionLevel"), out int level) || level < 3)
+                extensions = SetDictEntryValue(extensions, "ADBE", SetDictEntryValue(SetDictEntryValue(adobe, "BaseVersion", "/1.7"), "ExtensionLevel", "3"));
+            catalogDict = SetDictEntryValue(catalogDict, "Extensions", extensions);
+            var header = Encoding.ASCII.GetString(sourceBytes.Read(0, Math.Min(sourceBytes.Length, 8)));
+            if ((!header.StartsWith("%PDF-", StringComparison.Ordinal) || !Version.TryParse(header[5..], out var headerVersion) || headerVersion < new Version(1, 7)) &&
+                (!Version.TryParse(Token(catalogDict, "Version").TrimStart('/'), out var version) || version < new Version(1, 7)))
+                catalogDict = SetDictEntryValue(catalogDict, "Version", "/1.7");
+            fonts.DictionaryPatches[rootObjNum] = catalogDict;
+        }
+        var defaultFont = "Helv";
+        if (helvFontObjNumber > 0 && newFieldObjNumbers.Count > 0)
+        {
+            string Resource(string parent, string key) => PdfDictionaryText.FindTopLevelKey(parent, key) < 0 ? "<< >>" :
+                SubDictionary(parent, key, n => PendingDictionary(sourceBytes, objectMap, fonts, n) ??
+                    throw new InvalidDataException($"Recurso de formulário /{key} ausente."));
+            var defaults = Resource(acroDict, "DR");
+            var fontDict = Resource(defaults, "Font");
+            if (PdfDictionaryText.FindTopLevelKey(fontDict, defaultFont) >= 0)
+                defaultFont = PdfDictionaryText.PickFreeName(fontDict, "PSFormFont");
+            fontDict = SetDictEntryValue(fontDict, defaultFont, PdfDictionaryText.Reference(helvFontObjNumber));
+            acroDict = SetDictEntryValue(acroDict, "DR", SetDictEntryValue(defaults, "Font", fontDict));
         }
 
         if (acroObjNum > 0)
@@ -730,6 +893,38 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         {
             fonts.DictionaryPatches[rootObjNum] = SetDictEntryValue(catalogDict, "AcroForm", acroDict);
         }
+
+        return defaultFont;
+
+        List<string> RemainingEntries(string dictionary, string key) => RemainingArrayEntries(sourceBytes, objectMap, dictionary, key, removed);
+    }
+
+    private static List<string> RemainingArrayEntries(PatchSource sourceBytes, IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        string dictionary, string key, HashSet<int> removed)
+    {
+        var keyEnd = PdfDictionaryText.FindTopLevelKey(dictionary, key);
+        if (keyEnd < 0) return [];
+        var at = PdfDictionaryText.SkipWhitespace(dictionary, keyEnd);
+        var text = dictionary;
+        if (at >= text.Length || text[at] != '[')
+        {
+            var (number, _) = PdfDictionaryText.ReadReference(text, at);
+            if (!objectMap.TryGetValue(number, out var target)) throw new InvalidDataException($"Array /{key} ausente.");
+            text = Encoding.Latin1.GetString(ReadObjectBytes(sourceBytes, target.offset));
+            at = text.IndexOf('[');
+            if (at < 0) throw new InvalidDataException($"Array /{key} inválido.");
+        }
+        var result = new List<string>();
+        for (at = PdfDictionaryText.SkipWhitespace(text, at + 1); at < text.Length && text[at] != ']';)
+        {
+            var end = PdfDictionaryText.SkipValue(text, at);
+            if (end <= at) throw new InvalidDataException($"Entrada inválida em /{key}.");
+            var token = text[at..end];
+            if (!token.EndsWith('R') || !removed.Contains(PdfDictionaryText.ReadReference(token, 0).objNum))
+                result.Add(token);
+            at = PdfDictionaryText.SkipWhitespace(text, end);
+        }
+        return result;
     }
 
     // ================================================= S19: camada pesquisavel ==
@@ -772,7 +967,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     public void ApplySearchableLayer(
         string sourcePath,
         string outputPath,
-        IReadOnlyList<SearchablePageText> pages)
+        IReadOnlyList<SearchablePageText> pages,
+        bool permitirPerdaDeAssinatura = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -786,75 +982,11 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 nameof(pages));
         }
 
-        var sourceBytes = File.ReadAllBytes(sourcePath);
-        var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
-        RejectUnsupportedFeatures(sourceBytes);
-
-        var objectMap = BuildObjectMap(sourceBytes, lastXrefOffset);
-        if (objectMap.Count == 0)
+        var patches = comTexto.Select(page => new ScannedEditPatch(page.PageIndex, [], page.Lines)
         {
-            throw new InvalidDataException("Nao foi possivel construir o mapa de objetos do PDF.");
-        }
-
-        var allocator = new ObjectNumberAllocator(objectMap.Keys.Max());
-        var fonts = new FontPlanSet();
-        var appended = new List<AppendedObject>();
-
-        // Uma fonte para o documento inteiro.
-        var fontObjectNumber = allocator.Next();
-
-        foreach (var pagina in comTexto)
-        {
-            var pageObjectNumber = ResolvePageObjectNumber(sourceBytes, objectMap, pagina.PageIndex);
-
-            var owner = LocateOwnerResources(sourceBytes, objectMap, fonts, pageObjectNumber, pageObjectNumber);
-            string? nome = null;
-            var resourcesDict = InsertNamedResourceEntries(
-                sourceBytes,
-                objectMap,
-                fonts,
-                owner.ResourcesDict,
-                subKey: "Font",
-                prefix: "PSF",
-                [fontObjectNumber],
-                (_, escolhido) => nome = escolhido);
-            WriteOwnerResources(fonts, owner, pageObjectNumber, resourcesDict);
-
-            if (string.IsNullOrEmpty(nome))
-            {
-                throw new InvalidDataException(
-                    $"Nao foi possivel escolher nome de recurso para a fonte na pagina {pagina.PageIndex}.");
-            }
-
-            var conteudo = SearchableTextLayerBuilder.BuildContentStream(pagina.Lines, nome);
-            var contentObjectNumber = allocator.Next();
-            appended.Add(new AppendedObject(
-                contentObjectNumber,
-                BuildStreamObject(contentObjectNumber, $"<< /Length {LengthPlaceholder} >>", conteudo)));
-
-            AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, contentObjectNumber);
-        }
-
-        appended.Add(new AppendedObject(
-            fontObjectNumber, BuildDictionaryObject(fontObjectNumber, SearchableFontDictionary)));
-
-        foreach (var patch in fonts.DictionaryPatches)
-        {
-            appended.Add(new AppendedObject(patch.Key, BuildDictionaryObject(patch.Key, patch.Value)));
-        }
-
-        var output = BuildOutput(sourceBytes, objectMap, appended, lastXrefOffset);
-
-        var tmpPath = outputPath + ".tmp";
-        File.WriteAllBytes(tmpPath, output);
-        if (File.Exists(outputPath))
-        {
-            SubstituirComReretentativa(tmpPath, outputPath);
-        }
-        else
-        {
-            File.Move(tmpPath, outputPath);
-        }
+            DisplayToPage = page.DisplayToPage
+        }).ToArray();
+        ApplyScannedEdit(sourcePath, outputPath, patches, permitirPerdaDeAssinatura);
     }
 
     // ===================================================================
@@ -943,7 +1075,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 "Nenhuma regiao editada; nao ha o que gravar.", nameof(patches));
         }
 
-        var sourceBytes = File.ReadAllBytes(sourcePath);
+        using var sourceBytes = new PatchSource(sourcePath);
         var lastXrefOffset = FindLastTrailerOffset(sourceBytes);
         RejectUnsupportedFeatures(sourceBytes, permitirPerdaDeAssinatura);
 
@@ -953,7 +1085,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             throw new InvalidDataException("Nao foi possivel construir o mapa de objetos do PDF.");
         }
 
-        var allocator = new ObjectNumberAllocator(objectMap.Keys.Max());
+        var allocator = new ObjectNumberAllocator(sourceBytes.HighestObject);
         var fonts = new FontPlanSet();
         var appended = new List<AppendedObject>();
 
@@ -964,19 +1096,25 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             .Select(g => new
             {
                 PageIndex = g.Key,
-                Images = g.SelectMany(p => p.Images).ToArray(),
-                Layer = g.Select(p => p.Layer).LastOrDefault(l => l is { Count: > 0 }),
+                Images = g.SelectMany(p => p.Images.Select(image => (Replacement: image, Patch: p))).ToArray(),
+                LayerPatch = g.LastOrDefault(p => p.Layer != null),
             })
             .ToArray();
 
-        var temCamada = porPagina.Any(p => p.Layer is not null);
+        var temCamada = porPagina.Any(p => p.LayerPatch?.Layer is { Count: > 0 });
         var fontObjectNumber = temCamada ? allocator.Next() : 0;
+        var searchCodes = temCamada ? AddSearchFont(fontObjectNumber, porPagina.SelectMany(p => p.LayerPatch?.Layer ?? []), allocator, appended) : null;
 
         foreach (var pagina in porPagina)
         {
-            foreach (var troca in pagina.Images)
+            var pageObjectNumber = ResolvePageObjectNumber(sourceBytes, objectMap, pagina.PageIndex);
+            var pageDict = PendingDictionary(sourceBytes, objectMap, fonts, pageObjectNumber)
+                ?? throw new InvalidDataException($"Página {pagina.PageIndex + 1} ausente.");
+            var contents = GetPageContentReferences(sourceBytes, objectMap, pageDict);
+            var privateCalls = new Dictionary<int, List<OperatorReplacement>>();
+            foreach (var (troca, patch) in pagina.Images)
             {
-                RequireReplaceable(troca.Image, patches);
+                RequireReplaceable(troca.Image, patch);
 
                 if (!troca.Stream.CanApply)
                 {
@@ -984,19 +1122,58 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                         $"Nao foi possivel converter a imagem nova da regiao: {troca.Stream.Warning}");
                 }
 
-                appended.Add(BuildImageReplacement(troca.Image, troca.Stream, sourceBytes, objectMap));
+                if (patch.IsolateImage && patch.SharedReferenceCount > 1)
+                {
+                    var copy = allocator.Next();
+                    var call = PreparePrivateScanImage(sourceBytes, objectMap, fonts, pageObjectNumber, troca.Image, copy);
+                    var index = ParseContentIndex(troca.Image.SourceStreamId);
+                    if ((uint)index >= (uint)contents.Count) throw new InvalidDataException("Stream da imagem ausente.");
+                    if (!privateCalls.TryGetValue(index, out var replacements)) privateCalls[index] = replacements = [];
+                    replacements.Add(call);
+                    appended.Add(BuildImageReplacement(troca.Image, troca.Stream, sourceBytes, objectMap, allocator, appended, copy));
+                }
+                else appended.Add(BuildImageReplacement(troca.Image, troca.Stream, sourceBytes, objectMap, allocator, appended));
             }
 
-            if (pagina.Layer is not { Count: > 0 } linhas)
+            foreach (var (index, calls) in privateCalls)
             {
+                var original = contents[index].objNum;
+                var decoded = ReadDecodedStream(sourceBytes, original, objectMap[original]);
+                var dictionary = sourceBytes.ReadDictionary(objectMap[original].offset)!;
+                var clone = allocator.Next();
+                dictionary = PdfDictionaryText.RemoveEntry(PdfDictionaryText.RemoveEntry(dictionary, "Filter"), "DecodeParms");
+                dictionary = SetDictEntryValue(dictionary, "Length", LengthPlaceholder);
+                var content = ApplyReplacements(decoded, calls);
+                if (pagina.LayerPatch != null && SearchableTextLayerBuilder.HasLayerMarker(content))
+                    content = RemoveScannedLinesFromMixedContent(content) ?? content;
+                appended.Add(new AppendedObject(clone, BuildStreamObject(clone, dictionary, content)));
+                contents[index] = (clone, 0);
+            }
+            var linhas = pagina.LayerPatch?.Layer;
+            bool replacedLayers = false;
+            if (linhas != null)
+                for (int i = contents.Count - 1; i >= 0; i--)
+                {
+                    int number = contents[i].objNum;
+                    var content = ReadOwnedOcrContent(sourceBytes, objectMap, number);
+                    if (content == null) continue;
+                    if (SearchableTextLayerBuilder.IsOcrLayer(content)) contents.RemoveAt(i);
+                    else if (RemoveScannedLinesFromMixedContent(content) is { } mixed)
+                    {
+                        var clone = allocator.Next();
+                        var dictionary = sourceBytes.ReadDictionary(objectMap[number].offset)!;
+                        dictionary = PdfDictionaryText.RemoveEntry(PdfDictionaryText.RemoveEntry(dictionary, "Filter"), "DecodeParms");
+                        dictionary = SetDictEntryValue(dictionary, "Length", LengthPlaceholder);
+                        appended.Add(new(clone, BuildStreamObject(clone, dictionary, mixed)));
+                        contents[i] = (clone, 0);
+                    }
+                    else continue;
+                    replacedLayers = true;
+                }
+            if (linhas is not { Count: > 0 })
+            {
+                if (privateCalls.Count > 0 || replacedLayers) SetContentReferences(sourceBytes, objectMap, fonts, pageObjectNumber, contents);
                 continue;
-            }
-
-            var pageObjectNumber = ResolvePageObjectNumber(sourceBytes, objectMap, pagina.PageIndex);
-            if (pageObjectNumber <= 0)
-            {
-                throw new InvalidDataException(
-                    $"Nao foi possivel localizar a pagina {pagina.PageIndex} no arquivo.");
             }
 
             var owner = LocateOwnerResources(sourceBytes, objectMap, fonts, pageObjectNumber, pageObjectNumber);
@@ -1018,7 +1195,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     $"Nao foi possivel escolher nome de recurso para a fonte da pagina {pagina.PageIndex}.");
             }
 
-            var conteudo = SearchableTextLayerBuilder.BuildContentStream(linhas, nome);
+            var conteudo = SearchableTextLayerBuilder.BuildContentStream(linhas, nome, searchCodes, pagina.LayerPatch!.DisplayToPage);
             var contentObjectNumber = allocator.Next();
             appended.Add(new AppendedObject(
                 contentObjectNumber,
@@ -1027,18 +1204,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             // A ordem importa: /Resources primeiro, /Contents depois. Os dois
             // passam por PendingDictionary, que le o remendo ja agendado — trocar
             // a ordem faria o segundo escrever por cima do primeiro.
-            var manter = ContentObjectNumbers(sourceBytes, objectMap, pageObjectNumber)
-                .Where(numero => !IsOcrLayerObject(sourceBytes, objectMap, numero))
-                .Append(contentObjectNumber)
-                .ToArray();
-
-            SetContentReferences(sourceBytes, objectMap, fonts, pageObjectNumber, manter);
-        }
-
-        if (temCamada)
-        {
-            appended.Add(new AppendedObject(
-                fontObjectNumber, BuildDictionaryObject(fontObjectNumber, SearchableFontDictionary)));
+            contents.Add((contentObjectNumber, 0));
+            SetContentReferences(sourceBytes, objectMap, fonts, pageObjectNumber, contents);
         }
 
         foreach (var patch in fonts.DictionaryPatches)
@@ -1046,18 +1213,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             appended.Add(new AppendedObject(patch.Key, BuildDictionaryObject(patch.Key, patch.Value)));
         }
 
-        var output = BuildOutput(sourceBytes, objectMap, appended, lastXrefOffset);
-
-        var tmpPath = outputPath + ".tmp";
-        File.WriteAllBytes(tmpPath, output);
-        if (File.Exists(outputPath))
-        {
-            SubstituirComReretentativa(tmpPath, outputPath);
-        }
-        else
-        {
-            File.Move(tmpPath, outputPath);
-        }
+        PublishOutput(outputPath, sourceBytes, objectMap, appended, lastXrefOffset);
     }
 
     /// <summary>
@@ -1070,7 +1226,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// A contagem vem do modelo (<c>EditPlanBuilder.SharedReferenceCount</c>), que
     /// já a usa para a troca de imagem da S14b — a mesma verdade, um lugar só.
     /// </remarks>
-    private static void RequireReplaceable(ImageObject image, IReadOnlyList<ScannedEditPatch> patches)
+    private static void RequireReplaceable(ImageObject image, ScannedEditPatch patch)
     {
         if (!image.CanReplaceInPlace)
         {
@@ -1083,14 +1239,9 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             throw new NotSupportedException($"Nao da para gravar a regiao editada: {porque}");
         }
 
-        var compartilhada = patches
-            .SelectMany(p => p.Images)
-            .Any(p => ReferenceEquals(p.Image, image) || p.Image.Id == image.Id)
-            && patches.Any(p => p.SharedReferenceCount > 1 && !p.AllowShared);
-
-        if (compartilhada)
+        if (patch.SharedReferenceCount > 1 && !patch.AllowShared && !patch.IsolateImage)
         {
-            var quantas = patches.Where(p => p.SharedReferenceCount > 1).Max(p => p.SharedReferenceCount);
+            var quantas = patch.SharedReferenceCount;
             throw new NotSupportedException(
                 $"A imagem {image.Id} e desenhada {quantas} vezes no documento (pagina duplicada): " +
                 "gravar a regiao aqui mudaria tambem a outra pagina. Confirme para prosseguir.");
@@ -1101,18 +1252,49 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// Redefine o XObject de uma imagem com os bytes novos.
     /// </summary>
     /// <remarks>
-    /// Faz o mesmo que <see cref="BuildImageReplacements"/> faz para um plano da
+    /// Prepara a substituição do XObject usada pelo plano da
     /// S14b. É separado porque aquele caminho percorre uma lista de
     /// <see cref="TextEditPlan"/> e este recebe a imagem e o stream já resolvidos —
     /// montar um <see cref="TextEditPlan"/> de mentira só para reusar o laço
     /// exigiria preencher onze campos que esta sessão não tem, e um plano falso é
     /// pior que quatro linhas de código a mais.
     /// </remarks>
+    private static OperatorReplacement PreparePrivateScanImage(PatchSource bytes, IReadOnlyDictionary<int, (long offset, int gen)> map,
+        FontPlanSet fonts, int page, ImageObject image, int copy)
+    {
+        var reader = new SourceObjectReader(bytes, map, fonts.DictionaryPatches);
+        var owner = LocateOwnerResources(bytes, map, fonts, page, page);
+        var images = SubDictionary(owner.ResourcesDict, "XObject",
+            n => reader.DictionaryOf(n) ?? throw new InvalidDataException("Dicionário de imagens ausente."));
+        var original = image.ResourceName;
+        if (original is null || ResolveXObjectNumber(bytes, map, page, original) != ResolveImageObjectNumber(bytes, map, image))
+            throw new InvalidDataException("A imagem selecionada não corresponde ao recurso original.");
+        var streamIndex = ParseContentIndex(image.SourceStreamId);
+        var refs = GetPageContentReferences(bytes, map, owner.OwnerDict);
+        var stream = (uint)streamIndex < (uint)refs.Count ? refs[streamIndex].objNum : -1;
+        if (!map.TryGetValue(stream, out var entry)) throw new InvalidDataException("Stream da imagem ausente.");
+        var decoded = ReadDecodedStream(bytes, stream, entry);
+        var range = image.Range;
+        if (!range.IsValid || range.End > decoded.Length) throw new InvalidDataException("Posição da imagem inválida.");
+        var source = Encoding.Latin1.GetString(decoded, (int)range.Start, (int)range.Length);
+        int start = PdfDictionaryText.SkipWhitespace(source, 0);
+        int end = PdfDictionaryText.SkipValue(source, start);
+        int op = PdfDictionaryText.SkipWhitespace(source, end);
+        if (start >= source.Length || source[start] != '/' || !PdfDictionaryText.NameEquals(source.AsSpan(start + 1, end - start - 1), original) ||
+            !source.AsSpan(op).StartsWith("Do") || PdfDictionaryText.SkipWhitespace(source, op + 2) != source.Length)
+            throw new InvalidDataException("A posição de desenho da imagem mudou.");
+        var name = PdfDictionaryText.PickFreeName(images, "PSImg");
+        var local = SetDictEntryValue(images, name, PdfDictionaryText.Reference(copy));
+        fonts.DictionaryPatches[page] = SetDictEntryValue(owner.OwnerDict, "Resources", SetDictEntryValue(owner.ResourcesDict, "XObject", local));
+        return new OperatorReplacement(range.Start, range.End, Encoding.ASCII.GetBytes("/" + name + " Do\n"));
+    }
+
     private static AppendedObject BuildImageReplacement(
         ImageObject image,
         ImageXObjectStream stream,
-        byte[] sourceBytes,
-        IReadOnlyDictionary<int, (long offset, int gen)> objectMap)
+        PatchSource sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap, ObjectNumberAllocator allocator,
+        List<AppendedObject> appended, int? newObjectNumber = null)
     {
         var objectNumber = ResolveImageObjectNumber(sourceBytes, objectMap, image);
         if (objectNumber <= 0 || !objectMap.TryGetValue(objectNumber, out var entry))
@@ -1121,50 +1303,66 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 $"O XObject da imagem {image.Id} (objeto {objectNumber}) nao esta no xref.");
         }
 
-        var oldDictionary = ExtractDictionary(ReadObjectBytes(sourceBytes, entry.offset))
+        var oldDictionary = sourceBytes.ReadDictionary(entry.offset)
             ?? throw new InvalidDataException($"O XObject {objectNumber} nao tem dicionario.");
 
         var dictionary = ReplaceImageDictionary(oldDictionary, stream);
 
-        return new AppendedObject(objectNumber, BuildStreamObject(objectNumber, dictionary, stream.Data));
+        var target = newObjectNumber ?? objectNumber;
+        return ImageDefinition(target, dictionary, stream, allocator, appended);
     }
 
     /// <summary>
-    /// Verdadeiro quando o objeto é uma camada pesquisável nossa.
+    /// Conteúdo de um stream que começa com a marca de OCR do editor.
     /// </summary>
     /// <remarks>
-    /// <b>A checagem do filtro vem antes da decodificação, e não é otimização.</b>
-    /// A camada que nós escrevemos é <b>sem filtro</b>; um content stream original
-    /// pode estar em <c>LZWDecode</c> ou <c>CCITTFaxDecode</c>, que
-    /// <c>ReadDecodedStream</c> não decodifica e <b>lança</b> ao encontrar. Sem
-    /// esta linha, salvar uma edição numa página cujo conteúdo original usa um
-    /// filtro desses falharia com uma exceção sobre um stream que não tem nada a
-    /// ver com a edição.
+    /// Um otimizador pode comprimir uma camada gravada pelo editor. O filtro é
+    /// decodificado antes de conferir a marca. Conteúdo ilegível permanece na página.
     /// </remarks>
-    private static bool IsOcrLayerObject(
-        byte[] sourceBytes,
+    private static byte[]? ReadOwnedOcrContent(
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int objectNumber)
     {
         if (!objectMap.TryGetValue(objectNumber, out var entry))
         {
-            return false;
+            return null;
         }
 
-        var bytes = ReadObjectBytes(sourceBytes, entry.offset);
-        var streamAt = FindToken(bytes, "stream");
-        if (streamAt < 0)
+        try
         {
-            return false;
+            var dictionary = sourceBytes.ReadDictionary(entry.offset, out long end);
+            if (dictionary == null) return null;
+            int filterAt = PdfDictionaryText.FindTopLevelKey(dictionary, "Filter");
+            string? filter = null;
+            if (filterAt >= 0)
+            {
+                int start = PdfDictionaryText.SkipWhitespace(dictionary, filterAt);
+                filter = dictionary[start..PdfDictionaryText.SkipValue(dictionary, start)].Trim('[', ']', ' ');
+            }
+            // Read only a prefix of ordinary page content, which can be many megabytes.
+            if (filter == null || (filter is "/Fl" or "/FlateDecode" && PdfDictionaryText.FindTopLevelKey(dictionary, "DecodeParms") < 0))
+            {
+                long token = sourceBytes.SkipTrivia(end);
+                if (token + 7 >= sourceBytes.Length || !sourceBytes.Read(token, 6).AsSpan().SequenceEqual("stream"u8)) return null;
+                long data = token + 6;
+                if (sourceBytes.ByteAt(data) == '\r') data++;
+                if (sourceBytes.ByteAt(data) == '\n') data++;
+                sourceBytes.Stream.Position = data;
+                using var inflated = filter == null ? null : new ZLibStream(sourceBytes.Stream, CompressionMode.Decompress, leaveOpen: true);
+                Stream input = (Stream?)inflated ?? sourceBytes.Stream;
+                Span<byte> head = stackalloc byte[128];
+                int count = input.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+                int i = 0;
+                while (i < count && IsWs(head[i])) i++;
+                if (count - i >= SearchableTextLayerBuilder.LayerMarker.Length &&
+                    !head[i..].StartsWith("%PDFStudio-OCR-Layer"u8)) return null;
+            }
+            var decoded = ReadDecodedStream(sourceBytes, objectNumber, entry);
+            return SearchableTextLayerBuilder.HasLayerMarker(decoded) ? decoded : null;
         }
-
-        var dictText = Encoding.Latin1.GetString(bytes, 0, streamAt);
-        if (dictText.Contains("/Filter", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return SearchableTextLayerBuilder.IsOcrLayer(ReadDecodedStream(sourceBytes, entry.offset));
+        catch (InvalidDataException) { return null; }
+        catch (NotSupportedException) { return null; }
     }
 
     /// <summary>
@@ -1178,16 +1376,16 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// só para esse caso.
     /// </remarks>
     private static void SetContentReferences(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet fonts,
         int pageObjectNumber,
-        IReadOnlyList<int> contentObjectNumbers)
+        IReadOnlyList<(int objNum, int gen)> contentObjectNumbers)
     {
         var dict = PendingDictionary(sourceBytes, objectMap, fonts, pageObjectNumber)
             ?? throw new InvalidDataException($"Pagina {pageObjectNumber} sem dicionario.");
 
-        var valor = "[" + string.Join(' ', contentObjectNumbers.Select(PdfDictionaryText.Reference)) + "]";
+        var valor = "[" + string.Join(' ', contentObjectNumbers.Select(r => FormattableString.Invariant($"{r.objNum} {r.gen} R"))) + "]";
         var at = PdfDictionaryText.FindTopLevelKey(dict, "Contents");
 
         var updated = at < 0
@@ -1227,7 +1425,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </remarks>
     private static void CollectFontResources(
         IReadOnlyList<TextEditPlan> plans,
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         ObjectNumberAllocator allocator,
         FontPlanSet result)
@@ -1240,7 +1438,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 continue;
             }
 
-            if (plan.EmbeddedFont is null)
+            if (plan.EmbeddedFont is null && plan.Move?.VerticalFont is null)
             {
                 continue;
             }
@@ -1251,11 +1449,22 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 throw new NotSupportedException($"SourceStreamId invalido: '{plan.State.SourceStreamId}'.");
             }
 
-            var target = ResolveTarget(sourceBytes, objectMap, pageIndex, plan.State.SourceStreamId);
+            var target = ResolveTextTarget(sourceBytes, objectMap, pageIndex, plan.State);
 
-            var key = target.OwnerObjectNumber + "|" + plan.EmbeddedFont.FontFilePath;
-            if (result.ByKey.ContainsKey(key))
+            if (plan.Move?.VerticalFont is not null)
             {
+                var positioningKey = target.OwnerObjectNumber + "|horizontal-position";
+                if (!result.ByKey.ContainsKey(positioningKey))
+                    result.ByKey.Add(positioningKey, new FontResource { PositioningOnly = true,
+                        OwnerObjectNumber = target.OwnerObjectNumber, PageObjectNumber = target.PageObjectNumber,
+                        FontObjectNumber = allocator.Next() });
+            }
+            if (plan.EmbeddedFont is null) continue;
+            var key = ReplacementFontKey(target.OwnerObjectNumber, plan);
+            if (result.ByKey.TryGetValue(key, out var existing))
+            {
+                if (plan.ShapedLine is { } shaped) existing.AddInsertionLines([shaped]);
+                else if (plan.EmbeddedFont.UsesUnicodeFont) existing.AddUnicodeText(plan.NewText.Normalize());
                 continue;
             }
 
@@ -1277,6 +1486,12 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 FontObjectNumber = allocator.Next(),
                 Font = font,
             };
+            if (plan.ShapedLine is { } shapedLine)
+            {
+                PrepareUnicodeFont(result.ByKey[key], [], allocator);
+                result.ByKey[key].AddInsertionLines([shapedLine]);
+            }
+            else if (plan.EmbeddedFont.UsesUnicodeFont) PrepareUnicodeFont(result.ByKey[key], [plan.NewText.Normalize()], allocator);
         }
     }
 
@@ -1285,7 +1500,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </summary>
     private static void CollectInsertionFont(
         TextInsertionPlan insertion,
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         ObjectNumberAllocator allocator,
         FontPlanSet result)
@@ -1297,9 +1512,10 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 $"Nao foi possivel resolver a pagina {insertion.PageIndex} para inserir o texto.");
         }
 
-        var key = pageObjectNumber + "|" + insertion.FontFilePath;
-        if (result.ByKey.ContainsKey(key))
+        var key = InsertionFontKey(pageObjectNumber, insertion);
+        if (result.ByKey.TryGetValue(key, out var existing))
         {
+            if (insertion.UsesUnicodeFont) existing.AddInsertionLines(insertion.Lines);
             return;
         }
 
@@ -1320,6 +1536,12 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             FontObjectNumber = allocator.Next(),
             Font = font,
         };
+        if (insertion.UsesUnicodeFont)
+        {
+            var resource = result.ByKey[key];
+            PrepareUnicodeFont(resource, [], allocator);
+            resource.AddInsertionLines(insertion.Lines);
+        }
     }
 
     /// <summary>
@@ -1327,7 +1549,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <c>/Resources</c> de quem desenha o texto.
     /// </summary>
     private static void ApplyFontResourcesToOwners(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet result)
     {
@@ -1351,7 +1573,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// XObject) e registra as redefinicoes necessarias.
     /// </summary>
     private static void ApplyOwnerResources(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int ownerObjectNumber,
         int pageObjectNumber,
@@ -1409,7 +1631,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// que um erro atinge <i>outra</i> pagina.
     /// </remarks>
     private static OwnerResources LocateOwnerResources(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet result,
         int ownerObjectNumber,
@@ -1437,7 +1659,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             // que ele ja usava deixaria de existir — inclusive o proprio /FX
             // dele. O arquivo salvo abriria e desenharia errado, em silencio.
             var pageDict = objectMap.TryGetValue(pageObjectNumber, out var pageEntry)
-                ? ExtractDictionary(ReadObjectBytes(sourceBytes, pageEntry.offset))
+                ? sourceBytes.ReadDictionary(pageEntry.offset)
                 : null;
             found = pageDict is null ? null : FindResources(sourceBytes, objectMap, pageDict);
         }
@@ -1475,7 +1697,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <param name="objectNumbers">Numero do objeto de cada recurso novo, na ordem.</param>
     /// <param name="onNameChosen">Recebe o indice e o nome escolhido para ele.</param>
     private static string InsertNamedResourceEntries(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet result,
         string resourcesDict,
@@ -1507,8 +1729,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 }
 
                 subObjectNumber = reference.objNum;
-                subDictText = ExtractDictionary(
-                    ReadObjectBytes(sourceBytes, objectMap[subObjectNumber].offset))
+                subDictText = PendingDictionary(sourceBytes, objectMap, result, subObjectNumber)
                     ?? throw new InvalidDataException($"/{subKey} ({subObjectNumber}) sem dicionario.");
             }
         }
@@ -1521,7 +1742,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 subDictText,
                 PdfDictionaryText.EndOfDictionary(subDictText, 0),
                 name,
-                PdfDictionaryText.Reference(objectNumbers[i]));
+                objectMap.TryGetValue(objectNumbers[i], out var original)
+                    ? $"{objectNumbers[i]} {original.gen} R" : PdfDictionaryText.Reference(objectNumbers[i]));
         }
 
         if (subObjectNumber >= 0)
@@ -1612,7 +1834,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// primeira edicao desapareceria do PDF gravado.
     /// </remarks>
     private static string? PendingDictionary(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet result,
         int objectNumber)
@@ -1623,7 +1845,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         }
 
         return objectMap.TryGetValue(objectNumber, out var entry)
-            ? ExtractDictionary(ReadObjectBytes(sourceBytes, entry.offset))
+            ? sourceBytes.ReadDictionary(entry.offset)
             : null;
     }
 
@@ -1646,7 +1868,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </para>
     /// </remarks>
     private static (string Dict, int ObjectNumber)? FindResources(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         string dictText)
     {
@@ -1670,7 +1892,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     throw new InvalidDataException("/Resources aponta para objeto inexistente.");
                 }
 
-                var dict = ExtractDictionary(ReadObjectBytes(sourceBytes, objectMap[reference.objNum].offset))
+                var dict = sourceBytes.ReadDictionary(objectMap[reference.objNum].offset)
                     ?? throw new InvalidDataException($"/Resources ({reference.objNum}) sem dicionario.");
 
                 return (dict, depth == 0 ? reference.objNum : -1);
@@ -1691,7 +1913,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 return null;
             }
 
-            var parentDict = ExtractDictionary(ReadObjectBytes(sourceBytes, entry.offset));
+            var parentDict = sourceBytes.ReadDictionary(entry.offset);
             if (parentDict is null)
             {
                 return null;
@@ -1746,17 +1968,17 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// ultimo stream deixou valendo chegam ao texto novo. Por isso o trecho se
     /// abre com <c>q</c> e define <b>tudo</b> o que usa (<c>Tr</c>, <c>Tz</c>,
     /// <c>Ts</c>, <c>Tc</c>, <c>Tw</c>, <c>Tf</c>, cor, <c>Tm</c>) em vez de
-    /// confiar no que estava valendo — e por isso a gravacao <b>recusa</b> a
-    /// pagina cujo estado no fim nao e o inicial (ver
-    /// <see cref="EnsurePredictableGraphicsState"/>).
+    /// confiar no que estava valendo. <see cref="AddContentReference"/> isola as
+    /// transformações e o recorte deixados pelo conteúdo anterior.
     /// </para>
     /// </remarks>
     private static List<InsertionEdit> BuildInsertions(
         IReadOnlyList<TextEditPlan> plans,
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         ObjectNumberAllocator allocator,
-        FontPlanSet fonts)
+        FontPlanSet fonts,
+        List<AppendedObject> appended)
     {
         var result = new List<InsertionEdit>();
 
@@ -1774,9 +1996,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     $"Nao foi possivel resolver a pagina {insertion.PageIndex} para inserir o texto.");
             }
 
-            EnsurePredictableGraphicsState(sourceBytes, objectMap, pageObjectNumber);
-
-            var key = pageObjectNumber + "|" + insertion.FontFilePath;
+            var key = InsertionFontKey(pageObjectNumber, insertion);
             if (!fonts.ByKey.TryGetValue(key, out var font))
             {
                 throw new InvalidDataException(
@@ -1791,9 +2011,11 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 Font = font,
             };
 
-            var displayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber);
+            var displayFrameCm = insertion.LocalToPage is { } m
+                ? $"{Num(m.A)} {Num(m.B)} {Num(m.C)} {Num(m.D)} {Num(m.E)} {Num(m.F)} cm"
+                : ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber);
             edit.StreamBytes = BuildInsertionStream(insertion, font, displayFrameCm);
-            AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, edit.ContentObjectNumber);
+            AddContentReference(sourceBytes, objectMap, fonts, pageObjectNumber, edit.ContentObjectNumber, allocator, appended);
             result.Add(edit);
         }
 
@@ -1833,7 +2055,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         sb.Append("0 Tc 0 Tw\n");
         sb.Append('/').Append(font.ResourceName).Append(' ')
             .Append(Num(insertion.RawFontSize)).Append(" Tf\n");
-        sb.Append(ColorOperator(insertion.FillColor)).Append('\n');
+        sb.Append(insertion.FillColor.FillOperator(insertion.ColorSpace)).Append('\n');
 
         for (var i = 0; i < insertion.Lines.Count; i++)
         {
@@ -1841,28 +2063,28 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             var x = insertion.BaselineX + line.XOffsetPt;
             var y = insertion.BaselineY - (i * insertion.LineStepPt);
 
+            if (line.Glyphs is { } glyphs)
+            {
+                sb.Append("1 0 0 1 ").Append(Num(insertion.BaselineX)).Append(' ').Append(Num(y)).Append(" Tm\n");
+                AppendPositionedGlyphs(sb, insertion.RawFontSize, 0, font, line, glyphs);
+                continue;
+            }
+
             sb.Append(Num(line.WordSpacingPt)).Append(" Tw\n");
             sb.Append("1 0 0 1 ").Append(Num(x)).Append(' ').Append(Num(y)).Append(" Tm\n");
-            sb.Append('(');
-            AppendBytes(sb, line.Encoded);
-            sb.Append(") Tj\n");
+            if (insertion.UsesUnicodeFont) AppendUnicodeLine(sb, line, insertion.RawFontSize);
+            else
+            {
+                sb.Append('(');
+                AppendBytes(sb, line.Encoded);
+                sb.Append(") Tj\n");
+            }
         }
 
         sb.Append("ET\n");
         sb.Append("Q\n");
 
         return Encoding.Latin1.GetBytes(sb.ToString());
-    }
-
-    /// <summary>Operador de cor de preenchimento, cinza quando os canais sao iguais.</summary>
-    private static string ColorOperator(ModelColor color)
-    {
-        static string N(byte b) =>
-            (b / 255.0).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
-
-        return color.IsGray
-            ? $"{N(color.R)} g"
-            : $"{N(color.R)} {N(color.G)} {N(color.B)} rg";
     }
 
     /// <summary>
@@ -1875,293 +2097,50 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// nada acima na arvore muda — e o prefixo do arquivo continua
     /// byte-identico, que e a regra de ouro do contrato.
     /// </remarks>
-    private static void AddContentReference(
-        byte[] sourceBytes,
-        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
-        FontPlanSet fonts,
-        int pageObjectNumber,
-        int newContentObjectNumber)
+    private static void AddContentReference(PatchSource sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap, FontPlanSet fonts, int pageObjectNumber,
+        int newContentObjectNumber, ObjectNumberAllocator allocator, List<AppendedObject> appended, bool isolateAppearance = false)
     {
         var dict = PendingDictionary(sourceBytes, objectMap, fonts, pageObjectNumber)
-            ?? throw new InvalidDataException($"Pagina {pageObjectNumber} sem dicionario.");
-
-        var at = PdfDictionaryText.FindTopLevelKey(dict, "Contents");
-        var reference = PdfDictionaryText.Reference(newContentObjectNumber);
-
-        string updated;
-        if (at < 0)
+            ?? throw new InvalidDataException($"Página {pageObjectNumber} sem dicionário.");
+        string contents;
+        if (fonts.PreparedContentPages.Add(pageObjectNumber))
         {
-            updated = PdfDictionaryText.InsertEntry(
-                dict, PdfDictionaryText.EndOfDictionary(dict, 0), "Contents", reference);
+            var previous = GetPageContentReferences(sourceBytes, objectMap, dict);
+            contents = string.Join(' ', previous.Select(r => $"{r.objNum} {r.gen} R"));
+            if (previous.Count > 0 && GraphicsRestoreOperators(sourceBytes, objectMap, previous, isolateAppearance) is { } restore)
+                contents = AddOperators("q\n") + " " + contents + " " + AddOperators(restore);
         }
         else
         {
-            var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
-            var valueEnd = PdfDictionaryText.SkipValue(dict, valueAt);
-            var existing = dict[valueAt..valueEnd].Trim();
-
-            var newValue = existing.StartsWith('[')
-                ? existing[..existing.LastIndexOf(']')].TrimEnd() + " " + reference + " ]"
-                : "[" + existing + " " + reference + "]";
-
-            updated = ReplaceRange(dict, valueAt, valueEnd, newValue);
+            var at = PdfDictionaryText.FindTopLevelKey(dict, "Contents");
+            var start = PdfDictionaryText.SkipWhitespace(dict, at);
+            var end = PdfDictionaryText.SkipValue(dict, start);
+            contents = dict[(start + 1)..(end - 1)];
         }
 
-        fonts.DictionaryPatches[pageObjectNumber] = updated;
-    }
+        fonts.DictionaryPatches[pageObjectNumber] = SetDictEntryValue(dict, "Contents",
+            "[" + contents + " " + PdfDictionaryText.Reference(newContentObjectNumber) + "]");
 
-    /// <summary>
-    /// Recusa a insercao quando o estado grafico no fim dos content streams da
-    /// pagina <b>nao</b> e o inicial.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>Por que isto e uma recusa e nao um aviso.</b> O texto novo e desenhado
-    /// com <c>Tm</c> em coordenadas de pagina. Se o stream anterior deixou uma
-    /// matriz escalada (um <c>cm</c> fora de <c>q</c>/<c>Q</c>) ou um
-    /// <c>q</c> sem o <c>Q</c> correspondente, o texto nasce <b>no lugar
-    /// errado</b> — deslocado ou em outra escala. Nao ha operador em PDF que
-    /// devolva a matriz ao estado inicial; a unica resposta honesta e recusar.
-    /// </para>
-    /// <para>
-    /// <b>q/Q desbalanceado e o caso comum.</b> Um stream que abre <c>q</c> e
-    /// nunca fecha e valido, e aparece em produtores reais; nesse caso a matriz
-    /// efetiva no fim e a que o <c>q</c> deixou, e nao a identidade.
-    /// </para>
-    /// </remarks>
-    private static void EnsurePredictableGraphicsState(
-        byte[] sourceBytes,
-        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
-        int pageObjectNumber)
-    {
-        foreach (var contentNumber in ContentObjectNumbers(sourceBytes, objectMap, pageObjectNumber))
+        string AddOperators(string operators)
         {
-            if (!objectMap.TryGetValue(contentNumber, out var entry))
-            {
-                continue;
-            }
-
-            var stream = ReadDecodedStream(sourceBytes, entry.offset);
-            if (!IsGraphicsStateNeutral(stream))
-            {
-                throw new NotSupportedException(
-                    "O conteudo da pagina deixa o estado grafico alterado no fim " +
-                    "(q/Q desbalanceado ou cm fora de q/Q). A posicao do texto inserido " +
-                    "nao seria previsivel — insira em outra pagina ou trate o arquivo antes.");
-            }
+            var number = allocator.Next();
+            appended.Add(new(number, BuildStreamObject(number, $"<< /Length {LengthPlaceholder} >>", Encoding.ASCII.GetBytes(operators))));
+            return PdfDictionaryText.Reference(number);
         }
     }
-
-    /// <summary>
-    /// Verdadeiro quando o stream termina com o estado grafico inicial: <c>q</c>
-    /// fechados, nenhum <c>cm</c> de nivel zero e nenhum <c>BT</c> aberto.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>Varredura de tokens, nao <c>IndexOf</c>.</b> As letras <c>q</c>,
-    /// <c>Q</c> e <c>cm</c> aparecem dentro de strings literais, hexstrings,
-    /// comentarios e — o pior caso — dos bytes de uma imagem inline. Procurar o
-    /// texto solto acusaria pagina saudavel (falso positivo que desliga a
-    /// insercao) e deixaria passar pagina doente. Dai o pulo explicito de
-    /// string, comentario, hexstring e imagem inline.
-    /// </para>
-    /// <para>
-    /// <b>O que fica fora:</b> conteudo dentro de Form XObject. O estado que o
-    /// XObject deixa para a pagina e sempre o inicial, por especificacao (o
-    /// <c>Do</c> e envolvido por <c>q</c>/<c>Q</c> implicito). Nao ha o que
-    /// verificar.
-    /// </para>
-    /// </remarks>
-    private static bool IsGraphicsStateNeutral(byte[] stream)
-    {
-        var qDepth = 0;
-        var btDepth = 0;
-        var i = 0;
-
-        while (i < stream.Length)
-        {
-            var b = stream[i];
-
-            if (IsWs(b))
-            {
-                i++;
-                continue;
-            }
-
-            if (b == (byte)'%')
-            {
-                while (i < stream.Length && stream[i] != (byte)'\n' && stream[i] != (byte)'\r')
-                {
-                    i++;
-                }
-
-                continue;
-            }
-
-            if (b == (byte)'(')
-            {
-                i = SkipLiteral(stream, i);
-                continue;
-            }
-
-            if (b == (byte)'<' && i + 1 < stream.Length && stream[i + 1] == (byte)'<')
-            {
-                i += 2;
-                continue;
-            }
-
-            if (b == (byte)'>' && i + 1 < stream.Length && stream[i + 1] == (byte)'>')
-            {
-                i += 2;
-                continue;
-            }
-
-            if (b == (byte)'<' || b == (byte)'>' || b == (byte)'[' || b == (byte)']')
-            {
-                i++;
-                continue;
-            }
-
-            if (b == (byte)'/')
-            {
-                i++;
-                while (i < stream.Length && !IsDelimiter(stream[i]))
-                {
-                    i++;
-                }
-
-                continue;
-            }
-
-            var start = i;
-            while (i < stream.Length && !IsDelimiter(stream[i]))
-            {
-                i++;
-            }
-
-            var token = Encoding.Latin1.GetString(stream, start, i - start);
-
-            switch (token)
-            {
-                case "q":
-                    qDepth++;
-                    break;
-                case "Q":
-                    qDepth--;
-                    if (qDepth < 0)
-                    {
-                        return false;
-                    }
-
-                    break;
-                case "cm" when qDepth == 0:
-                    // Um cm fora de q/Q altera a matriz para sempre: a matriz no
-                    // fim do stream deixa de ser a identidade.
-                    return false;
-                case "BT":
-                    btDepth++;
-                    break;
-                case "ET":
-                    btDepth--;
-                    break;
-                case "BI":
-                    i = SkipInlineImage(stream, i);
-                    break;
-            }
-        }
-
-        return qDepth == 0 && btDepth == 0;
-    }
-
-    /// <summary>
-    /// Pula uma string literal, respeitando escapes e o aninhamento de
-    /// parenteses da especificacao.
-    /// </summary>
-    private static int SkipLiteral(byte[] stream, int start)
-    {
-        var i = start + 1;
-        var depth = 1;
-
-        while (i < stream.Length && depth > 0)
-        {
-            var b = stream[i];
-            if (b == (byte)'\\')
-            {
-                i += 2;
-                continue;
-            }
-
-            if (b == (byte)'(')
-            {
-                depth++;
-            }
-            else if (b == (byte)')')
-            {
-                depth--;
-            }
-
-            i++;
-        }
-
-        return i;
-    }
-
-    /// <summary>
-    /// Pula uma imagem inline: do <c>BI</c> ate depois do <c>EI</c>.
-    /// </summary>
-    /// <remarks>
-    /// Os bytes da imagem sao binarios e podem conter as letras <c>q</c>,
-    /// <c>Q</c> e <c>cm</c> em qualquer posicao. O delimitador <c>EI</c> e
-    /// reconhecido cercado de espaco, como fazem os leitores.
-    /// </remarks>
-    private static int SkipInlineImage(byte[] stream, int start)
-    {
-        var i = start + 2;
-        while (i < stream.Length)
-        {
-            if (stream[i] == (byte)'E' && i + 1 < stream.Length && stream[i + 1] == (byte)'I' &&
-                (i == 0 || IsWs(stream[i - 1])) &&
-                (i + 2 >= stream.Length || IsDelimiter(stream[i + 2])))
-            {
-                return i + 2;
-            }
-
-            i++;
-        }
-
-        return stream.Length;
-    }
-
-    private static bool IsDelimiter(byte b) =>
-        IsWs(b) || b is (byte)'/' or (byte)'[' or (byte)']' or (byte)'<' or (byte)'>'
-            or (byte)'(' or (byte)')' or (byte)'{' or (byte)'}';
 
     /// <summary>Numeros dos content streams de uma pagina, na ordem do <c>/Contents</c>.</summary>
     private static List<int> ContentObjectNumbers(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int pageObjectNumber)
     {
-        var result = new List<int>();
-        if (!objectMap.TryGetValue(pageObjectNumber, out var entry))
-        {
-            return result;
-        }
-
-        var pageBytes = ReadObjectBytes(sourceBytes, entry.offset);
-        var single = ReadDictRef(pageBytes, "/Contents");
-        if (single.objNum >= 0)
-        {
-            result.Add(single.objNum);
-            return result;
-        }
-
-        foreach (var (objNum, _) in ReadDictArray(pageBytes, "/Contents"))
-        {
-            result.Add(objNum);
-        }
-
-        return result;
+        if (sourceBytes.PageContents.TryGetValue(pageObjectNumber, out var cached)) return cached;
+        var tree = GetSourcePageTree(sourceBytes, objectMap);
+        if (!tree.Leaves.TryGetValue(pageObjectNumber, out var page)) return [];
+        return sourceBytes.PageContents[pageObjectNumber] =
+            GetPageContentReferences(sourceBytes, objectMap, page.Dictionary).Select(r => r.objNum).ToList();
     }
 
     // ===================================================================
@@ -2192,7 +2171,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </remarks>
     private static readonly string[] PixelDependentImageKeys =
         ["Width", "Height", "ColorSpace", "BitsPerComponent", "Filter", "Decode",
-         "SMask", "Mask", "Interpolate", "Length"];
+         "SMask", "SMaskInData", "Mask", "Matte", "ImageMask", "DecodeParms", "Interpolate", "Length",
+         "F", "FFilter", "FDecodeParms", "Alternates"];
 
     /// <summary>
     /// Redefine o XObject da imagem com os bytes novos, preservando o que nao
@@ -2212,42 +2192,21 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// referencias no documento inteiro.
     /// </para>
     /// </remarks>
-    private static List<AppendedObject> BuildImageReplacements(
-        IReadOnlyList<TextEditPlan> plans,
-        byte[] sourceBytes,
-        IReadOnlyDictionary<int, (long offset, int gen)> objectMap)
+    private static AppendedObject ImageDefinition(int number, string dictionary, ImageXObjectStream stream,
+        ObjectNumberAllocator allocator, List<AppendedObject> appended)
     {
-        var result = new List<AppendedObject>();
-
-        foreach (var plan in plans)
+        if (stream.CompressedAlpha is { } alpha)
         {
-            if (plan.Image is not { CanApply: true, Kind: ImageEditKind.Replace, Stream: { } stream } imageEdit)
-            {
-                continue;
-            }
-
-            var objectNumber = ResolveImageObjectNumber(sourceBytes, objectMap, imageEdit.Image);
-            if (objectNumber <= 0 || !objectMap.TryGetValue(objectNumber, out var entry))
-            {
-                throw new InvalidDataException(
-                    $"O XObject da imagem {imageEdit.Image.Id} (objeto {objectNumber}) nao esta no xref.");
-            }
-
-            var oldDictionary = ExtractDictionary(ReadObjectBytes(sourceBytes, entry.offset))
-                ?? throw new InvalidDataException($"O XObject {objectNumber} nao tem dicionario.");
-
-            var dictionary = ReplaceImageDictionary(oldDictionary, stream);
-
-            result.Add(new AppendedObject(
-                objectNumber,
-                BuildStreamObject(objectNumber, dictionary, stream.Data)));
+            var mask = allocator.Next();
+            var maskDictionary = $"<< /Type /XObject /Subtype /Image /Width {stream.Width} /Height {stream.Height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {LengthPlaceholder} >>";
+            appended.Add(new(mask, BuildStreamObject(mask, maskDictionary, alpha)));
+            dictionary = SetDictEntryValue(dictionary, "SMask", PdfDictionaryText.Reference(mask));
         }
-
-        return result;
+        return new(number, BuildStreamObject(number, EnsureLengthPlaceholder(dictionary), stream.Data));
     }
 
     private static int ResolveImageObjectNumber(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         ImageObject image)
     {
@@ -2337,13 +2296,13 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <b>O estado grafico e conferido antes.</b> O trecho desenha em
     /// coordenadas de pagina, o que so e verdade se a CTM no fim dos streams
     /// existentes for a identidade — ver
-    /// <see cref="EnsurePredictableGraphicsState"/>. Um <c>cm</c> vazado por
+    /// <see cref="AddContentReference"/>. Um <c>cm</c> vazado por
     /// outra edicao colocaria a imagem no lugar errado.
     /// </para>
     /// </remarks>
     private static List<ImageInsertionEdit> CollectImageInsertions(
         IReadOnlyList<TextEditPlan> plans,
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         ObjectNumberAllocator allocator)
     {
@@ -2364,16 +2323,14 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                     $"Nao foi possivel resolver a pagina {pageIndex} para inserir a imagem.");
             }
 
-            EnsurePredictableGraphicsState(sourceBytes, objectMap, pageObjectNumber);
-
             result.Add(new ImageInsertionEdit
             {
                 PageObjectNumber = pageObjectNumber,
                 ImageObjectNumber = allocator.Next(),
                 ContentObjectNumber = allocator.Next(),
                 Stream = stream,
-                Box = imageEdit.Image.CurrentBounds,
-                DisplayFrameCm = ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber),
+                Placement = imageEdit.LocalToPage ?? ModelMatrix.FromBounds(imageEdit.Image.CurrentBounds),
+                DisplayFrameCm = imageEdit.LocalToPage.HasValue ? null : ResolveDisplayFrameCm(sourceBytes, objectMap, pageObjectNumber),
             });
         }
 
@@ -2391,7 +2348,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <c>DictionaryPatches</c> e um dicionario e nao uma lista.
     /// </remarks>
     private static void ApplyImageResourcesToOwners(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet result,
         List<ImageInsertionEdit> insertions)
@@ -2425,10 +2382,11 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// Monta os bytes do content stream de cada bloco e anexa os objetos.
     /// </summary>
     private static void AppendImageInsertions(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         FontPlanSet fonts,
         List<ImageInsertionEdit> insertions,
+        ObjectNumberAllocator allocator,
         List<AppendedObject> appended)
     {
         foreach (var insertion in insertions)
@@ -2437,14 +2395,9 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             // AddContentReference ja resolve o caso "referencia unica" -> array,
             // e e o mesmo caminho do bloco de texto novo.
             AddContentReference(
-                sourceBytes, objectMap, fonts, insertion.PageObjectNumber, insertion.ContentObjectNumber);
+                sourceBytes, objectMap, fonts, insertion.PageObjectNumber, insertion.ContentObjectNumber, allocator, appended);
 
-            appended.Add(new AppendedObject(
-                insertion.ImageObjectNumber,
-                BuildStreamObject(
-                    insertion.ImageObjectNumber,
-                    EnsureLengthPlaceholder(insertion.Stream.Dictionary),
-                    insertion.Stream.Data)));
+            appended.Add(ImageDefinition(insertion.ImageObjectNumber, insertion.Stream.Dictionary, insertion.Stream, allocator, appended));
 
             appended.Add(new AppendedObject(
                 insertion.ContentObjectNumber,
@@ -2468,7 +2421,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <para>
     /// <b>Coordenadas de pagina, direto.</b> O trecho vive num content stream
     /// novo, cuja CTM inicial e a identidade, e
-    /// <see cref="EnsurePredictableGraphicsState"/> ja garantiu que os streams
+    /// <see cref="AddContentReference"/> ja garantiu que os streams
     /// anteriores nao deixaram matriz pendente. Por isso aqui <b>nao</b> se
     /// aplica o <c>desejado x inverso(CTM)</c> da transformacao: a CTM e a
     /// identidade.
@@ -2480,7 +2433,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </remarks>
     private static byte[] BuildImageDrawStream(ImageInsertionEdit insertion)
     {
-        var m = ModelMatrix.FromBounds(insertion.Box);
+        var m = insertion.Placement;
 
         var sb = new StringBuilder();
         sb.Append("q\n");
@@ -2503,8 +2456,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </summary>
     private static void AddImageOperatorReplacement(
         Dictionary<int, ContentEdit> editsByContent,
-        ImageEditPlan imageEdit,
-        byte[] sourceBytes,
+        ImageEditPlan imageEdit, TextEditState state,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap)
     {
         if (!imageEdit.CanApply || !imageEdit.ReplaceRange.IsValid)
@@ -2512,8 +2465,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             return;
         }
 
-        var target = ResolveTarget(
-            sourceBytes, objectMap, imageEdit.Image.PageIndex, imageEdit.Image.SourceStreamId);
+        var target = ResolveTextTarget(sourceBytes, objectMap, imageEdit.Image.PageIndex, state);
 
         if (target.ContentObjectNumber < 0)
         {
@@ -2539,16 +2491,15 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         edit.OperatorReplacements.Add(new OperatorReplacement(
             imageEdit.ReplaceRange.Start,
             imageEdit.ReplaceRange.End,
-            imageEdit.ReplacementOperator));
+            imageEdit.ReplacementOperator, WrapOriginalDraw: imageEdit.WrapOriginalDraw));
     }
 
     private static Dictionary<int, ContentEdit> BuildContentEdits(
         IReadOnlyList<TextEditPlan> plans,
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
-        FontPlanSet fonts)
+        FontPlanSet fonts, Dictionary<int, ContentEdit> editsByContent, ObjectNumberAllocator allocator, List<AppendedObject> appended)
     {
-        var editsByContent = new Dictionary<int, ContentEdit>();
 
         foreach (var plan in plans)
         {
@@ -2565,13 +2516,36 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             // redefinicao de objeto, em BuildImageReplacements.
             if (plan.Image is { } imageEdit)
             {
+                if (imageEdit is { Kind: ImageEditKind.Replace, Stream: { } pixels })
+                {
+                    var image = imageEdit.Image;
+                    int? copy = imageEdit.IsolateOccurrence ? allocator.Next() : null;
+                    appended.Add(BuildImageReplacement(image, pixels, sourceBytes, objectMap, allocator, appended, copy));
+                    var move = image.IsMovedOrResized ? ImageEngine.PlanTransform(image) : null;
+                    if (move is { CanApply: false }) throw new InvalidDataException(move.Warning);
+                    if (copy is { } local)
+                    {
+                        int page = ResolvePageObjectNumber(sourceBytes, objectMap, image.PageIndex);
+                        var call = PreparePrivateScanImage(sourceBytes, objectMap, fonts, page, image, local);
+                        byte[] draw = call.NewOperator;
+                        if (move is { WrapOriginalDraw: true })
+                        {
+                            draw = [.. "q\n"u8, .. move.ReplacementOperator, (byte)'\n', .. draw, .. "\nQ\n"u8];
+                            move = null;
+                        }
+                        AddImageOperatorReplacement(editsByContent, imageEdit with { ReplaceRange = image.Range, ReplacementOperator = draw },
+                            plan.State, sourceBytes, objectMap);
+                    }
+                    if (move is not null) AddImageOperatorReplacement(editsByContent, move, plan.State, sourceBytes, objectMap);
+                    continue;
+                }
                 if (imageEdit.Kind is not (ImageEditKind.Delete or ImageEditKind.Transform))
                 {
                     continue;
                 }
 
                 AddImageOperatorReplacement(
-                    editsByContent, imageEdit, sourceBytes, objectMap);
+                    editsByContent, imageEdit, plan.State, sourceBytes, objectMap);
                 continue;
             }
 
@@ -2581,7 +2555,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 throw new NotSupportedException($"SourceStreamId invalido: '{plan.State.SourceStreamId}'.");
             }
 
-            var target = ResolveTarget(sourceBytes, objectMap, pageIndex, plan.State.SourceStreamId);
+            var target = ResolveTextTarget(sourceBytes, objectMap, pageIndex, plan.State);
             if (target.ContentObjectNumber < 0)
             {
                 throw new InvalidDataException($"Nao foi possivel localizar o content stream '{plan.State.SourceStreamId}'.");
@@ -2608,24 +2582,45 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             }
 
             FontResource? fontResource = null;
+            if (plan.VectorPrefix is { } prefix)
+            {
+                edit.OperatorReplacements.Add(new(plan.State.OperatorRange.Start, plan.State.OperatorRange.End,
+                    prefix, WrapOriginalDraw: prefix.Length > 0));
+                continue;
+            }
             if (plan.EmbeddedFont is not null)
             {
-                var key = target.OwnerObjectNumber + "|" + plan.EmbeddedFont.FontFilePath;
+                var key = ReplacementFontKey(target.OwnerObjectNumber, plan);
                 fontResource = fonts.ByKey.TryGetValue(key, out var found)
                     ? found
                     : throw new InvalidDataException(
                         $"Recurso de fonte nao preparado para '{plan.EmbeddedFont.FontFilePath}'.");
             }
 
+            var linePrefix = plan.OriginalShowOperator switch
+            {
+                "'" => "T*\n",
+                "\"" => $"{Num(plan.OriginalWordSpacing)} Tw\n{Num(plan.OriginalLetterSpacing)} Tc\nT*\n",
+                _ => null
+            };
             edit.OperatorReplacements.Add(new OperatorReplacement(
                 plan.State.OperatorRange.Start, plan.State.OperatorRange.End,
-                BuildNewOperator(plan, fontResource)));
+                plan.Move?.UseOriginalOperator == true ? [] : BuildNewOperator(plan, fontResource),
+                plan.Reflow is null ? plan.Move : null,
+                plan.Move?.VerticalFont is null ? null : fonts.ByKey[target.OwnerObjectNumber + "|horizontal-position"].ResourceName,
+                plan.State.RawFontSize, linePrefix, plan.OriginalQuoteOperand,
+                UpdatedText: plan.Move?.UseOriginalOperator == true ? null : plan.NewText));
         }
 
         // Para cada content stream, decodifica o original e aplica as trocas.
         foreach (var edit in editsByContent.Values)
         {
-            var originalStream = ReadDecodedStream(sourceBytes, objectMap[edit.ContentObjectNumber].offset);
+            string originalDict = edit.DictionaryOverride ?? sourceBytes.ReadDictionary(objectMap[edit.ContentObjectNumber].offset) ?? throw new InvalidDataException("Stream sem dicionário.");
+            if (fonts.ContentDictionaryOverrides.TryGetValue(edit.ContentObjectNumber, out var updatedDict))
+                originalDict = updatedDict;
+            edit.DictionaryOverride = EnsureLengthPlaceholder(PdfDictionaryText.RemoveEntry(
+                PdfDictionaryText.RemoveEntry(originalDict, "Filter"), "DecodeParms"));
+            var originalStream = ReadDecodedStream(sourceBytes, edit.ContentObjectNumber, objectMap[edit.ContentObjectNumber]);
             edit.NewStreamBytes = ApplyReplacements(originalStream, edit.OperatorReplacements);
         }
 
@@ -2634,28 +2629,66 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
     private static byte[] ApplyReplacements(byte[] original, List<OperatorReplacement> replacements)
     {
-        // Aplica do fim para o inicio para que os offsets anteriores continuem
-        // validos (os intervalos sao disjuntos).
-        var ordered = replacements.OrderByDescending(r => r.Start).ToList();
-        var current = original;
-        foreach (var r in ordered)
+        UpdateMarkedText(original, replacements);
+        if (replacements.Count == 0) return original;
+        var slices = new List<(OperatorReplacement Range, byte[] Data)>(replacements.Count);
+        long length = original.Length;
+        long previousEnd = 0;
+        foreach (var r in replacements.OrderBy(r => r.Start))
         {
-            if (r.Start < 0 || r.End > current.Length || r.End < r.Start)
+            if (r.Start < previousEnd || r.End > original.Length || r.End < r.Start)
             {
                 throw new InvalidDataException(
-                    $"OperatorRange invalido: [{r.Start}, {r.End}) em stream de {current.Length} bytes.");
+                    $"OperatorRange [{r.Start}, {r.End}) inválido ou sobreposto no conteúdo da página de {original.Length} bytes.");
             }
 
-            var replacement = RestoreSwallowedDelimiter(current, r);
+            var replacement = RestoreSwallowedDelimiter(original, r);
+            if (r.WrapOriginalDraw)
+                replacement = [.. "q\n"u8, .. r.NewOperator, (byte)'\n',
+                    .. original.AsSpan((int)r.Start, (int)(r.End - r.Start)), .. "\nQ\n"u8];
+            if (r.Move is { } move)
+            {
+                var show = move.UseOriginalOperator
+                    ? r.QuoteOperand is { } bytes ? Encoding.ASCII.GetBytes("<" + Convert.ToHexString(bytes) + "> Tj\n")
+                        : original.AsSpan((int)r.Start, (int)(r.End - r.Start)).ToArray() : replacement;
+                // A numeric TJ advances along the current font's writing axis. Switch
+                // axes without painting glyphs or resetting the current text line matrix.
+                string Position(int sign)
+                {
+                    if (r.PositioningFont is not null)
+                    {
+                        var size = Num(r.RawFontSize);
+                        var source = string.Concat(Encoding.Latin1.GetBytes(move.VerticalFont!).Select(b =>
+                            b is >= 33 and <= 126 && !"#()<>[]{}/%".Contains((char)b) ? ((char)b).ToString() : $"#{b:X2}"));
+                        return $"/{r.PositioningFont} {size} Tf [{Num(sign * move.HorizontalAdjustment)}] TJ /{source} {size} Tf [{Num(sign * move.VerticalAdjustment)}] TJ";
+                    }
+                    return sign == 1 ? $"[{Num(move.HorizontalAdjustment)}] TJ\n{Num(move.Rise)} Ts"
+                        : $"{Num(move.OriginalRise)} Ts\n[{Num(-move.HorizontalAdjustment)}] TJ";
+                }
+                var before = Encoding.ASCII.GetBytes(Position(1) + "\n");
+                var after = Encoding.ASCII.GetBytes("\n" + Position(-1) + "\n");
+                replacement = [.. before, .. show, .. after];
+            }
+            if (r.LinePrefix is not null) replacement = [.. Encoding.ASCII.GetBytes(r.LinePrefix), .. replacement];
 
-            var result = new byte[current.Length - (r.End - r.Start) + replacement.Length];
-            Array.Copy(current, 0, result, 0, (int)r.Start);
-            Array.Copy(replacement, 0, result, (int)r.Start, replacement.Length);
-            Array.Copy(current, (int)r.End, result, (int)r.Start + replacement.Length, current.Length - (int)r.End);
-            current = result;
+            slices.Add((r, replacement));
+            length += replacement.Length - (r.End - r.Start);
+            previousEnd = r.End;
         }
 
-        return current;
+        var result = new byte[checked((int)length)];
+        int sourceAt = 0, outputAt = 0;
+        foreach (var (range, data) in slices)
+        {
+            var unchanged = (int)range.Start - sourceAt;
+            original.AsSpan(sourceAt, unchanged).CopyTo(result.AsSpan(outputAt));
+            outputAt += unchanged;
+            data.CopyTo(result, outputAt);
+            outputAt += data.Length;
+            sourceAt = (int)range.End;
+        }
+        original.AsSpan(sourceAt).CopyTo(result.AsSpan(outputAt));
+        return result;
     }
 
     /// <summary>
@@ -2766,8 +2799,19 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         // Reflow (S13): o bloco vira várias linhas. A primeira fica na baseline
         // original — a matriz de texto ja esta posicionada pelo operador
         // anterior do stream. As seguintes descem um Td.
-        if (plan.Reflow is { Lines.Count: > 0 } reflow)
+        if (plan.ShapedLine is { Glyphs: { } glyphs } line && fontResource is not null)
         {
+            sb.Append("0 Tc 0 Tw\n");
+            AppendPositionedGlyphs(sb, newRawSize, plan.Move?.Rise ?? plan.State.Rise, fontResource, line, glyphs);
+            sb.Append(Num(plan.OriginalLetterSpacing)).Append(" Tc ").Append(Num(plan.OriginalWordSpacing)).Append(" Tw\n");
+        }
+        else if (plan.Reflow is { Lines.Count: > 0 } reflow)
+        {
+            // Td moves both the text matrix and the line matrix. A TJ offset alone
+            // disappears on the second line when its Td resets the text matrix.
+            var shiftX = -(plan.Move?.HorizontalAdjustment ?? 0) * plan.State.RawFontSize * plan.State.HorizScale / 100000;
+            var shiftY = plan.Move is { } move ? move.Rise - move.OriginalRise : 0;
+            if (plan.Move is not null) sb.Append(Num(shiftX)).Append(' ').Append(Num(shiftY)).Append(" Td\n");
             AppendShow(sb, plan, reflow.Lines[0].Encoded);
 
             if (reflow.Lines.Count > 1)
@@ -2788,6 +2832,30 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 // da S13 existe para pegar.
                 sb.Append("0 ").Append(Num(step * (reflow.Lines.Count - 1))).Append(" Td\n");
             }
+            if (plan.Move is not null) sb.Append(Num(-shiftX)).Append(' ').Append(Num(-shiftY)).Append(" Td\n");
+        }
+        else if (plan.EncodedSpacing.Count > 0)
+        {
+            var hex = plan.EncodingKind == TextEncodingKind.HexString;
+            sb.Append('[');
+            var start = 0;
+            foreach (var adjustment in plan.EncodedSpacing)
+            {
+                AppendSegment(adjustment.Offset);
+                sb.Append(' ').Append(Num(adjustment.Amount)).Append(' ');
+            }
+            AppendSegment(plan.EncodedBytes.Length);
+            sb.Append("] TJ\n");
+
+            void AppendSegment(int end)
+            {
+                if (end == start) return;
+                sb.Append(hex ? '<' : '(');
+                sb.Append(hex ? Convert.ToHexString(plan.EncodedBytes, start, end - start)
+                    : Encoding.Latin1.GetString(plan.EncodedBytes, start, end - start));
+                sb.Append(hex ? '>' : ')');
+                start = end;
+            }
         }
         else
         {
@@ -2807,6 +2875,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         {
             sb.Append(style.RestoreFillColorOperator).Append('\n');
         }
+        if (Math.Abs(plan.ContinuationAdjustment) > 0.000001)
+            sb.Append('[').Append(Num(plan.ContinuationAdjustment)).Append("] TJ\n");
 
         return Encoding.Latin1.GetBytes(sb.ToString());
     }
@@ -2824,8 +2894,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         switch (plan.EncodingKind)
         {
             case TextEncodingKind.HexString:
-                sb.Append('<');
-                AppendBytes(sb, encoded);
+                sb.Append('<').Append(Convert.ToHexString(encoded));
                 sb.Append("> Tj\n");
                 break;
             case TextEncodingKind.Literal:
@@ -2860,34 +2929,57 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     //  Passo 7 — montar o output (copia + anexos + novo xref/trailer)
     // ===================================================================
 
-    private static byte[] BuildOutput(
-        byte[] sourceBytes,
-        IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
-        List<AppendedObject> appended,
-        long prevXrefOffset)
+    private static void PublishOutput(string outputPath, PatchSource sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap, List<AppendedObject> appended, long prevXrefOffset)
     {
-        using var ms = new MemoryStream();
+        string directory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
+        string temporary = Path.Combine(directory, $".pdfstudio-{Guid.NewGuid():N}.tmp");
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (stream)
+            {
+                WriteOutput(stream, sourceBytes, objectMap, appended, prevXrefOffset);
+                stream.Flush(flushToDisk: true);
+            }
+            if (File.Exists(outputPath)) SubstituirComReretentativa(temporary, outputPath);
+            else File.Move(temporary, outputPath);
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    private static void WriteOutput(Stream ms, PatchSource sourceBytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> objectMap, List<AppendedObject> appended, long prevXrefOffset)
+    {
         // Copia o arquivo original inteiro (inclui o xref/trailer/%%EOF
         // anteriores, que viram secao interior — valido em incremental update).
-        ms.Write(sourceBytes, 0, sourceBytes.Length);
+        sourceBytes.Stream.Position = 0;
+        sourceBytes.Stream.CopyTo(ms);
+        if (sourceBytes.Length > 0 && sourceBytes.ByteAt(sourceBytes.Length - 1) is not (10 or 13)) ms.WriteByte(10);
 
         // Anexa as novas definicoes. Objetos reusados (content streams, /Resources
         // indireto, pagina) e objetos novos de fonte entram na mesma lista.
         var newOffsets = new Dictionary<int, (long offset, int gen)>();
         foreach (var item in appended)
         {
-            newOffsets[item.ObjectNumber] = (ms.Position, 0);
-            ms.Write(item.Body, 0, item.Body.Length);
+            var generation = objectMap.TryGetValue(item.ObjectNumber, out var previous) ? previous.gen : 0;
+            newOffsets[item.ObjectNumber] = (ms.Position, generation);
+            if (generation == 0) ms.Write(item.Body);
+            else
+            {
+                var firstLine = Array.IndexOf(item.Body, (byte)'\n');
+                if (firstLine < 0) throw new InvalidDataException("Cabeçalho de objeto PDF inválido.");
+                ms.Write(Encoding.ASCII.GetBytes(FormattableString.Invariant($"{item.ObjectNumber} {generation} obj")));
+                ms.Write(item.Body.AsSpan(firstLine));
+            }
         }
 
         // Novo xref cobrindo todos os objetos; os editados apontam para o novo offset.
         var newXrefOffset = ms.Position;
-        var maxObject = WriteNewXref(ms, objectMap, newOffsets);
+        var maxObject = WriteNewXref(ms, objectMap, newOffsets, sourceBytes.HighestObject);
 
         // Novo trailer com /Prev = startxref anterior.
         WriteNewTrailer(ms, sourceBytes, maxObject, newXrefOffset, prevXrefOffset);
-
-        return ms.ToArray();
     }
 
     private static byte[] BuildContentStreamObject(ContentEdit edit)
@@ -2944,7 +3036,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             data.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
             StringComparison.Ordinal);
 
-        var header = Encoding.ASCII.GetBytes($"{objectNumber} 0 obj\n{resolved}\nstream\n");
+        var header = Encoding.Latin1.GetBytes($"{objectNumber} 0 obj\n{resolved}\nstream\n");
         var footer = Encoding.ASCII.GetBytes("\nendstream\nendobj\n");
         var output = new byte[header.Length + data.Length + footer.Length];
         Array.Copy(header, 0, output, 0, header.Length);
@@ -2975,11 +3067,10 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// Escreve o novo xref e devolve o maior numero de objeto coberto.
     /// </summary>
     private static int WriteNewXref(
-        MemoryStream ms,
+        Stream ms,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
-        Dictionary<int, (long offset, int gen)> newOffsets)
+        Dictionary<int, (long offset, int gen)> newOffsets, int maxObj)
     {
-        var maxObj = objectMap.Count == 0 ? 0 : objectMap.Keys.Max();
         if (newOffsets.Count > 0)
         {
             maxObj = Math.Max(maxObj, newOffsets.Keys.Max());
@@ -3024,10 +3115,14 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     }
 
     private static void WriteNewTrailer(
-        MemoryStream ms, byte[] sourceBytes, int maxObject,
+        Stream ms, PatchSource sourceBytes, int maxObject,
         long newXrefOffset, long prevXrefOffset)
     {
-        var (rootObjNum, idArray) = ReadRootAndInfo(sourceBytes);
+        var previousTrailer = ReadTrailerDictionary(sourceBytes);
+        var rootAt = PdfDictionaryText.FindTopLevelKey(previousTrailer, "Root");
+        if (rootAt < 0) throw new InvalidDataException("O trailer do PDF não contém o catálogo.");
+        var root = PdfDictionaryText.ReadReference(previousTrailer, rootAt);
+        var idArray = ParseIDArray(previousTrailer);
         // /Size e o numero de entradas do xref: tem de cobrir os objetos NOVOS
         // da S14, senao o leitor descarta as fontes embutidas.
         var size = maxObject + 1;
@@ -3035,7 +3130,10 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         var sb = new StringBuilder();
         sb.Append("trailer\n<<\n");
         sb.Append("  /Size ").Append(size).Append('\n');
-        sb.Append("  /Root ").Append(rootObjNum).Append(" 0 R\n");
+        sb.Append("  /Root ").Append(PdfDictionaryText.ReferenceWithGeneration(root.objNum, root.gen)).Append('\n');
+        var infoAt = PdfDictionaryText.FindTopLevelKey(previousTrailer, "Info");
+        if (infoAt >= 0 && PdfDictionaryText.ReadReference(previousTrailer, infoAt) is { objNum: > 0 } info)
+            sb.Append("  /Info ").Append(PdfDictionaryText.ReferenceWithGeneration(info.objNum, info.gen)).Append('\n');
         if (idArray is not null)
         {
             sb.Append("  /ID [").Append(idArray).Append("]\n");
@@ -3055,29 +3153,28 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     // ===================================================================
 
     /// <summary>Offset do ultimo xref (valor apos o ultimo <c>startxref</c>).</summary>
-    private static long FindLastTrailerOffset(byte[] bytes)
+    private static long FindLastTrailerOffset(PatchSource bytes)
     {
-        var eof = FindLastToken(bytes, "%%EOF");
+        var eof = bytes.Find("%%EOF", 0, bytes.Length, backwards: true);
         if (eof < 0) throw new InvalidDataException("PDF sem %%EOF.");
-        var startxref = FindLastTokenBefore(bytes, "startxref", eof);
+        var startxref = bytes.Find("startxref", 0, eof, backwards: true);
         if (startxref < 0) throw new InvalidDataException("PDF sem startxref antes de %%EOF.");
-        var digits = ParseDigits(bytes, startxref + "startxref".Length);
+        long start = startxref + "startxref".Length;
+        while (start < eof && IsWs((byte)bytes.ByteAt(start))) start++;
+        var digits = ParseDigits(bytes.Read(start, Math.Min(32, eof - start)), 0);
         if (digits < 0) throw new InvalidDataException("startxref sem offset numerico.");
         return digits;
     }
 
-    private static void RejectUnsupportedFeatures(byte[] bytes, bool permitirPerdaDeAssinatura = false)
+    private static void RejectUnsupportedFeatures(PatchSource bytes, bool permitirPerdaDeAssinatura = false)
     {
         // A REGRA NAO MORA AQUI (S26b). A varredura dos marcadores e o veredito
         // ficam em SuporteDeGravacao: a abertura consulta a MESMA medida para
         // oferecer a copia editavel antes de o usuario editar. Duas listas de
         // marcadores divergiriam no primeiro marcador novo, e o sintoma seria a
         // tela prometer gravacao que o Ctrl+S recusa.
-        var suporte = SuporteDeGravacao.Avaliar(bytes);
-        if (!suporte.PodeGravar && permitirPerdaDeAssinatura && suporte.Recusa == RecusaDeGravacao.Assinado)
-        {
-            suporte = SuporteDeGravacao.Avaliar(bytes, permitirPerdaDeAssinatura: true);
-        }
+        bytes.Stream.Position = 0;
+        var suporte = SuporteDeGravacao.Avaliar(bytes.Stream, permitirPerdaDeAssinatura);
 
         if (!suporte.PodeGravar)
         {
@@ -3088,7 +3185,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     private static bool ContainsToken(byte[] bytes, string token) =>
         SuporteDeGravacao.Contem(bytes, token);
 
-    private static Dictionary<int, (long offset, int gen)> BuildObjectMap(byte[] bytes, long lastXrefOffset)
+    private static Dictionary<int, (long offset, int gen)> BuildObjectMap(PatchSource bytes, long lastXrefOffset)
     {
         var map = new Dictionary<int, (long offset, int gen)>();
         var current = lastXrefOffset;
@@ -3096,18 +3193,21 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         // anteriores so preenchem o que faltar (objeto ja presente nao e
         // sobrescrito), entao a definicao MAIS RECENTE vence — correto para
         // incrementais encadeados.
+        var visited = new HashSet<long>();
+        var seenObjects = new HashSet<int>();
         while (current >= 0)
         {
-            ParseXrefSection(bytes, (int)current, map);
-            var trailerStart = FindTokenAfter(bytes, "trailer", (int)current);
-            if (trailerStart < 0) break;
-            var startxrefPos = FindTokenAfter(bytes, "startxref", trailerStart);
-            if (startxrefPos < 0) break;
-            var trailerText = Encoding.Latin1.GetString(bytes, trailerStart, startxrefPos - trailerStart);
-            var prev = ParsePrevOffset(trailerText);
-            current = prev;
+            if (current >= bytes.Length || !visited.Add(current))
+                throw new InvalidDataException("A cadeia de referências cruzadas contém um deslocamento inválido ou um ciclo.");
+            var trailerStart = bytes.Find("trailer", current, bytes.Length);
+            if (trailerStart < 0) throw new InvalidDataException("Trailer ausente na tabela de referências cruzadas.");
+            ParseXrefSection(bytes.Read(current, trailerStart - current), 0, map, seenObjects);
+            var startxrefPos = bytes.Find("startxref", trailerStart, bytes.Length);
+            if (startxrefPos < 0) throw new InvalidDataException("Fim da tabela de referências cruzadas ausente.");
+            current = ParsePrevOffset(Encoding.Latin1.GetString(bytes.Read(trailerStart, startxrefPos - trailerStart)));
         }
 
+        bytes.HighestObject = seenObjects.Count > 0 ? seenObjects.Max() : 0;
         return map;
     }
 
@@ -3118,7 +3218,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// estiver no mapa — assim a secao mais recente (lida primeiro) prevalece.
     /// Tolerante a entradas de 19 ou 20 bytes.
     /// </summary>
-    private static void ParseXrefSection(byte[] bytes, int start, Dictionary<int, (long offset, int gen)> map)
+    private static void ParseXrefSection(byte[] bytes, int start, Dictionary<int, (long offset, int gen)> map,
+        HashSet<int> seenObjects)
     {
         var p = start;
         // Pula a palavra "xref" caso o offset aponte para ela.
@@ -3172,25 +3273,21 @@ public sealed class IncrementalPatchWriter : IPatchWriter
                 if (p < bytes.Length && bytes[p] == (byte)'\r') p++;
                 if (p < bytes.Length && bytes[p] == (byte)'\n') p++;
 
-                if (kind == 'n')
-                {
-                    var key = first + i;
-                    if (!map.ContainsKey(key)) map[key] = (offset, gen);
-                }
+                int key = checked(first + i);
+                if (kind is 'f' or 'n' && seenObjects.Add(key) && kind == 'n') map.Add(key, (offset, gen));
             }
         }
     }
 
     private static long ParsePrevOffset(string trailerText)
     {
-        var idx = trailerText.IndexOf("/Prev", StringComparison.Ordinal);
-        if (idx < 0) return -1;
-        var i = idx + 5;
-        while (i < trailerText.Length && IsWsChar(trailerText[i])) i++;
+        int keyEnd = PdfDictionaryText.FindTopLevelKey(trailerText, "Prev");
+        if (keyEnd < 0) return -1;
+        int i = PdfDictionaryText.SkipWhitespace(trailerText, keyEnd);
         var start = i;
         while (i < trailerText.Length && trailerText[i] >= '0' && trailerText[i] <= '9') i++;
         if (i == start) return -1;
-        return long.Parse(trailerText[start..i]);
+        return long.Parse(trailerText.AsSpan(start, i - start), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -3223,7 +3320,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// nao tem <c>/Parent</c> e herda os <c>/Resources</c> <b>da pagina</b>.
     /// </remarks>
     private static (int OwnerObjectNumber, int ContentObjectNumber, int PageObjectNumber) ResolveTarget(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int pageIndex,
         string streamId)
@@ -3248,19 +3345,16 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     }
 
     private static int ResolvePageObjectNumber(
-        byte[] bytes, IReadOnlyDictionary<int, (long offset, int gen)> objectMap, int pageIndex)
+        PatchSource bytes, IReadOnlyDictionary<int, (long offset, int gen)> objectMap, int pageIndex)
     {
         if (pageIndex < 0) return -1;
-        var (rootObjNum, _) = ReadRootAndInfo(bytes);
-        if (!objectMap.ContainsKey(rootObjNum)) return -1;
-        var catalogBytes = ReadObjectBytes(bytes, objectMap[rootObjNum].offset);
-        var pagesRef = ReadDictRef(catalogBytes, "/Pages");
-        if (pagesRef.objNum < 0) return -1;
-        if (!objectMap.ContainsKey(pagesRef.objNum)) return -1;
-
-        var tree = PdfPageTree.Read(pagesRef.objNum, new SourceObjectReader(bytes, objectMap, null));
-        return pageIndex < tree.PageOrder.Count ? tree.PageOrder[pageIndex] : -1;
+        var pages = GetSourcePageTree(bytes, objectMap).PageOrder;
+        return pageIndex < pages.Count ? pages[pageIndex] : -1;
     }
+
+    private static PdfPageTree GetSourcePageTree(PatchSource bytes,
+        IReadOnlyDictionary<int, (long offset, int gen)> map) =>
+        bytes.PageTree ??= PdfPageTree.Read(ReadPagesRoot(bytes, map), new SourceObjectReader(bytes, map, null));
 
     /// <summary>
     /// Monta o operador <c>cm</c> que transforma coordenadas do espaco exibido
@@ -3269,8 +3363,35 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <c>null</c> quando a pagina tem rotacao 0 e origem (0, 0), preservando o
     /// stream sem bytes extras.
     /// </summary>
+    private static int AddMarkupAppearance(PdfAnnotationItem annotation, ModelBounds rectangle, string? displayFrameCm,
+        int fontNumber, ObjectNumberAllocator allocator, List<AppendedObject> appended)
+    {
+        var number = allocator.Next();
+        var bounds = $"{Num(rectangle.Left)} {Num(rectangle.Bottom)} {Num(rectangle.Right)} {Num(rectangle.Top)}";
+        var opacity = Num(Math.Clamp(annotation.Opacity, 0, 1));
+        var blend = annotation.Kind == PdfAnnotationKind.Highlight ? " /BM /Multiply" : "";
+        var state = $"<< /Type /ExtGState /CA {opacity} /ca {opacity}{blend} >>";
+        var resources = $"<< /Font << /F {fontNumber} 0 R >> /ExtGState << /Ink {state} >> >>";
+        byte[] paint;
+        if (annotation.StampImageData is { } data)
+        {
+            var image = ImageStreamBuilder.BuildFromBytes(data, annotation.Text);
+            if (!image.CanApply) throw new InvalidDataException(image.Warning);
+            var imageNumber = allocator.Next();
+            appended.Add(ImageDefinition(imageNumber, image.Dictionary, image, allocator, appended));
+            resources = SetDictEntryValue(resources, "XObject", $"<< /Picture {imageNumber} 0 R >>");
+            var box = annotation.Bounds;
+            paint = Encoding.ASCII.GetBytes($"q\n{displayFrameCm}\n{Num(box.Width)} 0 0 {Num(box.Height)} {Num(box.Left)} {Num(box.Bottom)} cm /Picture Do\nQ\n");
+        }
+        else paint = PdfAnnotationEngine.BuildOverlayContentStream([annotation], "F", "Ink", "Ink", displayFrameCm);
+        appended.Add(new(number, BuildStreamObject(number,
+            $"<< /Type /XObject /Subtype /Form /BBox [{bounds}] /Resources {resources} /Length {LengthPlaceholder} >>",
+            [.. "/Ink gs\n"u8, .. paint])));
+        return number;
+    }
+
     private static string? ResolveDisplayFrameCm(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int pageObjectNumber)
     {
@@ -3280,23 +3401,12 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             return null;
         }
 
-        var l = box.Left;
-        var b = box.Bottom;
-        var w = box.Width;
-        var h = box.Height;
-
-        return rotation switch
-        {
-            0 => $"1 0 0 1 {Num(l)} {Num(b)} cm",
-            90 => $"0 1 -1 0 {Num(l + w)} {Num(b)} cm",
-            180 => $"-1 0 0 -1 {Num(l + w)} {Num(b + h)} cm",
-            270 => $"0 -1 1 0 {Num(l)} {Num(b + h)} cm",
-            _ => null,
-        };
+        var m = ModelMatrix.DisplayToPage(box, rotation);
+        return $"{Num(m.A)} {Num(m.B)} {Num(m.C)} {Num(m.D)} {Num(m.E)} {Num(m.F)} cm";
     }
 
     private static (int Rotation, ModelBounds Box) ResolvePageRotationAndBox(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int pageObjectNumber)
     {
@@ -3310,7 +3420,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
         while (current > 0 && visited.Add(current) && guard++ < 32 && objectMap.TryGetValue(current, out var entry))
         {
-            var dict = ExtractDictionary(ReadObjectBytes(bytes, entry.offset));
+            var dict = bytes.ReadDictionary(entry.offset);
             if (dict is null)
             {
                 break;
@@ -3329,33 +3439,29 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             normRot = 0;
         }
 
-        var effectiveBox = cropBox is { Width: > 0, Height: > 0 } cb
-            ? cb
-            : mediaBox is { Width: > 0, Height: > 0 } mb
-                ? mb
-                : new ModelBounds(0, 0, 595.28, 841.89);
+        var media = mediaBox is { IsEmpty: false } mb ? mb : cropBox ?? new ModelBounds(0, 0, 595.28, 841.89);
+        var effectiveBox = media.VisibleCrop(cropBox);
 
         return (normRot, effectiveBox);
     }
 
     private static ModelBounds? ReadBoxEntry(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         string dict,
         string key)
     {
+        return ReadNumericArray(bytes, objectMap, dict, key) is [var l, var b, var r, var t]
+            ? ModelBounds.FromEdges(l, b, r, t) : null;
+    }
+
+    private static List<double>? ReadNumericArray(PatchSource bytes, IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
+        string dict, string key)
+    {
         var at = PdfDictionaryText.FindTopLevelKey(dict, key);
-        if (at < 0)
-        {
-            return null;
-        }
-
+        if (at < 0) return null;
         var valueAt = PdfDictionaryText.SkipWhitespace(dict, at);
-        if (valueAt >= dict.Length)
-        {
-            return null;
-        }
-
+        if (valueAt >= dict.Length) return null;
         string arrayText;
         if (dict[valueAt] == '[')
         {
@@ -3381,13 +3487,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             arrayText = objText[lb..(rb + 1)];
         }
 
-        var numbers = ParseRealArray(arrayText);
-        if (numbers.Count < 4)
-        {
-            return null;
-        }
-
-        return ModelBounds.FromEdges(numbers[0], numbers[1], numbers[2], numbers[3]);
+        return ParseRealArray(arrayText);
     }
 
     private static List<double> ParseRealArray(string arrayText)
@@ -3410,36 +3510,26 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     }
 
     private static int ResolvePageContentObjectNumber(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int pageObjectNumber,
         string streamId)
     {
         if (!objectMap.ContainsKey(pageObjectNumber)) return -1;
-        var pageBytes = ReadObjectBytes(bytes, objectMap[pageObjectNumber].offset);
-
-        var contentsRef = ReadDictRef(pageBytes, "/Contents");
-        if (contentsRef.objNum >= 0)
-        {
-            return contentsRef.objNum;
-        }
-
-        var contentsArr = ReadDictArray(pageBytes, "/Contents");
-        if (contentsArr.Count == 0) return -1;
-        var cIdx = ParseContentIndex(streamId);
-        if (cIdx < 0 || cIdx >= contentsArr.Count) return -1;
-        return contentsArr[cIdx].objNum;
+        var refs = ContentObjectNumbers(bytes, objectMap, pageObjectNumber);
+        var index = ParseContentIndex(streamId);
+        return index >= 0 && index < refs.Count ? refs[index] : -1;
     }
 
     /// <summary>Numero do objeto do Form XObject chamado <paramref name="name"/>.</summary>
     private static int ResolveXObjectNumber(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         int pageObjectNumber,
         string name)
     {
         if (!objectMap.TryGetValue(pageObjectNumber, out var entry)) return -1;
-        var pageDict = ExtractDictionary(ReadObjectBytes(bytes, entry.offset));
+        var pageDict = bytes.ReadDictionary(entry.offset);
         if (pageDict is null) return -1;
 
         var resourcesDict = FindResources(bytes, objectMap, pageDict)?.Dict;
@@ -3458,7 +3548,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         {
             var reference = PdfDictionaryText.ReadReference(resourcesDict, valueAt);
             if (reference.objNum < 0 || !objectMap.ContainsKey(reference.objNum)) return -1;
-            xObjectDict = ExtractDictionary(ReadObjectBytes(bytes, objectMap[reference.objNum].offset)) ?? string.Empty;
+            xObjectDict = bytes.ReadDictionary(objectMap[reference.objNum].offset) ?? string.Empty;
         }
 
         var entryAt = PdfDictionaryText.FindTopLevelKey(xObjectDict, name);
@@ -3506,61 +3596,83 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     private static string ReplaceRange(string text, int start, int end, string replacement) =>
         string.Concat(text.AsSpan(0, start), replacement, text.AsSpan(end));
 
-    private static byte[] ReadObjectBytes(byte[] allBytes, long offset)
+    private static byte[] ReadObjectBytes(PatchSource allBytes, long offset)
     {
         if (offset < 0 || offset >= allBytes.Length) throw new InvalidDataException($"Offset invalido: {offset}");
-        var end = FindTokenAfter(allBytes, "endobj", (int)offset);
+        var end = allBytes.Find("endobj", offset, allBytes.Length);
         if (end < 0) throw new InvalidDataException("endobj nao encontrado.");
-        var len = end + "endobj".Length - (int)offset;
-        var slice = new byte[len];
-        Array.Copy(allBytes, (int)offset, slice, 0, len);
-        return slice;
+        var marker = allBytes.Find("stream", offset, end);
+        if (marker >= 0 && marker + 6 < end && allBytes.ByteAt(marker + 6) is 10 or 13)
+        {
+            var candidate = allBytes.Read(offset, marker - offset);
+            var dictionary = ExtractDictionary(candidate);
+            if (dictionary is not null)
+            {
+                var at = PdfDictionaryText.FindTopLevelKey(dictionary, "Length");
+                if (at >= 0)
+                {
+                    int v = PdfDictionaryText.SkipWhitespace(dictionary, at);
+                    if (int.TryParse(dictionary.AsSpan(v, PdfDictionaryText.SkipValue(dictionary, v) - v),
+                        System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int length))
+                    {
+                        var start = marker + 6;
+                        if (allBytes.ByteAt(start) == 13) start++;
+                        if (start < allBytes.Length && allBytes.ByteAt(start) == 10) start++;
+                        if (length > allBytes.Length - start) throw new InvalidDataException("Stream PDF incompleto.");
+                        if (start + length > end)
+                        {
+                            end = allBytes.Find("endobj", start + length, allBytes.Length);
+                            if (end < 0) throw new InvalidDataException("Objeto PDF incompleto.");
+                        }
+                    }
+                }
+            }
+        }
+        return allBytes.Read(offset, end + "endobj".Length - offset);
     }
 
     /// <summary>Le e decodifica o stream de um objeto (sem filtro ou /FlateDecode).</summary>
-    private static byte[] ReadDecodedStream(byte[] allBytes, long streamObjOffset)
+    private static byte[] ReadDecodedStream(PatchSource allBytes, int number, (long offset, int gen) entry)
     {
-        var objBytes = ReadObjectBytes(allBytes, streamObjOffset);
-        var streamKeyword = FindToken(objBytes, "stream");
-        if (streamKeyword < 0) throw new InvalidDataException("Objeto sem 'stream'.");
-        var dataStart = streamKeyword + "stream".Length;
-        if (dataStart < objBytes.Length && objBytes[dataStart] == (byte)'\r') dataStart++;
-        if (dataStart < objBytes.Length && objBytes[dataStart] == (byte)'\n') dataStart++;
-        var endstream = FindToken(objBytes, "endstream");
-        if (endstream < 0) throw new InvalidDataException("Objeto sem 'endstream'.");
-        var dataEnd = endstream;
-        if (dataEnd > dataStart && objBytes[dataEnd - 1] == (byte)'\n') dataEnd--;
-        if (dataEnd > dataStart && objBytes[dataEnd - 1] == (byte)'\r') dataEnd--;
-        var data = new byte[dataEnd - dataStart];
-        Array.Copy(objBytes, dataStart, data, 0, data.Length);
-
-        var dictText = Encoding.Latin1.GetString(objBytes, 0, streamKeyword);
-        if (dictText.Contains("/FlateDecode", StringComparison.Ordinal))
+        var stream = ExtractRawStream(ReadObjectBytes(allBytes, entry.offset))
+            ?? throw new InvalidDataException("Objeto sem stream.");
+        var at = PdfDictionaryText.FindTopLevelKey(stream.Dictionary, "Filter");
+        if (at < 0)
         {
-            data = Inflate(data);
+            LimitedPdfDecoder.CheckSize(stream.Data.Length, PdfStreamDecoder.DefaultLimit);
+            return stream.Data;
         }
-
-        return data;
+        var start = PdfDictionaryText.SkipWhitespace(stream.Dictionary, at);
+        var filter = stream.Dictionary[start..PdfDictionaryText.SkipValue(stream.Dictionary, start)].Trim();
+        if (filter.StartsWith('[') && filter.EndsWith(']')) filter = filter[1..^1].Trim();
+        if (filter is "/FlateDecode" or "/Fl" && PdfDictionaryText.FindTopLevelKey(stream.Dictionary, "DecodeParms") < 0)
+            return PdfStreamDecoder.Inflate(stream.Data);
+        allBytes.Stream.Position = 0;
+        using var document = UglyToad.PdfPig.PdfDocument.Open(allBytes.Stream, PdfReadOptions.Create());
+        var token = document.Structure.GetObject(new(number, entry.gen))?.Data as UglyToad.PdfPig.Tokens.StreamToken ??
+            throw new InvalidDataException("O conteúdo da página não é um stream.");
+        if (PdfStreamDecoder.TryDecode(document, token, out var decoded, out var error)) return decoded;
+        throw new NotSupportedException($"Não foi possível decodificar o conteúdo do objeto {number}: {error}");
     }
 
-    private static byte[] Inflate(byte[] data)
+    private static (int rootObjNum, string? idArray) ReadRootAndInfo(PatchSource allBytes)
     {
-        using var input = new ZLibStream(
-            new MemoryStream(data), CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        input.CopyTo(output);
-        return output.ToArray();
+        var trailer = ReadTrailerDictionary(allBytes);
+        return (ParseDictRef(trailer, "/Root"), ParseIDArray(trailer));
     }
 
-    private static (int rootObjNum, string? idArray) ReadRootAndInfo(byte[] allBytes)
+    private static string ReadTrailerDictionary(PatchSource allBytes)
     {
+        if (allBytes.Trailer is { } cached) return cached;
         var lastXrefOffset = FindLastTrailerOffset(allBytes);
-        var trailerStart = FindTokenAfter(allBytes, "trailer", (int)lastXrefOffset);
+        var trailerStart = allBytes.Find("trailer", lastXrefOffset, allBytes.Length);
         if (trailerStart < 0) throw new InvalidDataException("trailer nao encontrado apos o xref.");
-        var startxrefPos = FindTokenAfter(allBytes, "startxref", trailerStart);
+        var startxrefPos = allBytes.Find("startxref", trailerStart, allBytes.Length);
         if (startxrefPos < 0) throw new InvalidDataException("startxref nao encontrado apos o trailer.");
-        var trailerText = Encoding.Latin1.GetString(allBytes, trailerStart, startxrefPos - trailerStart);
-        return (ParseDictRef(trailerText, "/Root"), ParseIDArray(trailerText));
+        var trailerText = Encoding.Latin1.GetString(allBytes.Read(trailerStart, startxrefPos - trailerStart));
+        var at = trailerText.IndexOf("<<", StringComparison.Ordinal);
+        return allBytes.Trailer = at >= 0 && PdfDictionaryText.ReadBalancedDictionary(trailerText, at) is { } dict ? dict :
+            throw new InvalidDataException("O dicionário do trailer do PDF está incompleto.");
     }
 
     private static int ParseDictRef(string text, string key)
@@ -3617,50 +3729,12 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         return (objNum, gen);
     }
 
-    private static List<(int objNum, int gen)> ReadDictArray(byte[] dictBytes, string key)
-    {
-        var result = new List<(int, int)>();
-        var text = Encoding.Latin1.GetString(dictBytes);
-        var idx = text.IndexOf(key, StringComparison.Ordinal);
-        if (idx < 0) return result;
-        var i = idx + key.Length;
-        while (i < text.Length && IsWsChar(text[i])) i++;
-        if (i >= text.Length || text[i] != '[') return result;
-        i++;
-        while (i < text.Length && text[i] != ']')
-        {
-            while (i < text.Length && (IsWsChar(text[i]) || text[i] == ',')) i++;
-            if (i >= text.Length || text[i] == ']') break;
-            var s = i;
-            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
-            if (i == s) break;
-            var objNum = int.Parse(text[s..i]);
-            while (i < text.Length && IsWsChar(text[i])) i++;
-            var gStart = i;
-            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
-            var gen = gStart < i ? int.Parse(text[gStart..i]) : 0;
-            result.Add((objNum, gen));
-
-            // O 'R' de "N G R" nao e digito nem branco: sem consumi-lo, o laco
-            // parava no primeiro filho e "/Kids [3 0 R 4 0 R 5 0 R]" devolvia
-            // so [3] — toda pagina alem da primeira ficava inacessivel. So nao
-            // apareceu antes porque o corpus e de 1 pagina (medido na S15).
-            while (i < text.Length && IsWsChar(text[i])) i++;
-            if (i < text.Length && text[i] == 'R')
-            {
-                i++;
-            }
-        }
-
-        return result;
-    }
-
     // ===================================================================
     //  Token finders
     // ===================================================================
 
     private static int FindToken(byte[] bytes, string token) => FindTokenAt(bytes, token, 0, bytes.Length);
-    private static int FindTokenAfter(byte[] bytes, string token, int start) => FindTokenAt(bytes, token, start, bytes.Length);
+
 
     private static int FindLastToken(byte[] bytes, string token) => FindLastTokenBefore(bytes, token, bytes.Length);
 
@@ -3712,8 +3786,8 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         return start == s ? -1 : long.Parse(Encoding.ASCII.GetString(bytes, s, start - s));
     }
 
-    private static bool IsWs(byte b) => b is (byte)' ' or (byte)'\n' or (byte)'\r' or (byte)'\t';
-    private static bool IsWsChar(char c) => c is ' ' or '\n' or '\r' or '\t';
+    private static bool IsWs(byte b) => b is 0 or 9 or 10 or 12 or 13 or 32;
+    private static bool IsWsChar(char c) => c is '\0' or '\t' or '\n' or '\f' or '\r' or ' ';
 
     // ===================================================================
     //  Tipos auxiliares
@@ -3744,13 +3818,37 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         public int ContentObjectNumber;
         public string ResourceName = string.Empty;
         public ImageXObjectStream Stream = null!;
-        public ModelBounds Box;
+        public ModelMatrix Placement;
         public string? DisplayFrameCm;
     }
 
     /// <summary>Uma fonte embutida, com os tres objetos que ela ocupa.</summary>
     private sealed class FontResource
     {
+        public bool PositioningOnly;
+        public SortedSet<int> UnicodeCodes { get; } = [];
+        public Dictionary<(ushort GlyphId, string Text), ushort> ShapedCids { get; } = [];
+        public void AddInsertionLines(IReadOnlyList<TextInsertionLine> lines)
+        {
+            foreach (var line in lines)
+            {
+                if (line.Glyphs is null) AddUnicodeText(line.Text);
+                else foreach (var glyph in line.Glyphs)
+                {
+                    var key = (glyph.GlyphId, glyph.ClusterText);
+                    if (!ShapedCids.ContainsKey(key))
+                        ShapedCids.Add(key, checked((ushort)(ShapedCids.Count + 1)));
+                }
+            }
+        }
+        public void AddUnicodeText(string value) => UnicodeCodes.UnionWith(value.EnumerateRunes()
+            .Select(r => r.Value).Where(s => s is not (10 or 13)));
+        private TrueTypeFontProgram? _program;
+        public TrueTypeFontProgram Program => _program ??= TrueTypeFontProgram.Load(Font.FontFile)
+            ?? throw new InvalidDataException("Fonte TrueType inválida.");
+        public int DescendantNumber;
+        public int CidMapNumber;
+        public int ToUnicodeNumber;
         public int OwnerObjectNumber;
 
         /// <summary>Pagina onde o texto esta. Um Form XObject herda os /Resources dela.</summary>
@@ -3767,6 +3865,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// <summary>Resultado do preparo das fontes novas de um salvamento.</summary>
     private sealed class FontPlanSet
     {
+        public HashSet<int> PreparedContentPages { get; } = [];
         public Dictionary<string, FontResource> ByKey { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
@@ -3811,7 +3910,9 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         public byte[] NewStreamBytes { get; set; } = Array.Empty<byte>();
     }
 
-    private readonly record struct OperatorReplacement(long Start, long End, byte[] NewOperator);
+    private readonly record struct OperatorReplacement(long Start, long End, byte[] NewOperator, TextMovePlan? Move = null,
+        string? PositioningFont = null, double RawFontSize = 0, string? LinePrefix = null, byte[]? QuoteOperand = null,
+        bool WrapOriginalDraw = false, string? UpdatedText = null);
 
     // ===================================================================
     //  S15 — arvore de paginas: leitura e gravacao
@@ -3824,7 +3925,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     public static PdfPageTree ReadPageTree(string pdfPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
-        var bytes = File.ReadAllBytes(pdfPath);
+        using var bytes = new PatchSource(pdfPath);
         var map = BuildObjectMap(bytes, FindLastTrailerOffset(bytes));
         var pagesObjectNumber = ReadPagesRoot(bytes, map);
         return PdfPageTree.Read(pagesObjectNumber, new SourceObjectReader(bytes, map, null));
@@ -3832,7 +3933,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
 
     /// <summary>Numero do objeto <c>/Pages</c> raiz (via <c>/Root</c> do trailer).</summary>
     private static int ReadPagesRoot(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> map)
     {
         var (rootObjNum, _) = ReadRootAndInfo(bytes);
@@ -3841,7 +3942,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             throw new InvalidDataException("Nao foi possivel localizar o catalogo do PDF.");
         }
 
-        var catalog = ExtractDictionary(ReadObjectBytes(bytes, catalogEntry.offset));
+        var catalog = bytes.ReadDictionary(catalogEntry.offset);
         if (catalog is null)
         {
             throw new InvalidDataException("Catalogo sem dicionario legivel.");
@@ -3868,7 +3969,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// aponta. Lendo o remendo anterior, o plano o preserva.
     /// </remarks>
     private static PageTreePlan BuildPageTreePlan(
-        byte[] sourceBytes,
+        PatchSource sourceBytes,
         IReadOnlyDictionary<int, (long offset, int gen)> objectMap,
         PageSequence pages,
         ObjectNumberAllocator allocator,
@@ -3877,18 +3978,29 @@ public sealed class IncrementalPatchWriter : IPatchWriter
         var rootObjectNumber = ReadPagesRoot(sourceBytes, objectMap);
         var reader = new SourceObjectReader(sourceBytes, objectMap, overrides);
         var tree = PdfPageTree.Read(rootObjectNumber, reader);
-        return PageTreePlanner.Build(pages, tree, reader, allocator.Next);
+        return PageTreePlanner.Build(pages, tree, reader, allocator.Next, ReadRootAndInfo(sourceBytes).rootObjNum);
     }
 
     /// <summary>
     /// Leitura de objetos por numero, sobre os bytes do arquivo.
     /// </summary>
     private sealed class SourceObjectReader(
-        byte[] bytes,
+        PatchSource bytes,
         IReadOnlyDictionary<int, (long offset, int gen)> map,
         IReadOnlyDictionary<int, string>? overrides)
         : IPdfObjectReader
     {
+        public string? ObjectBodyOf(int objectNumber)
+        {
+            if (overrides is not null && overrides.TryGetValue(objectNumber, out var value)) return value;
+            if (!map.TryGetValue(objectNumber, out var entry)) return null;
+            var text = Encoding.Latin1.GetString(ReadObjectBytes(bytes, entry.offset));
+            var header = text.IndexOf("obj", StringComparison.Ordinal);
+            if (header < 0) return null;
+            var start = PdfDictionaryText.SkipWhitespace(text, header + 3);
+            return text[start..PdfDictionaryText.SkipValue(text, start)];
+        }
+
         public string? DictionaryOf(int objectNumber)
         {
             if (overrides is not null && overrides.TryGetValue(objectNumber, out var patched))
@@ -3897,7 +4009,7 @@ public sealed class IncrementalPatchWriter : IPatchWriter
             }
 
             return map.TryGetValue(objectNumber, out var entry)
-                ? ExtractDictionary(ReadObjectBytes(bytes, entry.offset))
+                ? bytes.ReadDictionary(entry.offset)
                 : null;
         }
 
@@ -3922,29 +4034,32 @@ public sealed class IncrementalPatchWriter : IPatchWriter
     /// </remarks>
     private static (string Dictionary, byte[] Data)? ExtractRawStream(byte[] objectBytes)
     {
-        var streamKeyword = FindToken(objectBytes, "stream");
-        if (streamKeyword < 0)
+        var dictionary = ExtractDictionary(objectBytes);
+        if (dictionary is null) return null;
+        var dictStart = FindToken(objectBytes, "<<");
+        int keyword = dictStart + dictionary.Length;
+        while (keyword < objectBytes.Length && IsWs(objectBytes[keyword])) keyword++;
+        if (!objectBytes.AsSpan(keyword).StartsWith("stream"u8)) return null;
+        int start = keyword + 6;
+        if (start < objectBytes.Length && objectBytes[start] == '\r') start++;
+        if (start < objectBytes.Length && objectBytes[start] == '\n') start++;
+
+        int lengthAt = PdfDictionaryText.FindTopLevelKey(dictionary, "Length");
+        if (lengthAt >= 0)
         {
-            return null;
+            int v = PdfDictionaryText.SkipWhitespace(dictionary, lengthAt);
+            if (int.TryParse(dictionary.AsSpan(v, PdfDictionaryText.SkipValue(dictionary, v) - v),
+                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int length))
+            {
+                if (length > objectBytes.Length - start) throw new InvalidDataException("Stream PDF incompleto.");
+                return (dictionary, objectBytes.AsSpan(start, length).ToArray());
+            }
         }
 
-        var dataStart = streamKeyword + "stream".Length;
-        if (dataStart < objectBytes.Length && objectBytes[dataStart] == (byte)'\r') dataStart++;
-        if (dataStart < objectBytes.Length && objectBytes[dataStart] == (byte)'\n') dataStart++;
-
-        var endstream = FindToken(objectBytes, "endstream");
-        if (endstream < 0 || endstream < dataStart)
-        {
-            return null;
-        }
-
-        var dataEnd = endstream;
-        if (dataEnd > dataStart && objectBytes[dataEnd - 1] == (byte)'\n') dataEnd--;
-        if (dataEnd > dataStart && objectBytes[dataEnd - 1] == (byte)'\r') dataEnd--;
-
-        var data = new byte[dataEnd - dataStart];
-        Array.Copy(objectBytes, dataStart, data, 0, data.Length);
-
-        return (ExtractDictionary(objectBytes) ?? "<< >>", data);
+        int end = FindLastToken(objectBytes, "endstream");
+        if (end < start) throw new InvalidDataException("Fim do stream PDF ausente.");
+        if (end > start && objectBytes[end - 1] == '\n') end--;
+        if (end > start && objectBytes[end - 1] == '\r') end--;
+        return (dictionary, objectBytes.AsSpan(start, end - start).ToArray());
     }
 }

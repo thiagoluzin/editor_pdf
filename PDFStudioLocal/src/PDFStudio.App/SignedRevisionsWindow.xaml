@@ -1,0 +1,80 @@
+<Window x:Class="PDFStudio.App.SignedRevisionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Revisões assinadas"
+        Width="740" Height="500" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="16">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10" VerticalAlignment="Center">
+            <Label Content="_Verificar na data:" Target="{Binding ElementName=VerificationTimeChoice}" Padding="0,4,6,4"/>
+            <ComboBox x:Name="VerificationTimeChoice" SelectedValuePath="Tag" SelectionChanged="VerificationTimeChanged"
+                      MinWidth="190" Margin="0,0,6,0" AutomationProperties.Name="Hora de verificação das assinaturas">
+                <ComboBoxItem Tag="CurrentTime">Hora atual</ComboBoxItem>
+                <ComboBoxItem Tag="Timestamp">Carimbo do tempo</ComboBoxItem>
+                <ComboBoxItem Tag="SigningTime">Hora da assinatura</ComboBoxItem>
+                <ComboBoxItem Tag="Custom">Data personalizada…</ComboBoxItem>
+            </ComboBox>
+            <TextBox x:Name="CustomVerificationTimeBox" Width="160" Padding="5,3" Margin="0,0,6,0" Visibility="Collapsed"
+                     AutomationProperties.Name="Data de verificação personalizada"
+                     ToolTip="Informe a data e hora (ex.: 2026-06-01 12:00)"/>
+            <Button x:Name="ReverifySignaturesButton" Content="Reverificar" Click="ReverifyClick" Padding="10,4"/>
+        </WrapPanel>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" HorizontalAlignment="Right">
+            <Button x:Name="ViewRevision" Content="Ver revisão assinada" Click="ViewClick" IsEnabled="False" Padding="10,5" Margin="0,0,6,0"/>
+            <Button x:Name="CompareRevision" Content="Comparar com o documento atual" Click="CompareClick" IsEnabled="False" Padding="10,5"/>
+        </WrapPanel>
+        <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap"/>
+        <Expander x:Name="CertificateDetails" Header="Certificado da assinatura selecionada" DockPanel.Dock="Bottom"
+                  DataContext="{Binding SelectedItem.Certificate, ElementName=Signatures}" Margin="0,6,0,0">
+            <Expander.Style>
+                <Style TargetType="Expander">
+                    <Style.Triggers><DataTrigger Binding="{Binding}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                </Style>
+            </Expander.Style>
+            <ScrollViewer MaxHeight="175" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="8">
+                    <TextBlock Text="{Binding Subject, StringFormat='Titular · {0}'}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Issuer, StringFormat='Emissor · {0}'}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Serial, StringFormat='Número de série · {0}'}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Starts, StringFormat='Válido a partir de {0:dd/MM/yyyy HH:mm}'}"/>
+                    <TextBlock Text="{Binding Ends, StringFormat='Válido até {0:dd/MM/yyyy HH:mm}'}"/>
+                    <TextBlock Text="{Binding PublicKeyAlgorithm, StringFormat='Chave pública · {0}'}"/>
+                    <TextBox Text="{Binding Sha256, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
+                             AutomationProperties.Name="Impressão digital SHA-256" ToolTip="Impressão digital SHA-256"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Expander>
+        <ListBox x:Name="Signatures" AutomationProperties.Name="Assinaturas do documento" SelectionChanged="SelectionChanged"
+                 HorizontalContentAlignment="Stretch">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="6">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding StatusIcon}" Margin="0,0,6,0" FontWeight="Bold" Foreground="{DynamicResource ShellForegroundBrush}"/>
+                            <TextBlock Text="{Binding StatusLabel}" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding QualifiedBadgeLabel}" FontWeight="SemiBold" Foreground="Teal" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding QualifiedBadgeLabel}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding SignerName}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding FieldName}"/>
+                        <TextBlock Text="{Binding StatusSummary}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding VerificationTimeSource, StringFormat='Referência temporal · {0}'}" FontSize="11" Opacity="0.8"/>
+                        <ItemsControl ItemsSource="{Binding DeclaredDetails}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

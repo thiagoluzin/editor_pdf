@@ -1,0 +1,30 @@
+<Window x:Class="PDFStudio.App.FlattenerPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Prévia e achatamento de transparências"
+        Width="720" Height="480" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10" VerticalAlignment="Center">
+            <Label Content="_Resolução de rasterização (dpi):" Target="{Binding ElementName=ResolutionChoice}" Padding="0,4,6,4"/>
+            <ComboBox x:Name="ResolutionChoice" Width="90" Margin="0,0,12,0"
+                      AutomationProperties.Name="Resolução do achatamento em dpi"/>
+            <Button x:Name="FlattenCopyButton" Content="Achatar transparências e salvar cópia…"
+                    Click="FlattenCopyClick" Padding="10,4" IsEnabled="False"/>
+        </WrapPanel>
+        <TextBlock x:Name="SummaryText" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+        <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Margin="0,8,0,0" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <ListBox x:Name="FindingsList" AutomationProperties.Name="Objetos com transparência detectados"
+                 HorizontalContentAlignment="Stretch">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="4">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Reason}" FontSize="11.5" Opacity="0.85" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

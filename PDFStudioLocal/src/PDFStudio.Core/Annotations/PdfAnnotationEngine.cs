@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using PDFStudio.DocumentModel;
+using PDFStudio.Core.Editing;
 
 namespace PDFStudio.Core.Annotations;
 
@@ -9,6 +10,22 @@ namespace PDFStudio.Core.Annotations;
 /// </summary>
 public static class PdfAnnotationEngine
 {
+    public const double DefaultFreeTextSize = 11;
+    public static PdfAnnotationItem CreateTextMarkup(PdfAnnotationKind kind,int page,IReadOnlyList<ModelQuad> words)
+    {
+        if(words.Count==0) throw new ArgumentException("Selecione um trecho da página.",nameof(words));
+        var bounds=words.Aggregate(ModelBounds.Empty,(total,q)=>total.Union(q.Bounds));
+        var item=kind switch
+        {
+            PdfAnnotationKind.Highlight=>CreateHighlight(page,bounds),
+            PdfAnnotationKind.Underline=>CreateUnderline(page,bounds),
+            PdfAnnotationKind.StrikeOut=>CreateStrikeOut(page,bounds),
+            _=>throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        item.Bounds=bounds;
+        item.MarkupQuads=words;
+        return item;
+    }
     public static PdfAnnotationItem CreateHighlight(int pageIndex, ModelBounds bounds, ModelColor? color = null, string note = "") => new()
     {
         PageIndex = pageIndex,
@@ -59,10 +76,17 @@ public static class PdfAnnotationEngine
         FontSizePt = 14.0,
     };
 
+    public static PdfAnnotationItem CreateFreeText(int pageIndex, ModelBounds bounds, string text) => new()
+    {
+        PageIndex = pageIndex, Kind = PdfAnnotationKind.FreeText, Bounds = bounds, Text = text,
+        FontSizePt = DefaultFreeTextSize, Color = ModelColor.Black, Background = ModelColor.FromRgb(1, 1, 1), Opacity = 1
+    };
+
     public static PdfAnnotationItem CreateRectangle(int pageIndex, ModelBounds bounds, ModelColor? color = null) => new()
     {
         PageIndex = pageIndex,
         Kind = PdfAnnotationKind.Rectangle,
+        InkWidth = 2,
         Bounds = NormalizeBounds(bounds),
         Color = color ?? ModelColor.FromRgb(0.84, 0.12, 0.12),
         Opacity = 0.9,
@@ -76,22 +100,31 @@ public static class PdfAnnotationEngine
             throw new ArgumentException("O traço livre exige pelo menos um ponto.", nameof(points));
         }
 
-        var minX = points.Min(p => p.X);
-        var minY = points.Min(p => p.Y);
-        var maxX = points.Max(p => p.X);
-        var maxY = points.Max(p => p.Y);
-
         var item = new PdfAnnotationItem
         {
             PageIndex = pageIndex,
             Kind = PdfAnnotationKind.FreehandInk,
-            Bounds = new ModelBounds(minX, minY, Math.Max(4, maxX - minX), Math.Max(4, maxY - minY)),
+            Bounds = InkBounds([points], 2.2),
             Color = color ?? ModelColor.FromRgb(0.11, 0.45, 0.85),
             Opacity = 0.95,
         };
         item.Points.AddRange(points);
         return item;
     }
+
+    internal static ModelBounds InkBounds(IReadOnlyList<IReadOnlyList<ModelPoint>> strokes, double width)
+    {
+        var b = ModelBounds.FromPoints(strokes.SelectMany(s => s).Select(p => (p.X, p.Y)));
+        var radius = Math.Max(.5, width / 2);
+        return ModelBounds.FromEdges(b.Left-radius, b.Bottom-radius, b.Right+radius, b.Top+radius);
+    }
+
+    internal static string InkList(PdfAnnotationItem item, ModelMatrix frame) => "[" + string.Join(" ",
+        item.InkStrokes.Select(stroke => "[" + string.Join(" ", stroke.Select(p =>
+        {
+            var at = frame.Transform(p.X,p.Y);
+            return N(at.X) + " " + N(at.Y);
+        })) + "]")) + "]";
 
     public static bool IsInteractiveCommentAnnotation(PdfAnnotationKind kind) => kind is
         PdfAnnotationKind.Highlight or
@@ -100,12 +133,13 @@ public static class PdfAnnotationEngine
         PdfAnnotationKind.StickyNote or
         PdfAnnotationKind.Stamp or
         PdfAnnotationKind.Rectangle or
+        PdfAnnotationKind.FreeText or
         PdfAnnotationKind.FreehandInk;
 
     /// <summary>
     /// Gera o dicionário PDF ISO 32000-1 <c>/Type /Annot</c> quando aplicável.
     /// </summary>
-    public static string? BuildAnnotationDictionary(PdfAnnotationItem item)
+    public static string? BuildAnnotationDictionary(PdfAnnotationItem item, ModelMatrix? displayToPage = null)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (!IsInteractiveCommentAnnotation(item.Kind))
@@ -121,29 +155,39 @@ public static class PdfAnnotationEngine
             PdfAnnotationKind.StickyNote => "/Text",
             PdfAnnotationKind.Stamp => "/Stamp",
             PdfAnnotationKind.Rectangle => "/Square",
+            PdfAnnotationKind.FreeText => "/FreeText",
             PdfAnnotationKind.FreehandInk => "/Ink",
             _ => "/Highlight",
         };
 
-        var b = item.Bounds;
+        var frame = displayToPage ?? ModelMatrix.Identity;
+        var b = frame.TransformBounds(item.Bounds);
         var sb = new StringBuilder();
         sb.Append("<< /Type /Annot /Subtype ").Append(subtype);
         sb.Append(" /Rect [").Append(N(b.Left)).Append(' ').Append(N(b.Bottom))
           .Append(' ').Append(N(b.Right)).Append(' ').Append(N(b.Top)).Append(']');
-        sb.Append(" /C [").Append(N(item.Color.R / 255.0)).Append(' ')
-          .Append(N(item.Color.G / 255.0)).Append(' ')
-          .Append(N(item.Color.B / 255.0)).Append(']');
-        sb.Append(" /CA ").Append(N(Math.Clamp(item.Opacity, 0.05, 1.0)));
-        sb.Append(" /T (").Append(EscapePdfString(item.Author)).Append(')');
+        var color = item.Kind == PdfAnnotationKind.FreeText ? item.Background : item.Color;
+        if (color is { } c) sb.Append(" /C [").Append(N(c.R / 255.0)).Append(' ')
+          .Append(N(c.G / 255.0)).Append(' ').Append(N(c.B / 255.0)).Append(']');
+        sb.Append(" /CA ").Append(N(Math.Clamp(item.Opacity, 0, 1)));
+        sb.Append(" /T ").Append(PdfDictionaryText.TextString(item.Author));
+        if (item.Subject.Length > 0) sb.Append(" /Subj ").Append(PdfDictionaryText.TextString(item.Subject));
+        sb.Append(" /NM ").Append(PdfDictionaryText.TextString(item.Id));
 
         if (!string.IsNullOrEmpty(item.Text))
         {
-            sb.Append(" /Contents (").Append(EscapePdfString(item.Text)).Append(')');
+            sb.Append(" /Contents ").Append(PdfDictionaryText.TextString(item.Text));
         }
 
-        if (item.Kind == PdfAnnotationKind.Stamp)
+        if (item.Kind == PdfAnnotationKind.FreeText)
         {
-            sb.Append(" /Name /Draft");
+            sb.Append(" /DA (/Helv ").Append(N(item.FontSizePt)).Append(" Tf ")
+                .Append(N(item.Color.R / 255d)).Append(' ').Append(N(item.Color.G / 255d)).Append(' ')
+                .Append(N(item.Color.B / 255d)).Append(" rg) /Q 0 /BS << /W 0 >>");
+        }
+        else if (item.Kind == PdfAnnotationKind.Stamp)
+        {
+            sb.Append(item.StampImageData is null ? " /Name /Draft" : " /Name /PSImage");
         }
         else if (item.Kind == PdfAnnotationKind.StickyNote)
         {
@@ -151,24 +195,34 @@ public static class PdfAnnotationEngine
         }
         else if (item.Kind is PdfAnnotationKind.Highlight or PdfAnnotationKind.Underline or PdfAnnotationKind.StrikeOut)
         {
-            sb.Append(" /QuadPoints [")
-              .Append(N(b.Left)).Append(' ').Append(N(b.Top)).Append(' ')
-              .Append(N(b.Right)).Append(' ').Append(N(b.Top)).Append(' ')
-              .Append(N(b.Left)).Append(' ').Append(N(b.Bottom)).Append(' ')
-              .Append(N(b.Right)).Append(' ').Append(N(b.Bottom)).Append(']');
-        }
-        else if (item.Kind == PdfAnnotationKind.FreehandInk && item.Points.Count > 0)
-        {
-            sb.Append(" /InkList [[");
-            foreach (var pt in item.Points)
+            var box = item.Bounds;
+            sb.Append(" /QuadPoints [");
+            foreach (var q in item.MarkupQuads.Count==0 ? [ModelQuad.FromBoundsTopLeft(box)] : item.MarkupQuads)
             {
-                sb.Append(N(pt.X)).Append(' ').Append(N(pt.Y)).Append(' ');
+                Point(q.P0.X,q.P0.Y); Point(q.P1.X,q.P1.Y);
+                Point(q.P3.X,q.P3.Y); Point(q.P2.X,q.P2.Y);
             }
-            sb.Append("]]");
+            sb.Append(']');
+        }
+        else if (item.Kind == PdfAnnotationKind.Rectangle)
+        {
+            sb.Append(" /BS << /W ").Append(N(item.InkWidth)).Append(" >>");
+            if (item.InteriorColor is { } fill)
+                sb.Append(" /IC [").Append(N(fill.R / 255d)).Append(' ').Append(N(fill.G / 255d)).Append(' ').Append(N(fill.B / 255d)).Append(']');
+        }
+        else if (item.Kind == PdfAnnotationKind.FreehandInk)
+        {
+            sb.Append(" /InkList ").Append(InkList(item, frame)).Append(" /BS << /W ").Append(N(item.InkWidth)).Append(" >>");
         }
 
         sb.Append(" /F 4 >>");
         return sb.ToString();
+
+        void Point(double x, double y)
+        {
+            var p = frame.Transform(x, y);
+            sb.Append(N(p.X)).Append(' ').Append(N(p.Y)).Append(' ');
+        }
     }
 
     /// <summary>
@@ -211,6 +265,28 @@ public static class PdfAnnotationEngine
         var bl = N(item.Color.B / 255.0);
 
         sb.Append("q\n");
+        if (item.MarkupQuads.Count>0 && item.Kind is PdfAnnotationKind.Highlight or PdfAnnotationKind.Underline or PdfAnnotationKind.StrikeOut)
+        {
+            sb.Append('/').Append(highlightGs).Append(" gs\n");
+            sb.Append(r).Append(' ').Append(g).Append(' ').Append(bl)
+                .Append(item.Kind==PdfAnnotationKind.Highlight ? " rg\n" : " RG 1.4 w\n");
+            foreach (var q in item.MarkupQuads)
+            {
+                void Vertex(ModelPoint p,string op) => sb.Append(N(p.X)).Append(' ').Append(N(p.Y)).Append(op);
+                if (item.Kind==PdfAnnotationKind.Highlight)
+                {
+                    Vertex(q.P0," m "); Vertex(q.P1," l "); Vertex(q.P2," l "); Vertex(q.P3," l h f\n");
+                }
+                else
+                {
+                    double fraction=item.Kind==PdfAnnotationKind.Underline ? 0.1 : 0.5;
+                    ModelPoint Between(ModelPoint low,ModelPoint high) => new(low.X+(high.X-low.X)*fraction,low.Y+(high.Y-low.Y)*fraction);
+                    Vertex(Between(q.P3,q.P0)," m "); Vertex(Between(q.P2,q.P1)," l S\n");
+                }
+            }
+            sb.Append("Q\n");
+            return;
+        }
         switch (item.Kind)
         {
             case PdfAnnotationKind.Highlight:
@@ -237,21 +313,33 @@ public static class PdfAnnotationEngine
 
             case PdfAnnotationKind.Rectangle:
                 sb.Append(r).Append(' ').Append(g).Append(' ').Append(bl).Append(" RG\n");
-                sb.Append("2 w\n");
+                sb.Append(N(item.InkWidth)).Append(" w\n");
+                if (item.InteriorColor is { } fill)
+                    sb.Append(N(fill.R / 255d)).Append(' ').Append(N(fill.G / 255d)).Append(' ').Append(N(fill.B / 255d)).Append(" rg\n");
+                string paint = (item.InteriorColor.HasValue, item.InkWidth > 0) switch
+                {
+                    (true, true) => "B", (true, false) => "f", (false, true) => "S", _ => "n"
+                };
                 sb.Append(N(b.Left)).Append(' ').Append(N(b.Bottom)).Append(' ')
-                  .Append(N(b.Width)).Append(' ').Append(N(b.Height)).Append(" re S\n");
+                  .Append(N(b.Width)).Append(' ').Append(N(b.Height)).Append(" re ").Append(paint).Append('\n');
                 break;
 
             case PdfAnnotationKind.FreehandInk:
-                if (item.Points.Count >= 2)
+                if (item.SourceObject > 0)
                 {
-                    sb.Append(r).Append(' ').Append(g).Append(' ').Append(bl).Append(" RG\n");
-                    sb.Append("2.2 w 1 J 1 j\n");
-                    sb.Append(N(item.Points[0].X)).Append(' ').Append(N(item.Points[0].Y)).Append(" m\n");
-                    for (var i = 1; i < item.Points.Count; i++)
-                    {
-                        sb.Append(N(item.Points[i].X)).Append(' ').Append(N(item.Points[i].Y)).Append(" l\n");
-                    }
+                    var color = item.InkColorComponents;
+                    sb.AppendLine(color.Count is 1 or 3 or 4 ? string.Join(" ", color.Select(N)) +
+                        (color.Count == 4 ? " K" : color.Count == 3 ? " RG" : " G") : "0 G");
+                }
+                else sb.Append(r).Append(' ').Append(g).Append(' ').Append(bl).Append(" RG\n");
+                sb.Append(N(item.InkWidth)).Append(" w 1 J 1 j\n");
+                if (item.InkDash.Any(n => n > 0)) sb.Append('[').Append(string.Join(" ", item.InkDash.Select(N))).Append("] 0 d\n");
+                foreach (var stroke in item.InkStrokes.Where(s => s.Count > 0))
+                {
+                    sb.Append(N(stroke[0].X)).Append(' ').Append(N(stroke[0].Y)).Append(" m\n");
+                    if (stroke.Count == 1) sb.Append(N(stroke[0].X)).Append(' ').Append(N(stroke[0].Y)).Append(" l\n");
+                    foreach (var point in stroke.Skip(1))
+                        sb.Append(N(point.X)).Append(' ').Append(N(point.Y)).Append(" l\n");
                     sb.Append("S\n");
                 }
                 break;
@@ -270,10 +358,11 @@ public static class PdfAnnotationEngine
                 sb.Append(N(b.Left)).Append(' ').Append(N(b.Bottom)).Append(' ')
                   .Append(N(b.Width)).Append(' ').Append(N(b.Height)).Append(" re B\n");
                 sb.Append(r).Append(' ').Append(g).Append(' ').Append(bl).Append(" rg\n");
-                var stampFontPt = Math.Max(10.0, Math.Min(item.FontSizePt, b.Height * 0.55));
+                var padding = Math.Min(10,b.Width/15);
+                var stampFontPt = Math.Min(item.FontSizePt,b.Height*0.55);
                 sb.Append("BT /").Append(fontName).Append(' ').Append(N(stampFontPt)).Append(" Tf\n");
-                sb.Append("1 0 0 1 ").Append(N(b.Left + 10)).Append(' ')
-                  .Append(N(b.Bottom + (b.Height - stampFontPt) * 0.5 + 2)).Append(" Tm\n");
+                sb.Append("1 0 0 1 ").Append(N(b.Left + padding)).Append(' ')
+                  .Append(N(b.Bottom + (b.Height - stampFontPt) * 0.5 + Math.Min(2,b.Height/20))).Append(" Tm\n");
                 sb.Append('(').Append(EscapePdfString(item.Text)).Append(") Tj ET\n");
                 break;
 
@@ -297,11 +386,13 @@ public static class PdfAnnotationEngine
 
             case PdfAnnotationKind.HeaderFooter:
             case PdfAnnotationKind.BatesNumber:
+                if (item.Kind == PdfAnnotationKind.BatesNumber) sb.Append("/Artifact << /Type /Pagination /PDFStudioMark /Bates >> BDC\n");
                 sb.Append(r).Append(' ').Append(g).Append(' ').Append(bl).Append(" rg\n");
                 var pt = Math.Max(7.0, item.FontSizePt);
                 sb.Append("BT /").Append(fontName).Append(' ').Append(N(pt)).Append(" Tf\n");
                 sb.Append("1 0 0 1 ").Append(N(b.Left)).Append(' ').Append(N(b.Bottom)).Append(" Tm\n");
                 sb.Append('(').Append(EscapePdfString(item.Text)).Append(") Tj ET\n");
+                if (item.Kind == PdfAnnotationKind.BatesNumber) sb.Append("EMC\n");
                 break;
 
             case PdfAnnotationKind.Redaction:

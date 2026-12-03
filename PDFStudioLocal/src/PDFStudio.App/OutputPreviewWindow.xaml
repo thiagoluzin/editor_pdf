@@ -1,0 +1,60 @@
+<Window x:Class="PDFStudio.App.OutputPreviewWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Prévia de saída" Width="880" Height="650"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <WrapPanel x:Name="Controls" DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button x:Name="Back" Content="Anterior" Click="GoBack" Padding="8,3"/>
+            <TextBlock x:Name="PageLabel" VerticalAlignment="Center" Margin="6,0"/>
+            <Button x:Name="Next" Content="Próxima" Click="GoForward" Padding="8,3"/>
+            <TextBlock Text="Chapa" VerticalAlignment="Center" Margin="12,0,4,0"/>
+            <ComboBox x:Name="Plates" MinWidth="130" SelectionChanged="OnPlateChanged" AutomationProperties.Name="Chapa"/>
+            <CheckBox x:Name="SimulateOverprint" Content="Simular sobreimpressão" IsChecked="True" VerticalAlignment="Center" Margin="12,0,4,0"
+                      Checked="OnSimulationChanged" Unchecked="OnSimulationChanged"/>
+            <CheckBox x:Name="WarnOverprint" Content="Destacar sobreimpressão" VerticalAlignment="Center" Margin="12,0,4,0"
+                      ToolTip="Mostra em laranja onde a sobreimpressão altera a tinta em pelo menos uma chapa."
+                      Checked="OnOverprintWarningChanged" Unchecked="OnOverprintWarningChanged"/>
+            <StackPanel Orientation="Horizontal" Margin="12,0,4,0">
+                <CheckBox x:Name="RichBlack" Content="Destacar preto composto a partir de" VerticalAlignment="Center"
+                          ToolTip="Mostra em violeta onde a tinta preta alcança o limite e está misturada a ciano, magenta ou amarelo."
+                          Checked="OnThresholdChanged" Unchecked="OnThresholdChanged"/>
+                <TextBox x:Name="BlackCutoff" Text="95" Width="36" MaxLength="3" Margin="4,0" TextChanged="OnThresholdChanged"
+                         AutomationProperties.Name="Percentual mínimo de preto"/>
+                <TextBlock Text="% K" VerticalAlignment="Center"/>
+            </StackPanel>
+            <CheckBox x:Name="OverLimit" Content="Destacar CMYK acima de" VerticalAlignment="Center" Margin="12,0,4,0"
+                      Checked="OnThresholdChanged" Unchecked="OnThresholdChanged"/>
+            <TextBox x:Name="Threshold" Text="300" Width="40" MaxLength="3" TextChanged="OnThresholdChanged" AutomationProperties.Name="Limite de tinta em porcentagem"/>
+            <TextBlock Text="%" VerticalAlignment="Center"/>
+            <CheckBox x:Name="InspectObjects" Content="Inspecionar objetos" VerticalAlignment="Center" Margin="12,0,4,0"
+                      Checked="ToggleInspection" Unchecked="ToggleInspection"/>
+            <CheckBox x:Name="SimulatePaperInk" Content="Simular cor do papel e tinta" VerticalAlignment="Center" Margin="12,0,4,0"
+                      Checked="OnThresholdChanged" Unchecked="OnThresholdChanged"/>
+            <Button x:Name="InkManagerButton" Content="Gerenciador de tintas…" VerticalAlignment="Center" Margin="8,0,0,0"
+                    Padding="8,2" Click="OpenInkManager"/>
+            <Button x:Name="ExportPostScriptButton" Content="Exportar PostScript…" VerticalAlignment="Center" Margin="6,0,0,0"
+                    Padding="8,2" Click="ExportPostScriptClick"/>
+            <Button x:Name="ExportSeparationsButton" Content="Imprimir separações…" VerticalAlignment="Center" Margin="6,0,0,0"
+                    Padding="8,2" Click="ExportSeparationsClick"/>
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Reading" TextWrapping="Wrap" Margin="0,8,0,0" MinHeight="22"/>
+        <StackPanel DockPanel.Dock="Bottom" x:Name="Inspector" Visibility="Collapsed" Margin="0,6,0,0">
+            <ComboBox x:Name="ObjectsAtPoint" DisplayMemberPath="Name" AutomationProperties.Name="Objetos no ponto selecionado"
+                      SelectionChanged="SelectInspectedObject" Visibility="Collapsed"/>
+            <TextBox x:Name="ObjectInfo" AutomationProperties.Name="Propriedades de impressão do objeto" TextWrapping="Wrap"
+                     IsReadOnly="True" MaxHeight="110" VerticalScrollBarVisibility="Auto" Margin="0,3,0,0"/>
+        </StackPanel>
+        <Border Background="{DynamicResource ShellBackgroundBrush}" BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1" Padding="4">
+            <Viewbox Stretch="Uniform">
+                <Grid>
+                    <Image x:Name="Proof" Stretch="Fill" MouseMove="ReadInk" MouseLeave="ClearReading"
+                           MouseLeftButtonDown="PickObject" KeyDown="InspectWithKeyboard" SizeChanged="ProofResized"
+                           AutomationProperties.Name="Página da prévia de saída"/>
+                    <Canvas x:Name="Overlay" IsHitTestVisible="False" ClipToBounds="True">
+                        <Rectangle x:Name="ObjectFrame" Stroke="DodgerBlue" StrokeThickness="2" StrokeDashArray="3 2" Visibility="Collapsed"/>
+                    </Canvas>
+                </Grid>
+            </Viewbox>
+        </Border>
+    </DockPanel>
+</Window>

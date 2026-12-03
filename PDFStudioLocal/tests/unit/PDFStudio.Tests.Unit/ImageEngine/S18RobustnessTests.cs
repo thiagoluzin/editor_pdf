@@ -11,6 +11,32 @@ public class S18RobustnessTests
 {
     private static PreprocessOptions Scanner => PreprocessOptions.FromProfile(PreprocessProfile.Scanner);
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void HaloCleanupPreservesSixteenBitPaperInkAndAlpha(int channels)
+    {
+        using var image = new Mat(40, 80, MatType.CV_16UC(channels), new Scalar(46001, 45002, 44003, 32775));
+        using (var halo = new Mat(image, new Rect(15, 15, 50, 11))) halo.SetTo(new Scalar(57000, 56000, 55000, 32775));
+        using (var ink = new Mat(image, new Rect(15, 18, 50, 5))) ink.SetTo(new Scalar(4501, 3502, 2503, 32775));
+        using var result = ImagePreprocessor.Process(image, PreprocessOptions.FromProfile(PreprocessProfile.TextHalos));
+        Assert.Equal(image.Type(), result.Type());
+        for (int c = 0; c < channels; c++)
+        {
+            using var before = image.ExtractChannel(c);
+            using var after = result.ExtractChannel(c);
+            foreach (int row in new[] { 6, 20, 34 })
+                Assert.Equal(before.At<ushort>(row, 40), after.At<ushort>(row, 40));
+            if (c == 3) Assert.Equal(0d, Cv2.Norm(before, after));
+            else
+            {
+                Assert.True(before.At<ushort>(16, 40) > before.At<ushort>(6, 40) + 10000);
+                Assert.InRange(Math.Abs(after.At<ushort>(16, 40) - before.At<ushort>(6, 40)), 0, 129);
+            }
+        }
+    }
+
     [Fact]
     public void Imagem_vazia_e_recusada_com_erro_claro_em_toda_etapa()
     {

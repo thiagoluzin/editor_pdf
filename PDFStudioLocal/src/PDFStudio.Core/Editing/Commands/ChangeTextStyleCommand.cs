@@ -32,6 +32,7 @@ public sealed class ChangeTextStyleCommand : ICommand
     private readonly TextStyleRequest _style;
     private readonly double? _originalSize;
     private readonly ModelColor? _originalColor;
+    private readonly PdfDeviceColorSpace? _originalSpace;
     private readonly string? _originalFamily;
     private readonly string? _originalFilePath;
     private readonly DateTimeOffset _timestampUtc;
@@ -73,10 +74,12 @@ public sealed class ChangeTextStyleCommand : ICommand
         }
 
         _target = target;
+        _originalHeight = target.BoundingBox.Height;
         _style = style;
         Plan = plan;
         _originalSize = target.CurrentFontSize;
         _originalColor = target.CurrentFillColor;
+        _originalSpace = target.CurrentColorSpace;
         _originalFamily = target.CurrentFontFamily;
         _originalFilePath = target.CurrentFontFilePath;
         _timestampUtc = DateTimeOffset.UtcNow;
@@ -93,6 +96,7 @@ public sealed class ChangeTextStyleCommand : ICommand
     /// avisar.
     /// </remarks>
     public TextEditPlan Plan { get; }
+    private readonly double _originalHeight;
 
     /// <summary>Aviso nao bloqueante do plano (fonte embutida, corpo alterado, reflow).</summary>
     public string? Warning => Plan.Warning;
@@ -101,6 +105,8 @@ public sealed class ChangeTextStyleCommand : ICommand
 
     public void Execute()
     {
+        if (_target.IsInserted && Plan.Insertion is { } block && block.BlockHeightPt > _originalHeight)
+            _target.BoundingBox = _target.BoundingBox.WithHeightFromTop(block.BlockHeightPt);
         if (!string.IsNullOrEmpty(_style.FontFamily))
         {
             _target.CurrentFontFamily = _style.FontFamily;
@@ -115,13 +121,17 @@ public sealed class ChangeTextStyleCommand : ICommand
         if (_style.FillColor is { } color)
         {
             _target.CurrentFillColor = color;
+            _target.CurrentColorSpace = _style.ColorSpace;
         }
     }
 
     public void Undo()
     {
+        if (_target.IsInserted && Plan.Insertion is { } block && block.BlockHeightPt > _originalHeight)
+            _target.BoundingBox = _target.BoundingBox.WithHeightFromTop(_originalHeight);
         _target.CurrentFontSize = _originalSize;
         _target.CurrentFillColor = _originalColor;
+        _target.CurrentColorSpace = _originalSpace;
         _target.CurrentFontFamily = _originalFamily;
         _target.CurrentFontFilePath = _originalFilePath;
     }
@@ -136,7 +146,7 @@ public sealed class ChangeTextStyleCommand : ICommand
         _target.Id,
         System.Text.Json.JsonSerializer.Serialize(
             new Payload(
-                _target.Id, _style, _originalFamily, _originalFilePath, _originalSize, _originalColor),
+                _target.Id, _style, _originalFamily, _originalFilePath, _originalSize, _originalColor, _originalSpace),
             CommandJson.Options));
 
     private static string Describe(TextStyleRequest style)
@@ -166,5 +176,5 @@ public sealed class ChangeTextStyleCommand : ICommand
         string? OriginalFamily,
         string? OriginalFilePath,
         double? OriginalSize,
-        ModelColor? OriginalColor);
+        ModelColor? OriginalColor, PdfDeviceColorSpace? OriginalSpace);
 }

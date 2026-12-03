@@ -1,0 +1,97 @@
+<Window x:Class="PDFStudio.App.DocumentStudioToolsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ferramentas empresariais, conformidade e criação assistida"
+        Width="780" Height="560" MinWidth="660" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" MinWidth="88" Padding="12,5" Click="CloseClick"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+        </DockPanel>
+
+        <TabControl x:Name="SectionTabs">
+            <TabItem Header="Envelope &amp; MIP">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10">
+                        <TextBlock Text="Envelope de Segurança (capa aberta + anexos AES-128)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <TextBlock Text="Assunto" Margin="0,0,0,2"/>
+                        <TextBox x:Name="EnvelopeSubjectBox" Text="Envio Seguro de Documentos" Padding="5,3" Margin="0,0,0,6"/>
+                        <TextBlock Text="Senha para os anexos" Margin="0,0,0,2"/>
+                        <TextBox x:Name="EnvelopePasswordBox" Padding="5,3" Margin="0,0,0,8"/>
+                        <Button x:Name="CreateEnvelopeButton" Content="Criar envelope incluindo este documento…" HorizontalAlignment="Left" Padding="10,4" Margin="0,0,0,12" Click="CreateEnvelopeClick"/>
+
+                        <Separator Margin="0,4,0,12"/>
+
+                        <TextBlock Text="Rótulo de confidencialidade Microsoft Purview (MSIP_Label)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="MipStatusText" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <WrapPanel>
+                            <TextBox x:Name="MipLabelIdBox" Width="150" Text="conf-interna" Padding="5,3" Margin="0,0,8,0"/>
+                            <TextBox x:Name="MipLabelNameBox" Width="180" Text="Confidencial - Uso Interno" Padding="5,3" Margin="0,0,8,0"/>
+                            <Button x:Name="ApplyMipLabelButton" Content="Aplicar rótulo em cópia…" Padding="10,4" Click="ApplyMipLabelClick"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="PDF/X-5 &amp; Contratos">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10">
+                        <TextBlock Text="Objetos externos PDF/X-5 (/Ref Reference XObjects)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel Margin="0,0,0,6">
+                            <TextBox x:Name="RefXTargetBox" Width="220" Text="anexo-externo.pdf" Padding="5,3" Margin="0,0,8,0"/>
+                            <Button x:Name="EmbedRefXButton" Content="Incorporar /Ref em cópia…" Padding="10,4" Click="EmbedRefXClick"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="RefXStatusText" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                        <Separator Margin="0,4,0,12"/>
+
+                        <TextBlock Text="Análise de cláusulas e comparação de contratos" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button x:Name="AnalyzeContractButton" Content="Analisar contrato atual" Padding="10,4" Margin="0,0,8,0" Click="AnalyzeContractClick"/>
+                            <Button x:Name="CompareContractsButton" Content="Comparar com outro contrato…" Padding="10,4" Click="CompareContractsClick"/>
+                        </WrapPanel>
+                        <TextBox x:Name="ContractOutputBox" IsReadOnly="True" AcceptsReturn="True" Height="150" VerticalScrollBarVisibility="Auto" Padding="6,4"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Edição Natural &amp; Tradução">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10">
+                        <TextBlock Text="Edição por linguagem natural (mapeada para comandos seguros)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <TextBox x:Name="NaturalInstructionBox" Text="definir titulo Documento Revisado e adicionar rodape Confidencial" Padding="5,4" Margin="0,0,0,8"/>
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button x:Name="PlanNaturalEditButton" Content="Planejar etapas" Padding="10,4" Margin="0,0,8,0" Click="PlanNaturalEditClick"/>
+                            <Button x:Name="ExecuteNaturalEditButton" Content="Executar em pasta…" Padding="10,4" IsEnabled="False" Click="ExecuteNaturalEditClick"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="PlannedStepsText" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                        <Separator Margin="0,4,0,12"/>
+
+                        <TextBlock Text="Tradução do documento para PDF" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel>
+                            <ComboBox x:Name="TargetLanguageChoice" SelectedValuePath="Tag" MinWidth="160" Margin="0,0,8,0">
+                                <ComboBoxItem Tag="en-US" Content="Inglês (en-US)"/>
+                                <ComboBoxItem Tag="es-ES" Content="Espanhol (es-ES)"/>
+                            </ComboBox>
+                            <Button x:Name="TranslatePdfButton" Content="Traduzir para novo PDF…" Padding="10,4" Click="TranslatePdfClick"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Gráficos, Slides &amp; Áudio">
+                <StackPanel Margin="10">
+                    <TextBlock Text="Exportações geradas a partir do conteúdo do PDF" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <Button x:Name="ExportChartButton" Content="Extrair dados e gerar gráfico de barras (.png / .pdf)…" HorizontalAlignment="Left" Padding="10,5" Margin="0,0,0,8" Click="ExportChartClick"/>
+                    <Button x:Name="ExportPresentationButton" Content="Gerar apresentação 16:9 em PDF…" HorizontalAlignment="Left" Padding="10,5" Margin="0,0,0,8" Click="ExportPresentationClick"/>
+                    <Button x:Name="ExportPodcastWavButton" Content="Gerar roteiro e áudio-resumo (.wav)…" HorizontalAlignment="Left" Padding="10,5" Margin="0,0,0,10" Click="ExportPodcastWavClick"/>
+                    <TextBox x:Name="CreationScriptBox" IsReadOnly="True" AcceptsReturn="True" Height="170" VerticalScrollBarVisibility="Auto" Padding="6,4"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

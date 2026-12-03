@@ -168,6 +168,26 @@ public sealed class S19CamadaPesquisavelTests : IClassFixture<ScanFixture>, IDis
             $"{camada.Lines[^1].BaselineY:F1} pt: a ordem vertical se inverteu.");
     }
 
+    [Theory]
+    [InlineData("IIIIII", "MMMMMM", 49.98)]
+    [InlineData("漢漢漢漢漢漢", "世界天地文字", 30.0)]
+    public void ASelecaoTemALarguraDaLinhaMesmoDepoisDeOutraEscala(string primeira, string segunda, double segundaLargura)
+    {
+        var page = new SearchablePageText(0, [
+            new(18, 100, 92, 10, primeira),
+            new(27, 70, segundaLargura, 10, segunda)
+        ]);
+        using var pdf = PdfDocument.Open(Aplicar(page));
+        var letras = pdf.GetPage(1).Letters;
+        foreach (var (y, x, width) in new[] { (100d, 18d, 92d), (70d, 27d, segundaLargura) })
+        {
+            var linha = letras.Where(l => Math.Abs(l.StartBaseLine.Y - y) < 0.01).ToArray();
+            Assert.Equal(6, linha.Length);
+            Assert.InRange(linha[0].StartBaseLine.X, x - 0.01, x + 0.01);
+            Assert.InRange(linha[^1].EndBaseLine.X, x + width - 0.03, x + width + 0.03);
+        }
+    }
+
     [Fact]
     public void CamadaNaoReescreveOPdf_PrefixoByteIdentico()
     {

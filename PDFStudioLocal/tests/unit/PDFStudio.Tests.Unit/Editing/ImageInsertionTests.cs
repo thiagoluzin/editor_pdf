@@ -221,21 +221,38 @@ public sealed class ImageInsertionTests : IDisposable
     }
 
     [Fact]
-    public void Imagem_com_alfa_e_recusada()
+    public void Imagem_com_alfa_preserva_o_fundo_e_compoe_os_pixels_ao_reabrir()
     {
-        var (page, _) = BlankPage();
+        var (page, pdfPath) = BlankPage();
         var path = Path.Combine(_dir, "transparente.png");
 
         var info = new SKImageInfo(4, 4, SKColorType.Bgra8888, SKAlphaType.Unpremul);
         using (var bitmap = new SKBitmap(info))
         {
+            bitmap.Erase(SKColors.Transparent);
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                bitmap.SetPixel(1, y, new SKColor(255, 0, 0, 128));
+                bitmap.SetPixel(2, y, SKColors.Red);
+            }
             using var image = SKImage.FromBitmap(bitmap);
             using var data = image.Encode(SKEncodedImageFormat.Png, 100);
             File.WriteAllBytes(path, data.ToArray());
         }
 
-        var ex = Assert.Throws<InvalidOperationException>(() => new InsertImageCommand(page, Box, path));
-        Assert.Contains("alfa", ex.Message, StringComparison.Ordinal);
+        new InsertImageCommand(page, Box, WriteSolidPng("fundo.png", 4, 4, SKColors.Blue)).Execute();
+        new InsertImageCommand(page, Box, path).Execute();
+        var plans = EditPlanBuilder.CollectDirtyPlans([page], new TextEngine());
+        new IncrementalPatchWriter().Apply(pdfPath, pdfPath, plans);
+        using var reopened = new PDFStudio.Rendering.PdfiumDocumentService().Open(pdfPath);
+        using var rendered = reopened.RenderPage(0, 1);
+        int row = rendered.Height - (int)(Box.Bottom + Box.Height / 2);
+        Assert.Equal(SKColors.Blue, rendered.GetPixel(115, row));
+        var blend = rendered.GetPixel(145, row);
+        Assert.InRange(blend.Red, (byte)126, (byte)130);
+        Assert.InRange(blend.Blue, (byte)125, (byte)129);
+        Assert.Equal((byte)0, blend.Green);
+        Assert.Equal(SKColors.Red, rendered.GetPixel(175, row));
     }
 
     // ======================================== C. a gravacao ----
@@ -383,6 +400,57 @@ public sealed class ImageInsertionTests : IDisposable
     }
 
     // ======================================== Apoio ----
+
+    [Theory]
+    [InlineData(1, "RGBY", false)]
+    [InlineData(2, "GRYB", false)]
+    [InlineData(3, "YBGR", false)]
+    [InlineData(4, "BYRG", false)]
+    [InlineData(5, "RBGY", false)]
+    [InlineData(6, "BRYG", false)]
+    [InlineData(7, "YGBR", false)]
+    [InlineData(8, "GYRB", false)]
+    [InlineData(6, "BRYG", true)]
+    [InlineData(7, "YGBR", true)]
+    public void PhonePhotoKeepsItsDisplayedOrientationInTheSavedPdf(int orientation, string corners, bool replace)
+    {
+        var (page, pdf) = BlankPage();
+        var colors = new Dictionary<char, SKColor>
+            { ['R'] = SKColors.Red, ['G'] = SKColors.Lime, ['B'] = SKColors.Blue, ['Y'] = SKColors.Yellow };
+        using var pixels = new SKBitmap(64, 32);
+        for (int y = 0; y < pixels.Height; y++)
+            for (int x = 0; x < pixels.Width; x++)
+                pixels.SetPixel(x, y, colors["RGBY"[(x < 32 ? 0 : 1) + (y < 16 ? 0 : 2)]]);
+        using var input = SKImage.FromBitmap(pixels);
+        using var encoded = input.Encode(SKEncodedImageFormat.Jpeg, 100);
+        string photo = Path.Combine(_dir, "foto.jpg");
+        File.WriteAllBytes(photo, Merge.S16Fixtures.WithExif(encoded.ToArray(), orientation));
+        if (replace)
+        {
+            new InsertImageCommand(page, Box, Logo()).Execute();
+            new IncrementalPatchWriter().Apply(pdf, pdf, EditPlanBuilder.CollectDirtyPlans([page], new TextEngine()));
+            page = new PdfAnalyzer().Analyze(pdf).Pages[0];
+            new ReplaceImageCommand(Assert.Single(page.ImageObjects), new ImageReplacement(photo)).Execute();
+        }
+        else new InsertImageCommand(page, Box, photo).Execute();
+        File.Delete(photo);
+        var plans = EditPlanBuilder.CollectDirtyPlans([page], new TextEngine());
+        new IncrementalPatchWriter().Apply(pdf, pdf, plans);
+        var saved = Assert.Single(new PdfAnalyzer().Analyze(pdf).Pages[0].ImageObjects);
+        Assert.Equal(orientation < 5 ? (64, 32) : (32, 64), (saved.WidthInSamples, saved.HeightInSamples));
+        Assert.Equal(Box, saved.BoundingBox);
+        using var rendered = EditPixelSupport.Render(pdf);
+        for (int i = 0; i < 4; i++)
+        {
+            var x = Box.Left + Box.Width * (i % 2 == 0 ? 0.25 : 0.75);
+            var y = page.HeightPt - Box.Top + Box.Height * (i < 2 ? 0.25 : 0.75);
+            var pixel = rendered.GetPixel((int)(x * EditPixelSupport.Scale), (int)(y * EditPixelSupport.Scale));
+            var expected = colors[corners[i]];
+            Assert.InRange(Math.Abs(pixel.Red - expected.Red), 0, 5);
+            Assert.InRange(Math.Abs(pixel.Green - expected.Green), 0, 5);
+            Assert.InRange(Math.Abs(pixel.Blue - expected.Blue), 0, 5);
+        }
+    }
 
     /// <summary>Pagina em branco analisada na hora, com o arquivo em disco.</summary>
     private (PageModel Page, string PdfPath) BlankPage()

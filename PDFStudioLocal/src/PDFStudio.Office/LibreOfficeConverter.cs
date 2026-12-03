@@ -91,15 +91,7 @@ public sealed class LibreOfficeConverter : IExternalConverter
     public string? Version => IsAvailable ? _version.Value : null;
 
     /// <inheritdoc />
-    /// <remarks>
-    /// <b>So os tres que foram validados.</b> A especificacao da S16a proibe
-    /// tentar <c>.doc</c>/<c>.xls</c>/<c>.ppt</c>/RTF/ODT nesta sessao: a mesma
-    /// infraestrutura os cobriria, mas "o LibreOffice provavelmente abre" nao e
-    /// medicao. Recusar com motivo e melhor que tentar e entregar um PDF
-    /// diferente do que o usuario esperava.
-    /// </remarks>
-    public IReadOnlySet<string> SupportedExtensions { get; } =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".docx", ".xlsx", ".pptx" };
+    public IReadOnlySet<string> SupportedExtensions => MergeItem.OfficeExtensions;
 
     /// <inheritdoc />
     public ExternalConversionResult ConvertToPdf(
@@ -113,8 +105,7 @@ public sealed class LibreOfficeConverter : IExternalConverter
         if (!IsAvailable)
         {
             throw new ExternalConverterUnavailableException(
-                "LibreOffice nao encontrado. Instale-o e rode de novo, ou use apenas PDF, " +
-                "imagens e TXT no merge. Ver docs/INSTALACAO.md.");
+                "O componente local de conversão do Office não foi encontrado. Repare a instalação do PDF Studio para converter este arquivo.");
         }
 
         var extension = Path.GetExtension(sourcePath);
@@ -135,8 +126,8 @@ public sealed class LibreOfficeConverter : IExternalConverter
         // Rascunho proprio: o LibreOffice nomeia a saida a partir da entrada, e
         // um diretorio limpo torna "o arquivo existe" prova inequivoca de
         // sucesso (nao ha como confundir com sobra de execucao anterior).
-        var scratch = Path.Combine(Path.GetTempPath(), $"pdfstudio-lo-{Guid.NewGuid():N}");
-        var profile = Path.Combine(scratch, "profile");
+        var scratch = ScratchPath();
+        var profile = Path.Combine(scratch, "p");
         var saida = Path.Combine(scratch, "out");
 
         try
@@ -144,7 +135,9 @@ public sealed class LibreOfficeConverter : IExternalConverter
             Directory.CreateDirectory(profile);
             Directory.CreateDirectory(saida);
 
-            var result = Run(sourcePath, saida, profile, cancellationToken);
+            var input = extension.ToLowerInvariant() is ".html" or ".htm" or ".md" or ".markdown"
+                ? LocalHtmlDocument.Prepare(sourcePath, scratch, cancellationToken) : sourcePath;
+            var result = Run(input, saida, profile, cancellationToken);
 
             var produzido = Path.Combine(
                 saida, Path.GetFileNameWithoutExtension(sourcePath) + ".pdf");
@@ -181,6 +174,24 @@ public sealed class LibreOfficeConverter : IExternalConverter
         }
     }
 
+    private static string ScratchPath()
+    {
+        var name = "lo-" + Guid.NewGuid().ToString("N");
+        var path = Path.Combine(Path.GetTempPath(), name);
+        // Bundled help extensions create paths up to 170 characters below the profile.
+        // A long profile on Windows can make the process return 0 without creating a PDF.
+        if (OperatingSystem.IsWindows() && Path.Combine(path, "p").Length + 170 >= 260)
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (local.Length > 0)
+            {
+                var alternate = Path.Combine(local, "Temp", name);
+                if (alternate.Length < path.Length) path = alternate;
+            }
+        }
+        return path;
+    }
+
     /// <summary>Abre o processo, espera com teto e devolve o que ele disse.</summary>
     private ConversionOutput Run(
         string sourcePath,
@@ -196,6 +207,9 @@ public sealed class LibreOfficeConverter : IExternalConverter
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        var scratch = Path.GetDirectoryName(profileDirectory)!;
+        startInfo.Environment["TEMP"] = scratch;
+        startInfo.Environment["TMP"] = scratch;
 
         // Argumentos um a um, nunca concatenados (regra da casa, herdada do
         // QpdfTool): um caminho do usuario com espaco ou aspas passa inteiro,
@@ -264,7 +278,7 @@ public sealed class LibreOfficeConverter : IExternalConverter
     /// Descobre o <c>soffice.exe</c> sem abrir processo.
     /// </summary>
     /// <remarks>
-    /// Ordem: variavel de ambiente (teste e instalacao portatil) → registro
+    /// Ordem: variável de ambiente, componente incluído na instalação ou na solução, registro
     /// (<c>HKLM\SOFTWARE\LibreOffice\UNO\InstallPath</c>, que o instalador
     /// escreve e que sobrevive a instalacao em pasta nao padrao) → as duas
     /// pastas de programa → PATH. O registro entra <b>antes</b> das pastas
@@ -277,6 +291,27 @@ public sealed class LibreOfficeConverter : IExternalConverter
         if (!string.IsNullOrWhiteSpace(fromEnvironment) && File.Exists(fromEnvironment))
         {
             return fromEnvironment;
+        }
+
+        string relative = Path.Combine("native", "libreoffice", "program", LauncherName);
+        var bundled = Path.Combine(AppContext.BaseDirectory, relative);
+        if (File.Exists(bundled)) return bundled;
+
+        // Development builds share the distribution under the solution root.
+        // Anchor discovery at the running project, independent of the opened PDF's path.
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            // Both the default SDK layout and --artifacts-path have a bin directory.
+            if (!dir.Name.Equals("bin", StringComparison.OrdinalIgnoreCase)) continue;
+            for (var root = dir.Parent; root != null; root = root.Parent)
+            {
+                if (!File.Exists(Path.Combine(root.FullName, "PDFStudioLocal.slnx")) ||
+                    !File.Exists(Path.Combine(root.FullName, "src", "PDFStudio.Office", "PDFStudio.Office.csproj"))) continue;
+                var executable = Path.Combine(root.FullName, relative);
+                if (File.Exists(executable)) return executable;
+                break;
+            }
+            break;
         }
 
         var fromRegistry = ResolveFromRegistry();

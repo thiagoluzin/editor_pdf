@@ -18,7 +18,7 @@ public sealed class PasswordPromptService : IPasswordPrompt
     {
         var janela = new PasswordWindow
         {
-            Owner = Application.Current?.MainWindow,
+            Owner = MainWindow.ActiveDialogOwner,
         };
 
         janela.Configurar(Path.GetFileName(arquivo), motivo);

@@ -1,0 +1,72 @@
+<Window x:Class="PDFStudio.App.AreaRedactionWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Tarjar áreas do PDF" Width="860" Height="680" MinWidth="330" MinHeight="360"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button x:Name="Back" Content="Anterior" Click="GoBack" Padding="8,4"/>
+            <TextBlock x:Name="PageLabel" VerticalAlignment="Center" Margin="6,0"/>
+            <Button x:Name="Next" Content="Próxima" Click="GoForward" Padding="8,4"/>
+            <Button x:Name="UndoButton" Content="Desfazer" Click="Undo" Padding="8,4" Margin="12,0,4,0"/>
+            <Button x:Name="RedoButton" Content="Refazer" Click="Redo" Padding="8,4"/>
+            <Button x:Name="PublishButton" Content="Salvar cópia com tarjas…" Click="Publish" Padding="10,4" Margin="12,0,0,0"/>
+        </WrapPanel>
+        <ScrollViewer x:Name="OptionsScroll" DockPanel.Dock="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Expander x:Name="AppearanceOptions" Header="Aparência das tarjas" Margin="0,0,0,5">
+                    <WrapPanel Margin="2,4">
+                        <Label Content="_Cor" Target="{Binding ElementName=MaskFill}"/>
+                        <ComboBox x:Name="MaskFill" SelectedIndex="0" SelectionChanged="ChangeAppearance" Width="89">
+                            <ComboBoxItem Content="Preta" Tag="#000000"/><ComboBoxItem Content="Branca" Tag="#FFFFFF"/>
+                            <ComboBoxItem Content="Cinza" Tag="#666666"/><ComboBoxItem Content="Azul" Tag="#19355C"/>
+                        </ComboBox>
+                        <Label Content="_Legenda" Target="{Binding ElementName=MaskLabel}"/>
+                        <TextBox x:Name="MaskLabel" TextChanged="ChangeAppearance" MaxLength="120" Width="158" VerticalContentAlignment="Center"/>
+                        <CheckBox x:Name="RepeatLabel" Content="Repetir legenda" Click="ChangeAppearance" VerticalAlignment="Center" Margin="8,0"/>
+                        <Button Content="Códigos de tarja…" Click="ChooseCodes" Padding="6,3"/>
+                        <TextBlock x:Name="ActiveCodes" VerticalAlignment="Center" Margin="5,0" TextWrapping="Wrap"/>
+                    </WrapPanel>
+                </Expander>
+                <Expander x:Name="WholePagesOptions" Header="Tarjar páginas inteiras" Margin="0,0,0,6">
+                    <WrapPanel Margin="4">
+                        <Label Target="{Binding ElementName=PageRange}" Content="_Páginas" VerticalAlignment="Center"/>
+                        <TextBox x:Name="PageRange" MinWidth="100" Padding="4" VerticalContentAlignment="Center" ToolTip="Por exemplo, 1-3, 5. Deixe em branco para marcar a página visível."/>
+                        <Button x:Name="MarkPagesButton" Content="Marcar páginas" Click="MarkPages" Padding="8,4" Margin="6,0"/>
+                        <TextBlock Text="Exemplo: 1-3, 5. Em branco usa a página visível." VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </WrapPanel>
+                </Expander>
+                <Expander x:Name="SearchOptions" Header="Localizar texto para tarjar" Margin="0,0,0,6">
+                    <WrapPanel Margin="4">
+                        <Label Target="{Binding ElementName=PatternPicker}" Content="_Buscar por"/>
+                        <ComboBox x:Name="PatternPicker" SelectedIndex="0" Margin="0,0,6,0" VerticalAlignment="Center" SelectionChanged="ChangePattern">
+                            <ComboBoxItem Content="Texto"/><ComboBoxItem Content="Expressão regular"/>
+                            <ComboBoxItem Content="CPF" Tag="Cpf"/><ComboBoxItem Content="CNPJ" Tag="Cnpj"/>
+                            <ComboBoxItem Content="E-mail" Tag="Email"/><ComboBoxItem Content="Telefone brasileiro" Tag="PhoneBr"/>
+                            <ComboBoxItem Content="Todos os dados pessoais" Tag="AllSensitiveBrazil"/>
+                        </ComboBox>
+                        <Label Target="{Binding ElementName=SearchPhrase}" Content="_Texto"/>
+                        <TextBox x:Name="SearchPhrase" MinWidth="145" Padding="4" VerticalContentAlignment="Center"/>
+                        <Label Target="{Binding ElementName=KeepSuffix}" Content="Manter últimos caracteres"/>
+                        <TextBox x:Name="KeepSuffix" Text="0" Width="38" Padding="4" VerticalContentAlignment="Center"/>
+                        <CheckBox x:Name="MatchCase" Content="Diferenciar maiúsculas" Margin="8,0" VerticalAlignment="Center"/>
+                        <Button x:Name="MarkTextButton" Content="Marcar ocorrências" Click="MarkText" Padding="8,4"/>
+                    </WrapPanel>
+                </Expander>
+                <CheckBox x:Name="KeepSearchable" Margin="0,4,0,0">
+                    <TextBlock Text="Reconhecer o texto visível para pesquisa (OCR local)" TextWrapping="Wrap"/>
+                </CheckBox>
+            </StackPanel>
+        </ScrollViewer>
+        <TextBlock x:Name="Status" DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <TextBlock DockPanel.Dock="Bottom" Text="Arraste na página para marcar uma área." TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <Border x:Name="PageViewport" Background="{DynamicResource ShellCanvasBrush}" Padding="4">
+            <Viewbox Stretch="Uniform">
+                <Grid x:Name="Paper">
+                    <Image x:Name="PageImage" Stretch="Fill"/>
+                    <Canvas x:Name="Overlay" Background="Transparent" Cursor="Cross" MouseLeftButtonDown="StartDrag"
+                            MouseMove="MoveDrag" MouseLeftButtonUp="EndDrag" LostMouseCapture="LostDrag" ClipToBounds="True"/>
+                </Grid>
+            </Viewbox>
+        </Border>
+    </DockPanel>
+</Window>

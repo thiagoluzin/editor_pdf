@@ -1,0 +1,14 @@
+<Window x:Class="PDFStudio.App.PdfCraftDesktopWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="PdfCraft · PDF Studio Local"
+        WindowStartupLocation="CenterOwner" WindowState="Maximized" Width="1100" Height="750" Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="8,4">
+            <Button DockPanel.Dock="Right" Content="Voltar ao PDF Studio" Click="ReturnClick" Padding="10,4"/>
+            <Button x:Name="ReturnOtherFile" DockPanel.Dock="Right" Content="Voltar com outro PDF…" Click="ChooseFile" Margin="0,0,6,0" Padding="10,4"/>
+            <Button x:Name="AuditFileButton" DockPanel.Dock="Right" Content="Verificar acessibilidade…" Click="AuditFile" Margin="0,0,6,0" Padding="10,4"/>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" Text="Abrindo o editor desktop…"/>
+        </DockPanel>
+        <Border x:Name="Viewport"/>
+    </DockPanel>
+</Window>

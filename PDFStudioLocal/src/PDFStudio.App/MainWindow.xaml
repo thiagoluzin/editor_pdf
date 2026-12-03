@@ -1,9 +1,13 @@
-﻿<Window x:Class="PDFStudio.App.MainWindow"
+<Window x:Class="PDFStudio.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:outline="clr-namespace:PDFStudio.App"
         xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
-        Title="PDF Studio Local — Adobe Acrobat Pro DC Edition"
-        Height="820" Width="1360"
+        Title="FolioForge"
+        viewing:SpellingReview.Preferences="{Binding Spelling}"
+        viewing:PageEdgeShadow.ShowShadows="{Binding ShowPageShadows, FallbackValue=True}"
+        AllowDrop="True" DragOver="OverTabStrip" Drop="DropOnTabStrip"
+        Height="820" Width="1360" UseLayoutRounding="True"
         WindowStartupLocation="CenterScreen"
         Icon="/PDFStudio.App;component/appicon.ico"
         Background="{DynamicResource ShellBackgroundBrush}"
@@ -13,11 +17,19 @@
         <KeyBinding Key="O" Modifiers="Ctrl" Command="{Binding OpenCommand}" />
         <KeyBinding Key="T" Modifiers="Ctrl" Command="{Binding OpenNewTabCommand}" />
         <KeyBinding Key="P" Modifiers="Ctrl" Command="{Binding PrintCommand}" />
+        <KeyBinding Key="D" Modifiers="Ctrl" Command="{x:Static ApplicationCommands.Properties}" />
         <KeyBinding Key="K" Modifiers="Ctrl" Command="{Binding ToggleCommandPaletteCommand}" />
+        <KeyBinding Key="H" Modifiers="Control+Shift" Command="{x:Static viewing:PdfViewerControl.AutomaticScrollCommand}"/>
+        <KeyBinding Key="OemPlus" Modifiers="Ctrl" Command="{Binding ZoomInCommand}"/>
+        <KeyBinding Key="Add" Modifiers="Ctrl" Command="{Binding ZoomInCommand}"/>
+        <KeyBinding Key="OemMinus" Modifiers="Ctrl" Command="{Binding ZoomOutCommand}"/>
+        <KeyBinding Key="Subtract" Modifiers="Ctrl" Command="{Binding ZoomOutCommand}"/>
         <KeyBinding Key="F9" Command="{Binding AbrirPainelRegioesCommand}" />
         <KeyBinding Key="Next" Command="{Binding NextPageCommand}" />
         <KeyBinding Key="Prior" Command="{Binding PreviousPageCommand}" />
         <KeyBinding Key="Home" Command="{Binding FirstPageCommand}" />
+        <KeyBinding Key="Left" Modifiers="Alt" Command="{Binding Viewer.PreviousViewCommand}"/>
+        <KeyBinding Key="Right" Modifiers="Alt" Command="{Binding Viewer.NextViewCommand}"/>
         <KeyBinding Key="End" Command="{Binding LastPageCommand}" />
         <KeyBinding Key="F" Modifiers="Ctrl" Command="{Binding FocusSearchCommand}" />
         <KeyBinding Key="C" Modifiers="Ctrl" Command="{Binding CopyCommand}" />
@@ -29,6 +41,8 @@
     </Window.InputBindings>
 
     <Window.Resources>
+        <outline:BookmarkDisclosure x:Key="BookmarkDisclosure"/>
+        <CollectionViewSource x:Key="SidebarComments" Source="{Binding PageAnnotations}" Filter="MatchSidebarComment"/>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
         <Style x:Key="AcrobatHeaderButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
@@ -147,6 +161,11 @@
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style x:Key="AcrobatRightToolButtonStyle" TargetType="Button">
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate>
+                </Setter.Value>
+            </Setter>
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource ShellForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ShellBorderBrush}" />
@@ -200,20 +219,59 @@
         </Style>
     </Window.Resources>
 
-    <DockPanel>
+    <Grid>
+    <DockPanel x:Name="EditorShell">
+        <DockPanel x:Name="EditorHeader" DockPanel.Dock="Top" LastChildFill="False"
+                   Visibility="{Binding ShowChrome, Converter={StaticResource BooleanToVisibilityConverter}}">
         <!-- Menu Clássico Windows/Acrobat Pro DC -->
-        <Menu DockPanel.Dock="Top"
+        <Menu x:Name="MainMenu" DockPanel.Dock="Top"
               Background="{DynamicResource ShellBackgroundBrush}"
               Foreground="{DynamicResource ShellForegroundBrush}">
             <MenuItem Header="Arquivo">
+                <MenuItem Header="Exportar páginas como imagem, texto, Markdown ou outro formato…" Click="ExportDocumentPages" IsEnabled="{Binding HasDocument}"/>
                 <MenuItem Header="Abrir..." InputGestureText="Ctrl+O" Command="{Binding OpenCommand}" />
+                <MenuItem Header="Verificar acessibilidade de um arquivo…" Click="CheckFileAccessibility"/>
+                <MenuItem Header="Nova janela" Click="OpenAdditionalWindow"/>
+                <MenuItem Header="Mover aba para nova janela" Click="DetachCurrentTab" IsEnabled="{Binding HasDocument}"/>
                 <MenuItem Header="Abrir em nova aba..." InputGestureText="Ctrl+T" Command="{Binding OpenNewTabCommand}" />
+                <MenuItem x:Name="RecentDocuments" Header="Documentos recentes" SubmenuOpened="ShowRecentDocuments">
+                    <MenuItem Header="Nenhum documento recente" IsEnabled="False"/>
+                </MenuItem>
+                <MenuItem Header="Recuperar rascunhos..." Click="OnRecoverDrafts" IsEnabled="{Binding CanInteract}"/>
                 <MenuItem Header="Salvar" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
                 <MenuItem Header="Salvar como..." Command="{Binding SaveAsCommand}" />
+                <MenuItem Header="Recarregar versão salva" Command="{Binding ReloadFileCommand}"/>
+                <MenuItem Header="Versões guardadas…" Click="OpenNamedVersions" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Fechar todos os documentos" Command="{Binding CloseAllTabsCommand}"/>
                 <Separator />
+                <MenuItem Header="Imprimir área da página…" Click="PrintPageArea" IsEnabled="{Binding HasDocument}"/>
                 <MenuItem Header="Imprimir..." InputGestureText="Ctrl+P" Command="{Binding PrintCommand}" />
+                <MenuItem Header="Montagem e prévia de impressão…" Click="OnPrintLayout" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Propriedades e anexos..." InputGestureText="Ctrl+D" Command="{x:Static ApplicationCommands.Properties}" />
+                <MenuItem Header="Editar metadados adicionais (XMP)…" Click="EditXmp" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Salvar cópia otimizada…" Click="OptimizeCopy" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="E-mail com o PDF anexo" IsEnabled="{Binding IsDocumentViewActive}">
+                    <MenuItem Header="Abrir no aplicativo de e-mail…" Click="ComposeEmail"/>
+                    <MenuItem Header="Salvar rascunho no computador…" Click="SaveEmailDraft"/>
+                </MenuItem>
+                <MenuItem Header="Salvar cópia sem informações ocultas…" Click="SaveSanitizedCopy" IsEnabled="{Binding HasDocument}"
+                          ToolTip="Remover metadados, anotações, campos, anexos e outras informações ocultas da cópia"/>
+                <MenuItem Header="Endereço base dos links…" Click="EditBaseAddress" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Identidade digital e certificado público…" Click="OpenDigitalIdentity"/>
+                <MenuItem Header="Digitalizar para PDFs separados…" Click="ScanToSeparateFiles"/>
+                <MenuItem Header="Digitalizar para PDF/A-2b…" Click="ScanToArchive" IsEnabled="{Binding CanInteract}"/>
+                <MenuItem x:Name="ScanPresetMenu" Header="Perfil do scanner" SubmenuOpened="ShowScanPresets">
+                    <MenuItem IsEnabled="False" Header="Perfis de digitalização"/>
+                </MenuItem>
+                <MenuItem Header="Criar portfólio PDF..." Click="OnCreatePortfolio" />
+                <MenuItem Header="Explorar portfólio e anexos..." Click="OnBrowsePortfolio" IsEnabled="{Binding HasDocument}" />
+                <MenuItem Header="Gerenciar anexos…" Click="ManageAttachments" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Mapa geográfico e importação de GeoTIFF…" Click="OpenGeospatialMap"/>
                 <Separator />
                 <MenuItem Header="Exportar para">
+                    <MenuItem Header="Reconhecer digitalizações nas exportações editáveis" IsCheckable="True"
+                              IsChecked="{Binding RecognizeScansOnExport, Mode=TwoWay}"/>
+                    <Separator/>
                     <MenuItem Header="Word (.docx) — Modo editável..." Command="{Binding ExportWordCommand}" />
                     <MenuItem Header="Word (.docx) — Alta fidelidade..." Command="{Binding ExportWordFidelityCommand}" />
                     <MenuItem Header="Excel (.xlsx) - tabelas..." Command="{Binding ExportExcelCommand}" />
@@ -224,58 +282,191 @@
                 <MenuItem Header="Sair" InputGestureText="Alt+F4" Click="OnExitClick" />
             </MenuItem>
             <MenuItem Header="Editar">
-                <MenuItem Header="Desfazer" InputGestureText="Ctrl+Z" Command="{Binding UndoCommand}" />
-                <MenuItem Header="Refazer" InputGestureText="Ctrl+Y" Command="{Binding RedoCommand}" />
+                <MenuItem x:Name="DocumentPreferencesMenu" Header="Preferências de documentos…" Click="EditDocumentPreferences"/>
+                <MenuItem Header="Biblioteca de carimbos…" Click="ShowStampLibrary"/>
+                <MenuItem Header="Selecionar todo o texto do PDF" Command="ApplicationCommands.SelectAll" CommandTarget="{Binding RelativeSource={RelativeSource AncestorType=Window}}" InputGestureText="Ctrl+A"/>
+                <MenuItem Header="Copiar texto selecionado" Command="{Binding CopyCommand}" InputGestureText="Ctrl+C" ToolTip="Arraste sobre o texto para selecionar. Use Alt e arraste para selecionar uma coluna."/>
+                <MenuItem Header="Copiar texto mantendo o layout" Click="CopyTextWithLayout" IsEnabled="{Binding HasSelection}"/>
+                <MenuItem x:Name="TagSelectionMenu" Header="Criar tag da seleção" IsEnabled="{Binding HasSelection}">
+                    <MenuItem x:Name="TagParagraphMenu" Header="Parágrafo" Tag="P" Click="TagSelectedText"/>
+                    <MenuItem Header="Trecho de texto" Tag="Span" Click="TagSelectedText"/>
+                    <MenuItem Header="Citação" Tag="Quote" Click="TagSelectedText"/>
+                    <Separator/>
+                    <MenuItem x:Name="TagHeadingMenu" Header="Título de nível 1" Tag="H1" Click="TagSelectedText"/>
+                    <MenuItem Header="Título de nível 2" Tag="H2" Click="TagSelectedText"/>
+                    <MenuItem Header="Título de nível 3" Tag="H3" Click="TagSelectedText"/>
+                    <MenuItem Header="Título de nível 4" Tag="H4" Click="TagSelectedText"/>
+                    <MenuItem Header="Título de nível 5" Tag="H5" Click="TagSelectedText"/>
+                    <MenuItem Header="Título de nível 6" Tag="H6" Click="TagSelectedText"/>
+                </MenuItem>
+                <MenuItem Header="Copiar área da página como imagem…" Click="CopyPageSnapshot" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Copiar imagem selecionada" Click="CopySelectedImage" IsEnabled="{Binding Viewer.CanCopySelectedImage, FallbackValue=False}"/>
+                <MenuItem Header="Editar imagem em aplicativo local…" Click="EditSelectedImageExternally" IsEnabled="{Binding Viewer.CanReplaceSelectedImage, FallbackValue=False}"/>
+                <MenuItem Header="Pesquisar em uma pasta de PDFs…" InputGestureText="Ctrl+Shift+F" Click="OpenFolderSearch"/>
+                <MenuItem Header="Filtrar comentários do documento…" Click="FilterDocumentComments" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Pesquisar texto, comentários e marcadores…" Click="FindDocumentContent" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Localizar e substituir texto…" InputGestureText="Ctrl+H" Command="ApplicationCommands.Replace"/>
+                <MenuItem Header="Formatar trecho de texto…" Click="FormatTextSelection" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Links" IsEnabled="{Binding HasDocument}">
+                    <MenuItem Header="Criar link de navegação…" Click="AddNavigationLink"/>
+                    <MenuItem Header="Criar link de camadas…" Click="AddLayerLink"/>
+                    <MenuItem Header="Criar link para artigo neste PDF…" Click="AddArticleLink"/>
+                    <MenuItem Header="Criar link para artigo em outro PDF…" Click="AddArticleLink" Tag="External"/>
+                    <MenuItem Header="Criar link para PDF anexado…" Click="AddEmbeddedLink"/>
+                    <MenuItem Header="Converter endereços do texto em links" Click="EditDocumentLinks" Tag="DetectAddresses"/>
+                    <MenuItem Header="Remover links da página atual" Click="EditDocumentLinks" Tag="RemoveOnPage"/>
+                    <MenuItem Header="Remover links de todo o documento" Click="EditDocumentLinks" Tag="RemoveInDocument"/>
+                </MenuItem>
+                <MenuItem Header="{Binding UndoMenuLabel}" InputGestureText="Ctrl+Z" Command="{Binding UndoCommand}" />
+                <MenuItem Header="{Binding RedoMenuLabel}" InputGestureText="Ctrl+Y" Command="{Binding RedoCommand}" />
                 <Separator />
                 <MenuItem Header="Adicionar Marcador na página" Command="{Binding AddBookmarkCommand}" />
             </MenuItem>
             <MenuItem Header="Exibir">
+                <MenuItem x:Name="ReadModeItem" Header="Modo de leitura" InputGestureText="Shift+F11" Click="ToggleReading" IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem x:Name="FullScreenItem" Header="Tela cheia" InputGestureText="F11" Click="ToggleFullScreen" IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem Header="Apresentação em tela cheia" IsEnabled="{Binding IsDocumentViewActive}">
+                    <MenuItem x:Name="PresentSaved" Header="Iniciar conforme preferências" Tag="prefs" Click="StartPresentation"/>
+                    <MenuItem x:Name="PresentManual" Header="Iniciar com avanço manual" Tag="0" Click="StartPresentation"/>
+                    <MenuItem Header="Avançar a cada 5 segundos" Tag="5" Click="StartPresentation"/>
+                    <MenuItem Header="Avançar a cada 10 segundos" Tag="10" Click="StartPresentation"/>
+                    <MenuItem Header="Avançar a cada 30 segundos" Tag="30" Click="StartPresentation"/>
+                    <Separator/>
+                    <MenuItem x:Name="PresentationLoop" Header="Recomeçar após a última página" IsCheckable="True"/>
+                    <MenuItem x:Name="PresentationClick" Header="Avançar ao clicar na página" IsCheckable="True" IsChecked="True"/>
+                </MenuItem>
+                <MenuItem Header="Visualização anterior" Command="{Binding Viewer.PreviousViewCommand}" InputGestureText="Alt+←"/>
+                <MenuItem Header="Destinos nomeados…" Click="ShowNamedDestinations" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Próxima visualização" Command="{Binding Viewer.NextViewCommand}" InputGestureText="Alt+→"/>
+                <MenuItem x:Name="ReadingCursorMenu" Header="Mostrar cursor de seleção de texto" IsCheckable="True"
+                          IsChecked="{Binding KeyboardCursor, Mode=TwoWay}" ToolTip="Na página, use as setas para percorrer o texto. Segure Shift para selecionar."/>
+                <MenuItem Header="Usar atalhos de uma tecla na página" IsCheckable="True" IsChecked="{Binding SingleKeyTools, Mode=TwoWay}"
+                          ToolTip="H para mão, V para selecionar texto, E para editar objetos e Z para ampliar uma área."/>
+                <MenuItem Header="Ferramenta mão para arrastar a página" IsCheckable="True" IsChecked="{Binding Viewer.UseHandTool, Mode=TwoWay}" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Ampliar uma área da página" Click="StartAreaZoom" IsEnabled="{Binding IsDocumentViewActive}" ToolTip="Arraste um retângulo na página. Esc cancela."/>
+                <MenuItem Header="Visão geral e zoom…" Click="ShowPageOverview" IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem Header="Zoom por arraste" Click="StartDragZoom" IsEnabled="{Binding IsDocumentViewActive}" ToolTip="Arraste para cima para ampliar ou para baixo para reduzir. Esc cancela."/>
+                <MenuItem Header="Ajustar ao conteúdo visível" Click="FitVisibleContent" IsEnabled="{Binding IsDocumentViewActive}" ToolTip="Amplia o conteúdo e deixa de fora as margens em branco."/>
+                <MenuItem Header="Reconhecer endereços no texto" IsCheckable="True" IsChecked="{Binding Viewer.DetectTextAddresses, Mode=TwoWay}" IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem Header="Lupa de leitura (3×)" IsCheckable="True" IsChecked="{Binding Viewer.ShowLoupe, Mode=TwoWay}" IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem Header="Camadas do PDF…" Click="ShowLayers" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem x:Name="ShowCommentsMenu" Header="Mostrar comentários na página" IsCheckable="True" IsChecked="{Binding ShowComments, Mode=TwoWay}"
+                          IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem x:Name="ShowConnectorLinesMenu" Header="Mostrar linhas conectoras dos comentários" IsCheckable="True" IsChecked="{Binding ShowConnectorLines, Mode=TwoWay}"
+                          IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem Header="Mostrar espessura das linhas" IsCheckable="True" IsChecked="{Binding Viewer.ShowLineWeights, Mode=TwoWay}"
+                          IsEnabled="{Binding IsDocumentViewActive}"/>
+                <MenuItem Header="Artigos do PDF…" Click="ShowArticles" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Réguas e grade" IsEnabled="{Binding HasDocument}">
+                    <MenuItem Header="Mostrar caixas de arte, corte e sangria" IsCheckable="True" IsChecked="{Binding Viewer.ShowPrintBoxes, Mode=TwoWay}"
+                              ToolTip="Arte em azul pontilhado, corte em verde e sangria em vermelho tracejado."/>
+                    <MenuItem Header="Mostrar réguas" ToolTip="Arraste da régua para criar uma guia." IsCheckable="True" IsChecked="{Binding Viewer.ShowRulers, Mode=TwoWay}"/>
+                    <MenuItem Header="Mostrar guias" IsCheckable="True" IsChecked="{Binding Viewer.ShowGuides, Mode=TwoWay}"/>
+                    <MenuItem Header="Alinhar textos e imagens às guias" IsCheckable="True" IsChecked="{Binding Viewer.SnapToGuides, Mode=TwoWay}"/>
+                    <MenuItem Header="Remover todas as guias" Click="ClearPageGuides"/>
+                    <MenuItem Header="Mostrar coordenadas do ponteiro" IsCheckable="True" IsChecked="{Binding Viewer.ShowPointerCoordinates, Mode=TwoWay}"/>
+                    <MenuItem Header="Mostrar grade" IsCheckable="True" IsChecked="{Binding Viewer.ShowGrid, Mode=TwoWay}"/>
+                    <MenuItem Header="Alinhar textos e imagens à grade ao arrastar" IsCheckable="True" IsChecked="{Binding Viewer.SnapToGrid, Mode=TwoWay}"/>
+                </MenuItem>
+                <MenuItem Header="Disposição das páginas" IsEnabled="{Binding HasDocument}">
+                    <MenuItem Header="Girar visualização para a direita" Tag="90" Click="RotateView"/>
+                    <MenuItem Header="Girar visualização para a esquerda" Tag="-90" Click="RotateView"/>
+                    <Separator/>
+                    <MenuItem Header="Mostrar espaço entre páginas" IsCheckable="True" IsChecked="{Binding Viewer.ShowPageGaps, Mode=TwoWay}"/>
+                    <MenuItem Header="Rolagem contínua" Tag="Continuous" Click="ChangePageDisplay"/>
+                    <MenuItem Header="Rolagem automática" InputGestureText="Ctrl+Shift+H" Command="{x:Static viewing:PdfViewerControl.AutomaticScrollCommand}"
+                              IsCheckable="True" IsChecked="{Binding IsAutoScrolling, ElementName=PrimaryViewerControl, Mode=OneWay}"
+                              ToolTip="Use 0 a 9 para escolher a velocidade, − para inverter e Esc para parar."/>
+                    <MenuItem Header="Uma página" Tag="Single" Click="ChangePageDisplay"/>
+                    <MenuItem Header="Duas páginas lado a lado" Tag="Facing" Click="ChangePageDisplay"/>
+                    <MenuItem Header="Duas páginas com rolagem contínua" Tag="FacingContinuous" Click="ChangePageDisplay"/>
+                    <MenuItem Header="Mostrar capa à direita na vista dupla" IsCheckable="True" IsChecked="{Binding Viewer.ShowCoverPage, Mode=TwoWay}" IsEnabled="{Binding HasDocument}"/>
+                </MenuItem>
+                <MenuItem x:Name="AccessibleReadingMenu" Header="Leitura de texto e voz…" InputGestureText="Ctrl+Shift+Y" Click="OnAccessibleReading" IsEnabled="{Binding HasDocument}"/>
                 <MenuItem Header="Início" Command="{Binding ShowHomeViewCommand}" />
                 <MenuItem Header="Central de Ferramentas" Command="{Binding ShowToolsCenterCommand}" />
                 <MenuItem Header="Documento ativo" Command="{Binding ShowDocumentViewCommand}" />
                 <Separator />
-                <MenuItem Header="Ajustar a largura" Command="{Binding FitWidthCommand}" IsEnabled="{Binding HasDocument}" />
-                <MenuItem Header="Ajustar a pagina" Command="{Binding FitPageCommand}" IsEnabled="{Binding HasDocument}" />
+                <MenuItem Header="Ajustar à largura" Command="{Binding FitWidthCommand}" IsEnabled="{Binding HasDocument}" />
+                <MenuItem Header="Tamanho real (100%)" InputGestureText="Ctrl+1" Click="ShowActualSize" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Ajustar à altura" Command="{Binding FitHeightCommand}" IsEnabled="{Binding HasDocument}" />
+                <MenuItem Header="Ajustar à página" Command="{Binding FitPageCommand}" IsEnabled="{Binding HasDocument}" />
                 <MenuItem Header="Ampliar" Command="{Binding ZoomInCommand}" IsEnabled="{Binding HasDocument}" />
                 <MenuItem Header="Reduzir" Command="{Binding ZoomOutCommand}" IsEnabled="{Binding HasDocument}" />
                 <Separator />
                 <MenuItem Header="Diagnóstico por página" InputGestureText="F8" Command="{Binding ToggleDiagnosticsCommand}" />
                 <MenuItem Header="Painel esquerdo (Miniaturas / Marcadores / Comentários)" Command="{Binding ToggleLeftRailCommand}" />
                 <MenuItem Header="Visualização dividida (Split View)" Command="{Binding ToggleSplitViewCommand}" />
+                <MenuItem Header="Dividir em quatro painéis sincronizados…" IsEnabled="{Binding HasDocument}" Click="OpenSpreadsheetSplit"/>
                 <Separator />
                 <MenuItem Header="Modo escuro da interface" Command="{Binding ToggleDarkModeCommand}" />
-                <MenuItem Header="Modo escuro inteligente nas páginas" Command="{Binding ToggleSmartPageInvertCommand}" />
+                <MenuItem Header="Usar tema do Windows" IsCheckable="True" IsChecked="{Binding FollowWindowsTheme, Mode=TwoWay}"/>
+                <MenuItem Header="Cores das páginas para leitura" SubmenuOpened="ShowReadingColors">
+                    <MenuItem Header="Cores originais" Tag="Original" IsCheckable="True" Click="SetReadingColors"/>
+                    <MenuItem Header="Modo escuro inteligente" Tag="SmartDark" IsCheckable="True" Click="SetReadingColors"/>
+                    <MenuItem Header="Branco sobre preto" Tag="WhiteOnBlack" IsCheckable="True" Click="SetReadingColors"/>
+                    <MenuItem Header="Amarelo sobre preto" Tag="YellowOnBlack" IsCheckable="True" Click="SetReadingColors"/>
+                    <MenuItem Header="Preto sobre branco" Tag="BlackOnWhite" IsCheckable="True" Click="SetReadingColors"/>
+                </MenuItem>
                 <MenuItem Header="Paleta de comandos..." InputGestureText="Ctrl+K" Command="{Binding ToggleCommandPaletteCommand}" />
             </MenuItem>
             <MenuItem Header="Documento" IsEnabled="{Binding HasDocument}">
-                <MenuItem Header="Pré-processamento da página..." Click="OnOpenPreprocessClick" />
-                <MenuItem Header="Reconhecer texto da pagina (OCR)..." Command="{Binding OcrPageCommand}" ToolTip="{Binding OcrTooltip}" />
+                <MenuItem Header="Substituir conteúdo de páginas…" Click="ReplacePageContent"/>
+                <MenuItem Header="Inserir páginas">
+                    <MenuItem Header="Do arquivo, após a página atual…" Click="InsertPageFiles"/>
+                    <MenuItem Header="Do scanner, após a página atual…" Click="InsertScan"/>
+                    <MenuItem Header="Do scanner, ao final do documento…" Click="AppendScan"/>
+                    <MenuItem Header="Da área de transferência, antes da página" Click="InsertClipboardBefore"/>
+                    <MenuItem Header="Da área de transferência, após a página" Click="InsertClipboardAfter"/>
+                </MenuItem>
+                <MenuItem Header="Pré-processamento da página…" Click="OnOpenPreprocessClick" IsEnabled="{Binding CanInteract}"/>
+                <MenuItem Header="Limpar imagem digitalizada…" Click="CleanScanImage" IsEnabled="{Binding CanInteract}"/>
+                <MenuItem Header="Reconhecer texto da página atual (OCR)" Command="{Binding OcrPageCommand}" ToolTip="{Binding OcrTooltip}" />
+                <MenuItem Header="Converter digitalização em texto e imagem editáveis…" Command="{Binding ConvertScannedPageCommand}"
+                          ToolTip="Converte as linhas da página atual em texto do PDF. A fonte é estimada a partir da imagem." />
+                <MenuItem Header="Reconhecer texto em páginas…" Click="RecognizePages" IsEnabled="{Binding CanInteract}"/>
+                <MenuItem Header="Reconhecer e revisar texto digitalizado…" Click="ReviewRecognizedPages" IsEnabled="{Binding CanInteract}"/>
+                <MenuItem Header="Idioma do reconhecimento de texto" IsEnabled="{Binding CanInteract}">
+                    <MenuItem StaysOpenOnClick="True">
+                        <MenuItem.Header>
+                            <ComboBox ItemsSource="{Binding OcrLanguages}" SelectedItem="{Binding OcrLanguage,Mode=TwoWay}" DisplayMemberPath="Title" MinWidth="240" AutomationProperties.Name="Idioma do reconhecimento de texto"/>
+                        </MenuItem.Header>
+                    </MenuItem>
+                </MenuItem>
                 <MenuItem Header="Cancelar OCR" Command="{Binding OcrCancelCommand}"
                           Visibility="{Binding IsOcrEmAndamento, Converter={StaticResource BooleanToVisibilityConverter}}" />
                 <MenuItem Header="Regioes da pagina escaneada... (F9)" Command="{Binding AbrirPainelRegioesCommand}" />
                 <Separator />
+                <MenuItem x:Name="AnnotationToolsMenu" Header="Anotar na página" Click="ShowPageAnnotationTools" IsEnabled="{Binding CanInteract}"/>
                 <MenuItem Header="Destacar seleção" Command="{Binding AddHighlightCommand}" />
                 <MenuItem Header="Inserir Nota Adesiva" Command="{Binding AddStickyNoteCommand}" />
+                <MenuItem Header="Borracha de traços de tinta" Click="ToggleInkEraser"/>
+                <MenuItem Header="Mover comentários na página" Click="MoveCommentsOnPage"/>
+                <MenuItem Header="Medir desenho com encaixe…" Click="MeasureDrawing" IsEnabled="{Binding CanInteract}"/>
                 <MenuItem Header="Aplicar Carimbo APROVADO" Command="{Binding AddStampCommand}" CommandParameter="APROVADO" />
                 <Separator />
                 <MenuItem Header="Cabeçalho e Rodapé..." Command="{Binding ApplyHeaderFooterCommand}" />
+                <MenuItem Header="Organizar páginas em grade…" Click="OrganizePages" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Criar marcadores a partir de títulos" IsEnabled="{Binding HasDocument}">
+                    <MenuItem Header="Usar títulos das tags" Click="CreateHeadingBookmarks"/>
+                    <MenuItem Header="Escolher estilos de texto…" Tag="estilos" Click="CreateHeadingBookmarks"/>
+                </MenuItem>
                 <MenuItem Header="Marca d'Água..." Command="{Binding ApplyWatermarkCommand}" />
+                <MenuItem Header="Marca d'água de imagem ou PDF…" Click="ApplyFileWatermark" IsEnabled="{Binding HasDocument}"/>
                 <MenuItem Header="Numeração Bates..." Command="{Binding ApplyBatesNumberingCommand}" />
-                <MenuItem Header="Recortar página (/CropBox)..." Command="{Binding ApplyCropCurrentPageCommand}" />
+                <MenuItem Header="Remover numeração Bates" Command="{Binding RemoveBatesNumberingCommand}" />
+                <MenuItem Header="Recortar página por seleção…" Click="CropPageBySelection" IsEnabled="{Binding HasDocument}" />
+                <MenuItem Header="Alterar tamanho da página…" Click="ChangePagePaper" IsEnabled="{Binding HasDocument}"/>
+                <MenuItem Header="Aplicar margem de recorte" Command="{Binding ApplyCropCurrentPageCommand}" />
+                <MenuItem Header="Remover margens brancas da página" Command="{Binding RemoveWhiteMarginsCommand}" />
             </MenuItem>
-            <MenuItem Header="Ferramentas">
-                <MenuItem Header="Abrir Central de Ferramentas" Command="{Binding ShowToolsCenterCommand}" />
-                <Separator />
-                <MenuItem Header="Dividir PDF..." Command="{Binding SplitCommand}" />
-                <MenuItem Header="Proteger com senha..." Command="{Binding ProtectPdfCommand}" />
-                <MenuItem Header="Remover senha..." Command="{Binding UnprotectPdfCommand}" />
-                <Separator />
-                <MenuItem Header="Comprimir..." Command="{Binding CompressCommand}" />
-                <MenuItem Header="Criar / Juntar PDF..." Command="{Binding CreatePdfCommand}" />
-                <MenuItem Header="Processar em lote..." Command="{Binding BatchCommand}" />
-            </MenuItem>
+            <MenuItem x:Name="RegisteredToolsMenu" Header="Ferramentas"/>
             <MenuItem Header="Ajuda">
-                <MenuItem Header="Capacidades e limitações..." Click="OnCapabilitiesClick" />
+                <MenuItem Header="Guia do usuário e atalhos…" InputGestureText="F1" Click="OpenUserGuide"/>
+                <MenuItem Header="Atalhos de teclado…" Click="OpenShortcutList"/>
+                <MenuItem Header="Como editar e salvar PDFs…" Click="OnCapabilitiesClick" />
+                <MenuItem Header="Verificar atualizações…" Click="CheckForUpdates"/>
+                <MenuItem Header="Sobre o FolioForge…" Click="AboutEditor"/>
             </MenuItem>
         </Menu>
 
@@ -297,11 +488,13 @@
                     <Button Content="Ferramentas"
                             Style="{StaticResource AcrobatHeaderButtonStyle}"
                             Command="{Binding ShowToolsCenterCommand}" />
+                    <Button Content="PdfCraft" Click="OnPdfCraftDesktop" Style="{StaticResource AcrobatHeaderButtonStyle}"
+                            ToolTip="Abrir o espaço de trabalho PdfCraft com o documento atual" />
                     <Rectangle Width="1" Height="18" Fill="#4A4A4F" Margin="6,0" />
                 </StackPanel>
 
-                <!-- Lado direito: Busca rápida + Tema escuro + Página escura -->
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Ações também disponíveis no menu Exibir. -->
+                <StackPanel x:Name="HeaderActions" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="🔍 Ferramentas (Ctrl+K)"
                             Command="{Binding ToggleCommandPaletteCommand}"
                             Background="#3A3A3E"
@@ -323,8 +516,11 @@
                 </StackPanel>
 
                 <!-- Centro: Abas de Documentos estilo Acrobat DC + '+' -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <ListBox ItemsSource="{Binding Tabs}"
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <ListBox Name="DocumentTabs" ScrollViewer.HorizontalScrollBarVisibility="Auto" ItemsSource="{Binding Tabs}"
+                             AllowDrop="True" PreviewMouseLeftButtonDown="BeginTabDrag" PreviewMouseMove="DragTab"
+                             DragOver="OverTabStrip" Drop="DropOnTabStrip"
                              SelectedItem="{Binding ActiveTab, Mode=TwoWay}"
                              BorderThickness="0"
                              Background="Transparent"
@@ -365,25 +561,28 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
-                    <Button Content="+"
+                    <Button Grid.Column="1" Content="+"
                             Command="{Binding OpenNewTabCommand}"
                             ToolTip="Abrir documento em nova aba (Ctrl+T)"
                             Background="Transparent"
                             Foreground="#DCDCDC"
                             BorderThickness="0"
                             FontWeight="Bold" FontSize="14" Padding="8,2" Margin="4,0" />
-                </StackPanel>
+                </Grid>
             </DockPanel>
         </Border>
 
         <!-- Barra de Documento Assinado (S25) -->
-        <Border DockPanel.Dock="Top"
+        <Border x:Name="SignedDocumentBar" DockPanel.Dock="Top"
                 Background="#FFF3CD"
                 BorderBrush="#E0A800"
                 BorderThickness="0,0,0,1"
                 Padding="10,5"
                 Visibility="{Binding TemAssinatura, Converter={StaticResource BooleanToVisibilityConverter}}">
-            <TextBlock Text="{Binding FaixaAssinatura}" FontWeight="SemiBold" Foreground="#6B5200" HorizontalAlignment="Center" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Ver assinaturas…" Click="OnSignedRevisions" Padding="8,3"/>
+                <TextBlock Text="{Binding FaixaAssinatura}" FontWeight="SemiBold" Foreground="#6B5200" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
         </Border>
 
         <!-- Barra Contextual Secundária Moderna (Acrobat Pro DC + PDFCraft) -->
@@ -391,10 +590,10 @@
                 Background="{DynamicResource ShellSurfaceBrush}"
                 BorderBrush="{DynamicResource ShellBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="10,5">
+                Padding="8,3" Visibility="{Binding IsDocumentViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
             <DockPanel LastChildFill="True">
                 <!-- Busca à direita (nunca espremida) -->
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                <StackPanel x:Name="DocumentSearch" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
                     <Border Background="{DynamicResource ShellBackgroundBrush}"
                             BorderBrush="{DynamicResource ShellBorderBrush}"
                             BorderThickness="1" CornerRadius="5" Padding="6,2">
@@ -418,7 +617,7 @@
                 </StackPanel>
 
                 <!-- Ações principais + Navegação + Ferramentas de Edição -->
-                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ToolBar x:Name="DocumentTools" ToolBarTray.IsLocked="True" Background="Transparent" BorderThickness="0" Padding="0" VerticalAlignment="Center">
                     <Button Content="Abrir" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OpenCommand}" ToolTip="Abrir PDF (Ctrl+O)" />
                     <Button Content="Salvar" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding SaveCommand}" FontWeight="SemiBold" ToolTip="Salvar alterações (Ctrl+S)" />
                     <Button Content="Imprimir" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding PrintCommand}" ToolTip="Imprimir (Ctrl+P)" />
@@ -427,9 +626,10 @@
                     <Rectangle Width="1" Height="20" Fill="{DynamicResource ShellBorderBrush}" Margin="6,0" />
 
                     <Button Content="◀" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding PreviousPageCommand}" IsEnabled="{Binding HasDocument}" Padding="5,3" ToolTip="Página anterior" />
-                    <TextBox Width="38" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Margin="2,0" Padding="2,3"
+                    <TextBox MinWidth="38" MaxWidth="100" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Margin="2,0" Padding="2,3"
                              IsEnabled="{Binding HasDocument}"
-                             Text="{Binding TargetPage, UpdateSourceTrigger=PropertyChanged}">
+                             ToolTip="Digite o rótulo da página ou use # seguido da posição no arquivo" AutomationProperties.Name="Número ou rótulo da página"
+                             Text="{Binding PageAddress, UpdateSourceTrigger=PropertyChanged}">
                         <TextBox.InputBindings>
                             <KeyBinding Key="Enter" Command="{Binding GoToPageCommand}" />
                         </TextBox.InputBindings>
@@ -439,7 +639,10 @@
 
                     <Button Content="−" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding ZoomOutCommand}" Width="24" IsEnabled="{Binding HasDocument}" FontWeight="Bold" />
                     <Border Background="{DynamicResource ShellBackgroundBrush}" BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="7,3" Margin="2,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ZoomDisplayText}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBox x:Name="ZoomEntry" Text="{Binding ZoomDisplayText, Mode=OneWay}" FontSize="11.5" Width="56"
+                                 HorizontalContentAlignment="Center" Background="Transparent" BorderThickness="0" Padding="1"
+                                 Foreground="{DynamicResource ShellForegroundBrush}" PreviewKeyDown="EditZoomKey" LostKeyboardFocus="FinishZoomEntry"
+                                 AutomationProperties.Name="Porcentagem de zoom" ToolTip="Digite a porcentagem e pressione Enter"/>
                     </Border>
                     <ComboBox Width="58" Margin="2,0" IsEditable="False" FontSize="11"
                               ItemsSource="{Binding ZoomPresets}"
@@ -457,46 +660,137 @@
                     <ToggleButton x:Name="EditModeToggle" Content="✏ Editar PDF" Style="{StaticResource ModernModeToggleStyle}"
                                   IsEnabled="{Binding HasDocument}"
                                   IsChecked="{Binding Viewer.IsEditMode, Mode=TwoWay}"
-                                  ToolTip="Ativar modo de edição de texto e imagens (clique para selecionar, duplo clique ou clique novamente para digitar)" />
+                                  ToolTip="Clique para selecionar, arraste para mover ou dê dois cliques para editar o texto." />
                     <ToggleButton x:Name="InsertModeToggle" Content="T+ Inserir texto" Style="{StaticResource ModernModeToggleStyle}"
                                   IsEnabled="{Binding HasDocument}"
                                   IsChecked="{Binding Viewer.IsInsertMode, Mode=TwoWay}" />
                     <ToggleButton x:Name="InsertImageModeToggle" Content="🖼 Imagem" Style="{StaticResource ModernModeToggleStyle}"
                                   IsEnabled="{Binding HasDocument}"
                                   IsChecked="{Binding Viewer.IsImageInsertMode, Mode=TwoWay}" />
-                    <Button Content="🖍 Destacar" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding AddHighlightCommand}" ToolTip="Destacar seleção / página" />
+                    <Button Content="🖍 Destacar" Style="{StaticResource ModernToolButtonStyle}" Click="StartPageHighlight" IsEnabled="{Binding CanInteract}" ToolTip="Clique em uma palavra ou arraste para destacar um trecho" />
                     <Button Content="📝 Nota" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding AddStickyNoteCommand}" ToolTip="Adicionar Nota Adesiva" />
                     <Button Content="🔖 Carimbo" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar" ToolTip="Comentar, Carimbo, Marca d'Água e Bates" />
-                    <Button Content="✍ Assinar" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" ToolTip="Preencher e Assinar / Formulários" />
+                    <Button Content="✍ Assinar" Style="{StaticResource ModernToolButtonStyle}" Click="OnFillFlatForm" ToolTip="Preencher e assinar na página" />
                     <Button Content="OCR" Style="{StaticResource ModernToolButtonStyle}" Command="{Binding OcrPageCommand}" ToolTip="{Binding OcrTooltip}" FontWeight="SemiBold" />
-                </WrapPanel>
+                </ToolBar>
             </DockPanel>
         </Border>
 
         <!-- Barra de Status Inferior -->
-        <StatusBar DockPanel.Dock="Bottom"
+        <TextBlock DockPanel.Dock="Top" Margin="8,3" Text="{Binding EditableCopyNotice}" ToolTip="{Binding EditableCopyNotice}"
+                   TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding EditableCopyNotice}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        <DataTrigger Binding="{Binding HasDocument}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+        <WrapPanel DockPanel.Dock="Top" Margin="8,4" Visibility="{Binding ActiveTab.HasDiskChange, TargetNullValue=Collapsed, FallbackValue=Collapsed, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock Text="{Binding ActiveTab.DiskChangeNotice}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" AutomationProperties.LiveSetting="Polite"/>
+            <Button Content="Recarregar" Command="{Binding ReloadFileCommand}" Padding="8,3" Margin="0,0,5,0"/>
+            <Button Content="Salvar como…" Command="{Binding SaveAsCommand}" Padding="8,3"/>
+        </WrapPanel>
+        </DockPanel>
+        <StatusBar DockPanel.Dock="Bottom" Visibility="{Binding ShowChrome, Converter={StaticResource BooleanToVisibilityConverter}}"
                    Background="{DynamicResource ShellBackgroundBrush}"
                    Foreground="{DynamicResource ShellForegroundBrush}"
                    BorderBrush="{DynamicResource ShellBorderBrush}"
                    BorderThickness="0,1,0,0">
             <StatusBarItem>
-                <TextBlock Text="{Binding StatusText}" />
+                <TextBlock Text="{Binding StatusText}" MaxHeight="22" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusText}" />
             </StatusBarItem>
             <StatusBarItem>
                 <TextBlock Text="{Binding OcrProgresso}" FontStyle="Italic" />
             </StatusBarItem>
         </StatusBar>
+        <StackPanel x:Name="ArchiveNavigation" DockPanel.Dock="Top" Margin="8,4"
+                    Visibility="{Binding IsArchiveReadOnly, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    IsEnabled="{Binding CanInteract}">
+            <WrapPanel>
+                <TextBlock VerticalAlignment="Center" Margin="0,0,12,4" TextWrapping="Wrap"
+                           Text="{Binding Viewer.ArchiveReadLevel, StringFormat='O arquivo declara {0} e está aberto para leitura.'}"/>
+                <Button Name="EnableArchiveEditing" Content="Habilitar edição" Click="EnableArchiveEditingClick" Padding="10,3" Margin="0,0,4,4"/>
+                <ComboBox ItemsSource="{Binding Tabs}" SelectedItem="{Binding ActiveTab, Mode=TwoWay}" DisplayMemberPath="Title"
+                          MaxWidth="210" AutomationProperties.Name="Documento aberto" Margin="0,0,4,4"/>
+                <Button Content="Abrir outro PDF" Command="{Binding OpenNewTabCommand}" Margin="0,0,4,4"/>
+                <Button Content="Fechar documento" Command="{Binding CloseTabCommand}" CommandParameter="{Binding ActiveTab}" Margin="0,0,4,4"/>
+            </WrapPanel>
+            <WrapPanel>
+                <Button Content="Página anterior" Command="{Binding PreviousPageCommand}" Margin="0,0,4,3"/>
+                <TextBlock Text="{Binding Viewer.CurrentPageLabel}" VerticalAlignment="Center" Margin="4,0,8,3"/>
+                <Button Content="Próxima página" Command="{Binding NextPageCommand}" Margin="0,0,8,3"/>
+                <Button Content="Ajustar página" Command="{Binding FitPageCommand}" Margin="0,0,4,3"/>
+                <Button Content="Ajustar largura" Command="{Binding FitWidthCommand}" Margin="0,0,8,3"/>
+                <TextBox Name="ArchiveSearch" Width="125" AutomationProperties.Name="Pesquisar no PDF de arquivamento"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,4,3">
+                    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding SearchCommand}"/></TextBox.InputBindings>
+                </TextBox>
+                <Button Content="Pesquisar" Command="{Binding SearchCommand}" Margin="0,0,4,3"/>
+                <Button Content="Próxima ocorrência" Command="{Binding NextMatchCommand}" Margin="0,0,4,3"/>
+                <Button Content="Imprimir" Command="{Binding PrintCommand}" Margin="0,0,4,3"/>
+                <Button Name="ValidateArchive" Content="Verificar conformidade" Click="ValidateArchiveClick" Margin="0,0,4,3"/>
+                <Button Content="Recarregar" Command="{Binding ReloadFileCommand}" Margin="0,0,4,3"/>
+            </WrapPanel>
+            <ScrollViewer MaxHeight="65" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </ScrollViewer>
+        </StackPanel>
+        <StackPanel x:Name="ProtectedViewNavigation" DockPanel.Dock="Top" Background="#FFF8E1" Margin="8,4"
+                    Visibility="{Binding IsProtectedView, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    IsEnabled="{Binding CanInteract}">
+            <WrapPanel Margin="6,4">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,12,4" TextWrapping="Wrap" Foreground="#5C3D00" FontWeight="SemiBold"
+                           Text="{Binding Viewer.ProtectedViewReason}"/>
+                <Button x:Name="EnableProtectedViewFeatures" Content="Habilitar recursos" Click="EnableProtectedViewClick" Padding="10,3" Margin="0,0,4,4"/>
+                <Button x:Name="TrustProtectedViewFolder" Content="Confiar nesta pasta" Click="TrustProtectedViewFolderClick" Padding="10,3" Margin="0,0,4,4"/>
+                <ComboBox ItemsSource="{Binding Tabs}" SelectedItem="{Binding ActiveTab, Mode=TwoWay}" DisplayMemberPath="Title"
+                          MaxWidth="210" AutomationProperties.Name="Documento aberto" Margin="0,0,4,4"/>
+                <Button Content="Abrir outro PDF" Command="{Binding OpenNewTabCommand}" Margin="0,0,4,4"/>
+                <Button Content="Fechar documento" Command="{Binding CloseTabCommand}" CommandParameter="{Binding ActiveTab}" Margin="0,0,4,4"/>
+            </WrapPanel>
+            <WrapPanel Margin="6,0,6,4">
+                <Button Content="Página anterior" Command="{Binding PreviousPageCommand}" Margin="0,0,4,3"/>
+                <TextBlock Text="{Binding Viewer.CurrentPageLabel}" Foreground="#5C3D00" VerticalAlignment="Center" Margin="4,0,8,3"/>
+                <Button Content="Próxima página" Command="{Binding NextPageCommand}" Margin="0,0,8,3"/>
+                <Button Content="Ajustar página" Command="{Binding FitPageCommand}" Margin="0,0,4,3"/>
+                <Button Content="Ajustar largura" Command="{Binding FitWidthCommand}" Margin="0,0,8,3"/>
+                <TextBox x:Name="ProtectedSearch" Width="125" AutomationProperties.Name="Pesquisar no PDF em exibição protegida"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,4,3">
+                    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding SearchCommand}"/></TextBox.InputBindings>
+                </TextBox>
+                <Button Content="Pesquisar" Command="{Binding SearchCommand}" Margin="0,0,4,3"/>
+                <Button Content="Próxima ocorrência" Command="{Binding NextMatchCommand}" Margin="0,0,4,3"/>
+                <Button Content="Imprimir" Command="{Binding PrintCommand}" Margin="0,0,4,3"/>
+            </WrapPanel>
+            <ScrollViewer MaxHeight="65" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="6,0,6,4">
+                <TextBlock Text="{Binding StatusText}" Foreground="#5C3D00" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </ScrollViewer>
+        </StackPanel>
+        <StackPanel x:Name="ReadingNavigation" DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center"
+                    Visibility="{Binding ReadingMode, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Button Content="Página anterior" Padding="9,2" Command="{Binding PreviousPageCommand}"/>
+            <TextBlock Text="{Binding Viewer.CurrentPageLabel, StringFormat='Página {0}'}" Margin="8,0" VerticalAlignment="Center"/>
+            <Button Content="Próxima página" Padding="9,2" Command="{Binding NextPageCommand}"/>
+            <Button Content="Voltar ao editor (Esc)" Padding="9,2" Margin="12,0,0,0" Click="EndReading"/>
+        </StackPanel>
 
         <!-- Área Principal: Documento / Início / Ferramentas / Paleta Ctrl+K -->
         <Grid IsEnabled="{Binding CanInteract}">
-            <!-- 1. VISÃO DE DOCUMENTO (Acrobat Pro DC Workspace) -->
-            <Grid>
+            <!-- Área disponível para páginas e painéis. -->
+            <Grid x:Name="DocumentWorkspace">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition x:Name="SplitColumn" Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -506,7 +800,7 @@
                         Background="{DynamicResource ShellBackgroundBrush}"
                         BorderBrush="{DynamicResource ShellBorderBrush}"
                         BorderThickness="0,0,1,0"
-                        Visibility="{Binding IsDocumentViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        Visibility="{Binding IsDocumentChromeVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <StackPanel Margin="0,6">
                         <Button Content="📑" ToolTip="Miniaturas de Página"
                                 Style="{StaticResource AcrobatRailButtonStyle}"
@@ -521,15 +815,15 @@
                 </Border>
 
                 <!-- Col 1: Left Drawer (Miniaturas / Marcadores / Comentários) -->
-                <Border Grid.Column="1" Width="210"
+                <Border x:Name="NavigationDrawer" Grid.Column="1" Width="210"
                         Background="{DynamicResource ShellBackgroundBrush}"
                         BorderBrush="{DynamicResource ShellBorderBrush}"
                         BorderThickness="0,0,1,0"
                         Visibility="{Binding IsLeftRailVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <Grid>
                         <!-- Aba 0: Miniaturas (mantendo ThumbnailsPanel e ThumbList na árvore) -->
-                        <viewing:ThumbnailsPanel DataContext="{Binding Thumbnails}"
-                                                 Visibility="{Binding IsLeftRailThumbnailsTab, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        <viewing:ThumbnailsPanel DataContext="{Binding Thumbnails}" PageFilesDropped="InsertDroppedFiles" DocumentPagesDropped="InsertDroppedDocumentPages" PrintPagesRequested="OnPrintSelectedThumbnails"
+                                                 Visibility="{Binding DataContext.IsLeftRailThumbnailsTab, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                         <!-- Aba 1: Marcadores (/Outlines) -->
                         <DockPanel Margin="8"
@@ -537,27 +831,70 @@
                             <TextBlock DockPanel.Dock="Top" Text="MARCADORES" FontWeight="Bold" FontSize="11"
                                        Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,2,0,8" />
                             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <Button DockPanel.Dock="Right" Content="+ Add" Command="{Binding AddBookmarkCommand}"
+                                <Button DockPanel.Dock="Right" Content="Adicionar" Command="{Binding AddBookmarkCommand}"
                                         Padding="8,3" Margin="4,0,0,0" Background="#1473E6" Foreground="White" BorderThickness="0" />
                                 <TextBox Text="{Binding NewBookmarkTitle, UpdateSourceTrigger=PropertyChanged}"
                                          VerticalContentAlignment="Center" Padding="4,3"
                                          ToolTip="Título do marcador para a página atual" />
                             </DockPanel>
-                            <ListBox ItemsSource="{Binding Bookmarks}" BorderThickness="1"
+                            <CheckBox DockPanel.Dock="Top" Content="Destacar marcador da página atual"
+                                      IsChecked="{Binding FollowBookmark}" Margin="0,0,0,6"/>
+                            <Menu DockPanel.Dock="Top" Margin="0,0,0,4" Background="Transparent">
+                                <MenuItem Header="Opções dos marcadores">
+                                    <MenuItem Header="Recortar ramo" Command="ApplicationCommands.Cut" CommandTarget="{Binding ElementName=BookmarkList}"/>
+                                    <MenuItem Header="Copiar ramo" Command="ApplicationCommands.Copy" CommandTarget="{Binding ElementName=BookmarkList}"/>
+                                    <MenuItem Header="Colar na raiz" Command="ApplicationCommands.Paste" CommandParameter="root" CommandTarget="{Binding ElementName=BookmarkList}"/>
+                                    <Separator/>
+                                    <MenuItem Header="Expandir selecionado" Tag="expandir" Click="ExpandBookmarkList"/>
+                                    <MenuItem Header="Recolher selecionado" Tag="recolher" Click="ExpandBookmarkList"/>
+                                    <Separator/>
+                                    <MenuItem Header="Expandir todos" Tag="todos" Click="ExpandBookmarkList"/>
+                                    <MenuItem Header="Recolher todos" Tag="nenhum" Click="ExpandBookmarkList"/>
+                                </MenuItem>
+                            </Menu>
+                            <ListBox Name="BookmarkList" ItemsSource="{Binding VisibleBookmarks}" SelectedItem="{Binding CurrentBookmark, Mode=OneWay}"
+                                     SelectionChanged="CurrentBookmarkChanged" PreviewMouseRightButtonDown="SelectBookmarkForMenu" BorderThickness="1"
                                      BorderBrush="{DynamicResource ShellBorderBrush}"
                                      Background="{DynamicResource ShellSurfaceBrush}">
+                                <ListBox.CommandBindings>
+                                    <CommandBinding Command="ApplicationCommands.Cut" Executed="RunBookmarkClipboard" CanExecute="CanUseBookmarkClipboard"/>
+                                    <CommandBinding Command="ApplicationCommands.Copy" Executed="RunBookmarkClipboard" CanExecute="CanUseBookmarkClipboard"/>
+                                    <CommandBinding Command="ApplicationCommands.Paste" Executed="RunBookmarkClipboard" CanExecute="CanUseBookmarkClipboard"/>
+                                </ListBox.CommandBindings>
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Recortar ramo" Command="ApplicationCommands.Cut" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                        <MenuItem Header="Copiar ramo" Command="ApplicationCommands.Copy" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                        <MenuItem Header="Colar após o ramo" Command="ApplicationCommands.Paste" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                        <MenuItem Header="Colar como subitem" Command="ApplicationCommands.Paste" CommandParameter="child" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <DockPanel LastChildFill="True" Margin="2">
+                                            <Border DockPanel.Dock="Left" Width="{Binding Indent}" />
+                                            <Button DockPanel.Dock="Left" Click="ToggleBookmark" Width="20" Padding="0" Background="Transparent" BorderThickness="0"
+                                                    ToolTip="Expandir ou recolher marcador" AutomationProperties.Name="Expandir ou recolher marcador">
+                                                <Button.Content><MultiBinding Converter="{StaticResource BookmarkDisclosure}">
+                                                    <Binding/><Binding RelativeSource="{RelativeSource AncestorType=Window}" Path="DataContext"/>
+                                                    <Binding RelativeSource="{RelativeSource AncestorType=Window}" Path="DataContext.VisibleBookmarks"/>
+                                                </MultiBinding></Button.Content>
+                                                <Button.Style><Style TargetType="Button"><Style.Triggers>
+                                                    <Trigger Property="Content" Value="{x:Null}"><Setter Property="Visibility" Value="Hidden"/></Trigger>
+                                                </Style.Triggers></Style></Button.Style>
+                                            </Button>
                                             <Button DockPanel.Dock="Right" Content="✕" Padding="4,0" Background="Transparent" BorderThickness="0" Foreground="Gray"
+                                                    ToolTip="Excluir marcador e seus filhos" AutomationProperties.Name="Excluir marcador e seus filhos"
                                                     Command="{Binding DataContext.RemoveBookmarkCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                     CommandParameter="{Binding}" />
+                                            <Button DockPanel.Dock="Right" Content="…" Padding="4,0" Click="EditBookmark"
+                                                    ToolTip="Editar título, destino e posição" AutomationProperties.Name="Editar marcador"/>
                                             <Button Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Left"
                                                     Command="{Binding DataContext.NavigateToBookmarkCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                     CommandParameter="{Binding}">
                                                 <StackPanel>
                                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding OneBasedPage, StringFormat='Página {0}'}" FontSize="10.5" Opacity="0.7" />
+                                                    <TextBlock Text="{Binding DestinationLabel}" FontSize="10.5" Opacity="0.7" />
                                                 </StackPanel>
                                             </Button>
                                         </DockPanel>
@@ -571,19 +908,45 @@
                                    Visibility="{Binding IsLeftRailCommentsTab, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <TextBlock DockPanel.Dock="Top" Text="COMENTÁRIOS" FontWeight="Bold" FontSize="11"
                                        Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,2,0,8" />
-                            <ListBox ItemsSource="{Binding PageAnnotations}" BorderThickness="1"
+                            <Button DockPanel.Dock="Top" Content="Filtrar comentários…" Click="FilterDocumentComments" Margin="0,0,0,6"/>
+                            <Button DockPanel.Dock="Top" Content="Trazer comentários da versão anterior…" Click="MigrateReviewComments" Margin="0,0,0,6"/>
+                            <Button DockPanel.Dock="Top" Content="Borracha de traços de tinta" Click="ToggleInkEraser" Margin="0,0,0,6"/>
+                            <Button DockPanel.Dock="Top" Content="Mover comentários na página" Click="MoveCommentsOnPage" Margin="0,0,0,6"/>
+                            <Label DockPanel.Dock="Top" Content="_Buscar nos comentários" Target="{Binding ElementName=SidebarCommentSearch}" Padding="0,0,0,3"/>
+                            <TextBox DockPanel.Dock="Top" Name="SidebarCommentSearch" TextChanged="SearchSidebarComments" Margin="0,0,0,6" Padding="4,2"/>
+                            <Button DockPanel.Dock="Bottom" Content="Excluir selecionados" Command="ApplicationCommands.Delete"
+                                    CommandTarget="{Binding ElementName=PageComments}" Margin="0,6,0,0"/>
+                            <Button x:Name="RememberSelectedCommentStyle" DockPanel.Dock="Bottom" Content="Usar aparência como padrão"
+                                    Command="{Binding RememberCommentStyleCommand}" CommandParameter="{Binding SelectedItem,ElementName=PageComments}"
+                                    ToolTip="Usar a cor, a opacidade e o tamanho deste comentário nas próximas anotações do mesmo tipo."/>
+                            <ListBox Name="PageComments" ItemsSource="{Binding Source={StaticResource SidebarComments}}" BorderThickness="1"
+                                     SelectionMode="Extended" ToolTip="Ctrl+clique seleciona comentários individuais. Shift+clique seleciona um intervalo."
                                      BorderBrush="{DynamicResource ShellBorderBrush}"
                                      Background="{DynamicResource ShellSurfaceBrush}">
+                                <ListBox.InputBindings>
+                                    <KeyBinding Key="Delete" Command="ApplicationCommands.Delete"/>
+                                    <KeyBinding Key="C" Modifiers="Ctrl" Command="{x:Static viewing:CommentTextClipboard.Copy}"
+                                                CommandParameter="{Binding SelectedItem.Text, ElementName=PageComments}"/>
+                                </ListBox.InputBindings>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem"><Setter Property="viewing:CommentTextClipboard.Text" Value="{Binding Text}"/></Style>
+                                </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <DockPanel LastChildFill="True" Margin="3">
                                             <Button DockPanel.Dock="Right" Content="✕" Padding="4,0" Background="Transparent" BorderThickness="0" Foreground="Gray"
                                                     Command="{Binding DataContext.RemoveAnnotationCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                     CommandParameter="{Binding}" />
+                                            <Button DockPanel.Dock="Right" Content="Editar" Click="EditComment" Padding="4,0" Margin="0,0,4,0"
+                                                    IsEnabled="{Binding CanEditComment}" AutomationProperties.Name="Editar texto do comentário" />
+                                            <Button DockPanel.Dock="Right" Content="Balão" Click="ToggleCommentPopup" Padding="4,0" Margin="0,0,4,0"
+                                                    ToolTip="Abrir ou fechar a janela do comentário na página"
+                                                    AutomationProperties.Name="Abrir ou fechar janela do comentário" />
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Kind}" FontWeight="Bold" FontSize="11" />
+                                                <TextBlock Text="{Binding DisplayType}" FontWeight="Bold" FontSize="11" />
                                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="11" />
-                                                <TextBlock Text="{Binding PageIndex, StringFormat='Pág. índice {0}'}" FontSize="10" Opacity="0.65" />
+                                                <TextBlock Text="{Binding Author}" FontSize="10" Opacity="0.8" />
+                                                <TextBlock Text="{Binding PageNumber, StringFormat='Página {0}'}" FontSize="10" Opacity="0.65" />
                                             </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>
@@ -593,25 +956,30 @@
                     </Grid>
                 </Border>
 
-                <GridSplitter Grid.Column="2" Width="3" HorizontalAlignment="Center"
+                <GridSplitter x:Name="DrawerSplitter" Grid.Column="2" Width="3" HorizontalAlignment="Center"
                               Background="{DynamicResource ShellBorderBrush}"
                               Visibility="{Binding IsLeftRailVisible, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                 <!-- Col 3: Workspace Cinza Chumbo Acrobat Pro DC + PdfViewerControl -->
-                <Grid Grid.Column="3" Background="{DynamicResource ShellCanvasBrush}">
-                    <viewing:PdfViewerControl DataContext="{Binding Viewer}"
-                                              Visibility="{Binding HasDocument, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <Grid x:Name="PageArea" Grid.Column="3" Background="{DynamicResource ShellCanvasBrush}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <outline:CommentPropertiesBar x:Name="CommentProperties" Visibility="Collapsed"/>
+                    <viewing:PdfViewerControl x:Name="PrimaryViewerControl" Grid.Row="1" DataContext="{Binding Viewer}" ExternalLinkRequested="OpenExternalLink" ArticleFileRequested="OpenLinkedArticle"
+                                              EmbeddedLinkRequested="OpenEmbeddedLink"
+                                              KeepCommentTool="{Binding DataContext.KeepCommentTool, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"
+                                              AnnotationAuthor="{Binding DataContext.CommentAuthor, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              Visibility="{Binding DataContext.HasDocument, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BooleanToVisibilityConverter}}" />
                 </Grid>
 
                 <!-- Col 4: Split View Lado a Lado -->
-                <Border Grid.Column="4" Width="460"
+                <Border x:Name="SplitArea" Grid.Column="4" IsVisibleChanged="OnSplitVisibilityChanged"
                         BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="2,0,0,0"
-                        Visibility="{Binding IsSplitViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <viewing:PdfViewerControl DataContext="{Binding SecondaryViewer}" />
+                        Visibility="{Binding IsSplitViewDisplayed, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <viewing:PdfViewerControl DataContext="{Binding SecondaryViewer}" ExternalLinkRequested="OpenExternalLink" ArticleFileRequested="OpenLinkedArticle" EmbeddedLinkRequested="OpenEmbeddedLink" />
                 </Border>
 
                 <!-- Col 5: Right Inspector Unificado (única faixa lateral quando um modo/ferramenta está aberto) -->
-                <Border Grid.Column="5" Width="318"
+                <Border x:Name="Inspector" Grid.Column="5" Width="318"
                         Background="{DynamicResource ShellBackgroundBrush}"
                         BorderBrush="{DynamicResource ShellBorderBrush}"
                         BorderThickness="1,0,0,0"
@@ -632,10 +1000,7 @@
                             <TabControl.Template>
                                 <ControlTemplate TargetType="TabControl">
                                     <DockPanel>
-                                        <ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                                                      Background="{DynamicResource ShellSurfaceBrush}">
-                                            <TabPanel IsItemsHost="True" />
-                                        </ScrollViewer>
+                                        <TabPanel DockPanel.Dock="Top" IsItemsHost="True" Background="{DynamicResource ShellSurfaceBrush}" />
                                         <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="0,1,0,0">
                                             <ContentPresenter ContentSource="SelectedContent" />
                                         </Border>
@@ -643,7 +1008,17 @@
                                 </ControlTemplate>
                             </TabControl.Template>
                         <TabItem Header="Objeto">
-                            <viewing:ObjectInspectorPanel DataContext="{Binding Viewer}" />
+                            <DockPanel>
+                                <Button DockPanel.Dock="Top" Content="Mover, alinhar e distribuir objetos…" Click="OnArrangeObjects" IsEnabled="{Binding CanInteract}"
+                                        HorizontalAlignment="Left" Padding="8,4" Margin="4"/>
+                                <Button DockPanel.Dock="Top" Content="Editar desenho vetorial…" Click="OnVectorDrawing" IsEnabled="{Binding CanInteract}"
+                                        HorizontalAlignment="Left" Padding="8,4" Margin="4"/>
+                                <WrapPanel DockPanel.Dock="Top" IsEnabled="{Binding CanInteract}">
+                                    <Button Content="Copiar ou recortar objetos…" Click="OnCopyPageObjects" Padding="8,4" Margin="4"/>
+                                    <Button Content="Colar objetos…" Click="OnPastePageObjects" IsEnabled="{Binding HasCopiedPageObjects}" Padding="8,4" Margin="4"/>
+                                </WrapPanel>
+                                <viewing:ObjectInspectorPanel DataContext="{Binding Viewer}" />
+                            </DockPanel>
                         </TabItem>
                         <TabItem Header="Inserir">
                             <viewing:InsertTextPanel DataContext="{Binding Viewer.Insertion}" />
@@ -652,13 +1027,22 @@
                             <viewing:PageDiagnosticsPanel DataContext="{Binding Diagnostics}" />
                         </TabItem>
                         <TabItem Header="OCR">
-                            <viewing:ScannedRegionPanel DataContext="{Binding PainelRegioes}" />
+                            <DockPanel>
+                                <Button DockPanel.Dock="Top" Command="{Binding ConvertScannedPageCommand}" Margin="4" Padding="8,4"
+                                        ToolTip="Converter a página atual para editar e mover as linhas diretamente no PDF.">
+                                    <TextBlock Text="Converter em texto e imagem editáveis" TextWrapping="Wrap"/>
+                                </Button>
+                                <viewing:ScannedRegionPanel DataContext="{Binding PainelRegioes}" />
+                            </DockPanel>
                         </TabItem>
                         <TabItem Header="Comentar">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                                 <StackPanel>
                                     <TextBlock Text="ANOTAÇÕES E MARCAÇÕES" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
+                                    <Label Content="Autor dos novos comentários" Target="{Binding ElementName=NewCommentAuthor}" Padding="0,0,0,3"/>
+                                    <TextBox Name="NewCommentAuthor" Text="{Binding CommentAuthor, UpdateSourceTrigger=LostFocus}"
+                                             Padding="4,3" Margin="0,0,0,8"/>
                                     <WrapPanel Margin="0,0,0,8">
                                         <Button Content="Destacar" Command="{Binding AddHighlightCommand}" Padding="8,4" Margin="0,0,4,4" />
                                         <Button Content="Sublinhar" Command="{Binding AddUnderlineCommand}" Padding="8,4" Margin="0,0,4,4" />
@@ -666,11 +1050,16 @@
                                         <Button Content="Retângulo" Command="{Binding AddRectangleAnnotationCommand}" Padding="8,4" Margin="0,0,4,4" />
                                     </WrapPanel>
 
-                                    <TextBlock Text="Nota Adesiva:" FontSize="11.5" Margin="0,2,0,2" />
-                                    <DockPanel Margin="0,0,0,10">
-                                        <Button DockPanel.Dock="Right" Content="Inserir Nota" Command="{Binding AddStickyNoteCommand}" Padding="8,3" Margin="4,0,0,0" />
-                                        <TextBox Text="{Binding StickyNoteText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" />
-                                    </DockPanel>
+                                    <TextBlock Text="Texto do comentário" FontSize="11.5" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding StickyNoteText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
+                                             viewing:SpellingReview.Enabled="True" ToolTip="F7 para revisar a ortografia" AutomationProperties.HelpText="F7 para revisar a ortografia"
+                                             TextWrapping="Wrap" MinHeight="48" MaxHeight="145" VerticalScrollBarVisibility="Auto"
+                                             AutomationProperties.Name="Texto do comentário" Padding="5,4" />
+                                    <WrapPanel Margin="0,4,0,10">
+                                        <Button Content="Inserir nota" Command="{Binding AddStickyNoteCommand}" Padding="8,3" Margin="0,0,4,0" />
+                                        <Button Content="Inserir caixa" Command="{Binding AddFreeTextCommand}" Padding="8,3"
+                                                ToolTip="Mostrar o texto do comentário diretamente na página" />
+                                    </WrapPanel>
 
                                     <TextBlock Text="CARIMBO RÁPIDO" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,4" />
@@ -678,6 +1067,8 @@
                                         <Button Content="APROVADO" Command="{Binding AddStampCommand}" CommandParameter="APROVADO" Padding="6,3" Margin="0,0,4,4" />
                                         <Button Content="CONFIDENCIAL" Command="{Binding AddStampCommand}" CommandParameter="CONFIDENCIAL" Padding="6,3" Margin="0,0,4,4" />
                                         <Button Content="RASCUNHO" Command="{Binding AddStampCommand}" CommandParameter="RASCUNHO" Padding="6,3" Margin="0,0,4,4" />
+                                        <Button Content="Usar imagem…" Command="{Binding AddImageCommentCommand}" ToolTip="Inserir imagem como comentário" Padding="6,3" Margin="0,0,4,4"/>
+                                        <Button Content="Biblioteca de carimbos…" Click="ShowStampLibrary" Padding="6,3" Margin="0,0,4,4"/>
                                     </WrapPanel>
                                     <DockPanel Margin="0,0,0,12">
                                         <Button DockPanel.Dock="Right" Content="Carimbar" Command="{Binding AddStampCommand}" Padding="8,3" Margin="4,0,0,0" />
@@ -692,14 +1083,20 @@
                                         <Button DockPanel.Dock="Right" Content="Aplicar" Command="{Binding ApplyWatermarkCommand}" Padding="8,3" Margin="4,0,0,0" />
                                         <TextBox Text="{Binding WatermarkText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" />
                                     </DockPanel>
+                                    <Button Content="Usar imagem ou página de PDF…" Click="ApplyFileWatermark" HorizontalAlignment="Left" Margin="0,0,0,10" Padding="7,3"/>
 
                                     <TextBlock Text="CABEÇALHO E RODAPÉ ({page}, {total}, {date})" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,4" />
                                     <TextBox Text="{Binding HeaderCenterText, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" Margin="0,0,0,4" ToolTip="Texto central do cabeçalho" />
+                                    <CheckBox IsChecked="{Binding ReserveHeaderSpace}" Margin="0,0,0,5" Content="Reduzir o conteúdo para reservar espaço"/>
                                     <DockPanel Margin="0,0,0,10">
                                         <Button DockPanel.Dock="Right" Content="Aplicar" Command="{Binding ApplyHeaderFooterCommand}" Padding="8,3" Margin="4,0,0,0" />
                                         <TextBox Text="{Binding FooterCenterText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" ToolTip="Texto central do rodapé" />
                                     </DockPanel>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button Content="Salvar perfil…" Click="SaveDecorationProfile" Padding="7,3" Margin="0,0,4,0" ToolTip="Guardar cabeçalho, rodapé e marca d'água de texto"/>
+                                        <Button Content="Carregar perfil…" Click="LoadDecorationProfile" Padding="7,3"/>
+                                    </WrapPanel>
 
                                     <TextBlock Text="NUMERAÇÃO BATES" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,4" />
@@ -716,12 +1113,18 @@
                                         <Button DockPanel.Dock="Right" Content="Recortar" Command="{Binding ApplyCropCurrentPageCommand}" Padding="8,3" Margin="4,0,0,0" />
                                         <TextBox Text="{Binding CropMarginPt, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" />
                                     </DockPanel>
+                                    <Button Content="Remover margens brancas" Command="{Binding RemoveWhiteMarginsCommand}" Padding="8,3" Margin="0,4,0,0" />
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
                         <TabItem Header="Formulários">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                                 <StackPanel>
+                                    <Button Content="Preencher e assinar na página…" Click="OnFillFlatForm" Padding="8,4" Margin="0,0,0,8"/>
+                                    <Button Content="Preencher formulário XFA" Click="OnPdfCraftClick"
+                                            ToolTip="Abrir o documento no editor local com suporte a layout dinâmico"
+                                            Padding="8,4" Margin="0,0,0,8" />
+
                                     <TextBlock Text="FILL &amp; SIGN (PREENCHER E ASSINAR)" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
                                     <DockPanel Margin="0,0,0,6">
@@ -740,14 +1143,62 @@
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
                                     <Button Content="🔎 Detectar Campos Automaticamente" Command="{Binding PrepareFormCommand}"
                                             Padding="8,5" Margin="0,0,0,8" HorizontalContentAlignment="Center" />
+                                    <Button Content="Alinhar e distribuir campos…" Click="OnArrangeFormFields" IsEnabled="{Binding HasDocument}"
+                                            Padding="8,5" Margin="0,0,0,8" />
+                                    <Button Name="TryForm" Content="Testar preenchimento…" Click="OnTryForm" IsEnabled="{Binding CanInteract}"
+                                            Padding="8,5" Margin="0,0,0,8"/>
+                                    <Button Name="CreateFieldGrid" Content="Criar grade de campos…" Click="OnCreateFieldGrid" IsEnabled="{Binding HasDocument}"
+                                            Padding="8,5" Margin="0,0,0,8"/>
+                                    <Button Content="Repetir campo em outras páginas…" Click="OnDuplicateFormField" IsEnabled="{Binding HasDocument}"
+                                            Padding="8,5" Margin="0,0,0,8" />
                                     <DockPanel Margin="0,0,0,8">
                                         <Button DockPanel.Dock="Right" Content="+ CheckBox" Command="{Binding AddCheckBoxFormFieldCommand}" Padding="6,3" Margin="4,0,0,0" />
                                         <Button DockPanel.Dock="Right" Content="+ Texto" Command="{Binding AddTextFormFieldCommand}" Padding="6,3" Margin="4,0,0,0" />
                                         <TextBox Text="{Binding NewFormFieldName, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" ToolTip="Nome do novo campo" />
                                     </DockPanel>
+                                    <Button Content="Adicionar campo de texto formatado" Command="{Binding AddRichFormFieldCommand}"
+                                            Padding="8,5" Margin="0,0,0,8"/>
+                                    <Button x:Name="AddBarcodeField" Content="Adicionar código de barras…" Click="OnAddBarcodeField"
+                                            IsEnabled="{Binding HasDocument}" Padding="8,5" Margin="0,0,0,8"/>
+                                    <Button Content="Adicionar campo de assinatura" Command="{Binding AddSignatureFormFieldCommand}" Padding="8,5" Margin="0,0,0,8"/>
+                                    <Button x:Name="SignatureLockOptions" Content="Bloquear campos ao assinar…" Click="EditSignatureLock"
+                                            Visibility="{Binding SelectedFormField.CanConfigureSignatureLock, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}"
+                                            Padding="8,5" Margin="0,0,0,8"/>
 
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button x:Name="CreateFormActionButton" DockPanel.Dock="Right" Content="+ Botão" Click="CreateFormAction"
+                                                IsEnabled="{Binding HasDocument}" Padding="6,3" Margin="4,0,0,0"/>
+                                        <ComboBox x:Name="NewButtonAction" SelectedIndex="0" AutomationProperties.Name="Ação do novo botão">
+                                            <ComboBoxItem Content="Próxima página" Tag="NextPage"/>
+                                            <ComboBoxItem Content="Página anterior" Tag="PreviousPage"/>
+                                            <ComboBoxItem Content="Primeira página" Tag="FirstPage"/>
+                                            <ComboBoxItem Content="Última página" Tag="LastPage"/>
+                                            <ComboBoxItem Content="Restaurar formulário" Tag="ResetForm"/>
+                                            <ComboBoxItem Content="Ocultar campos" Tag="HideFields"/>
+                                            <ComboBoxItem Content="Mostrar campos" Tag="ShowFields"/>
+                                        </ComboBox>
+                                    </DockPanel>
+
+                                    <StackPanel Margin="0,0,0,8">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SelectedItem.Tag, ElementName=NewButtonAction}" Value="ShowFields"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding SelectedItem.Tag, ElementName=NewButtonAction}" Value="HideFields"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <Label Content="Campos controlados pelo botão" Target="{Binding ElementName=VisibilityFields}"/>
+                                        <ListBox x:Name="VisibilityFields" ItemsSource="{Binding FormFields}" DisplayMemberPath="DisplayName"
+                                                 SelectionMode="Multiple" MaxHeight="115" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                                    </StackPanel>
                                     <TextBlock Text="CAMPOS DO DOCUMENTO" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,4" />
+                                    <CheckBox Content="Destacar campos na página" IsChecked="{Binding Viewer.HighlightFormFields}"
+                                              ToolTip="Campos obrigatórios aparecem com borda vermelha e asterisco."
+                                              Margin="0,0,0,6" />
+                                    <CheckBox Content="Mostrar ordem de tabulação na página" IsChecked="{Binding Viewer.ShowFormTabNumbers}" Margin="0,0,0,6" />
                                     <ListBox ItemsSource="{Binding FormFields}"
                                              SelectedItem="{Binding SelectedFormField, Mode=TwoWay}"
                                              Height="130"
@@ -757,7 +1208,13 @@
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
                                                 <StackPanel Margin="2">
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11.5" />
+                                                    <WrapPanel>
+                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="11.5" />
+                                                        <TextBlock Text="Bloqueado por assinatura" Margin="6,0,0,0" FontSize="11"
+                                                                   Visibility="{Binding IsSignatureLocked, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                        <TextBlock Text="* Obrigatório" Margin="6,0,0,0" FontSize="11"
+                                                                   Visibility="{Binding IsRequired, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                    </WrapPanel>
                                                     <TextBlock FontSize="10.5" Opacity="0.7">
                                                         <Run Text="{Binding Kind, Mode=OneWay}" />
                                                         <Run Text=" — " />
@@ -768,47 +1225,125 @@
                                         </ListBox.ItemTemplate>
                                     </ListBox>
 
-                                    <DockPanel Margin="0,0,0,6">
-                                        <Button DockPanel.Dock="Right" Content="Preencher" Command="{Binding UpdateSelectedFormFieldCommand}" Padding="8,3" Margin="4,0,0,0" />
-                                        <CheckBox DockPanel.Dock="Left" Content="Marcado" IsChecked="{Binding FormFieldEditChecked, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                        <TextBox Text="{Binding FormFieldEditValue, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3" />
+                                    <StackPanel IsEnabled="{Binding Viewer.CanInspectObjects, FallbackValue=False}">
+                                    <TextBlock x:Name="SignedFieldSummary" Text="{Binding SelectedFormField.SignatureLockSummary}" TextWrapping="Wrap"
+                                               Visibility="{Binding SelectedFormField.IsSigned, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                                    <Button x:Name="FormatRichAnswer" Content="Formatar resposta…" Click="EditRichAnswer" Padding="8,4" Margin="0,0,0,6"
+                                            IsEnabled="{Binding SelectedFormField.CanFill}" Visibility="{Binding SelectedFormField.IsRichText, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                    <DockPanel Margin="0,0,0,6" PreviewKeyDown="OnFormEditorKeyDown">
+                                        <Button x:Name="FormActionButton" DockPanel.Dock="Left" Content="{Binding SelectedFormField.ButtonLabel}"
+                                                Visibility="{Binding SelectedFormField.IsActionButton, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                IsEnabled="{Binding SelectedFormField.CanFill}" Click="OnFormActionClick" Padding="8,4"/>
+                                        <CheckBox x:Name="FormToggleEditor" DockPanel.Dock="Left" Content="Marcado" IsChecked="{Binding FormFieldEditChecked, Mode=TwoWay}"
+                                                  AutomationProperties.Name="{Binding SelectedFormField.AccessibleName}"
+                                                  AutomationProperties.IsRequiredForForm="{Binding SelectedFormField.IsRequired, FallbackValue=False}"
+                                                  Visibility="{Binding SelectedFormField.IsToggle, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                  IsEnabled="{Binding SelectedFormField.CanFill}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBox x:Name="FormValueEditor" viewing:SpellingReview.Enabled="{Binding SelectedFormField.AllowsSpelling, FallbackValue=False}"
+                                                 AutomationProperties.HelpText="Alt+Seta para baixo para acessar sugestões de respostas." Text="{Binding FormFieldEditValue, UpdateSourceTrigger=PropertyChanged}" MinHeight="32"
+                                                 MaxLength="{Binding SelectedFormField.MaxLength, FallbackValue=0}" TextWrapping="Wrap"
+                                                 AcceptsReturn="{Binding SelectedFormField.IsMultiline}" MaxLines="8" VerticalScrollBarVisibility="Auto"
+                                                 Visibility="{Binding SelectedFormField.AcceptsText, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                 IsEnabled="{Binding SelectedFormField.CanFill}" AutomationProperties.Name="{Binding SelectedFormField.AccessibleName}"
+                                                 AutomationProperties.IsRequiredForForm="{Binding SelectedFormField.IsRequired, FallbackValue=False}" VerticalContentAlignment="Center" Padding="4,3">
+                                        </TextBox>
                                     </DockPanel>
 
+                                    <ItemsControl x:Name="PreviousAnswers" ItemsSource="{Binding MatchingFormAnswers}" AutomationProperties.Name="Respostas anteriores">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Content="{Binding}" Click="UsePreviousFormAnswer" HorizontalContentAlignment="Left" Padding="6,2"
+                                                        MaxHeight="52" ToolTip="{Binding}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <viewing:FormPasswordEditor x:Name="PasswordEditor" DataContext="{Binding SelectedFormField}"
+                                            PreviewKeyDown="OnFormEditorKeyDown"
+                                            Visibility="{Binding IsPassword, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                            IsEnabled="{Binding CanFill}" />
+                                    <viewing:FormChoiceEditor x:Name="ChoiceEditor" DataContext="{Binding SelectedFormField}"
+                                            PreviewKeyDown="OnFormEditorKeyDown"
+                                            Visibility="{Binding IsChoice, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                            IsEnabled="{Binding CanFill}" ChoiceChanged="OnFormChoiceChanged" Margin="0,0,0,6"/>
+                                    <Button x:Name="ChoiceCopySettings" Content="Mudança de seleção…" Click="EditChoiceCopy" Padding="8,4" Margin="0,0,0,6"
+                                            Visibility="{Binding SelectedFormField.IsChoice, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}"
+                                            IsEnabled="{Binding SelectedFormField.CanConfigureChoiceCopy}" ToolTipService.ShowOnDisabled="True"
+                                            ToolTip="Vincular uma lista de seleção única a um campo de texto. Ações personalizadas existentes são preservadas."/>
+                                    <viewing:FormDateEditor DataContext="{Binding SelectedFormField}" Margin="0,0,0,6"
+                                                            Visibility="{Binding IsDate, FallbackValue=Collapsed, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                            IsEnabled="{Binding CanFill}" DatePicked="OnFormDatePicked"/>
+                                    </StackPanel>
                                     <Button Content="🪨 Achatar Formulário (Flatten)" Command="{Binding FlattenFormsCommand}"
                                             Padding="8,5" Margin="0,4,0,0"
                                             ToolTip="Converte valores preenchidos em conteúdo permanente não-editável" />
+                                    <Button Content="Restaurar valores padrão" Command="{Binding ResetFormsCommand}" Padding="8,5"/>
+                                    <CheckBox x:Name="SuggestAnswers" Content="Sugerir respostas de formulários salvos"
+                                              IsChecked="{Binding SuggestFormAnswers}" Margin="0,6,0,0"
+                                              ToolTip="Guarda as respostas digitadas neste computador ao salvar o PDF. Desmarcar apaga as sugestões."/>
+                                    <Button Content="Gerenciar respostas salvas…" Click="ManageFormAnswers" HorizontalAlignment="Left"
+                                            Padding="6,2" Margin="0,4,0,0" IsEnabled="{Binding SuggestFormAnswers}"/>
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
                         <TabItem Header="Segurança">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                                 <StackPanel>
-                                    <TextBlock Text="REDAÇÃO REAL (TRUE REDACTION)" FontWeight="Bold" FontSize="11"
+                                    <Button x:Name="WebsiteAccessButton" Content="Acesso dos PDFs a sites…" Click="ManageWebsiteAccess"
+                                            Padding="8,4" Margin="0,0,0,8"/>
+                                    <TextBlock Text="TARJAS PERMANENTES" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
-                                    <ComboBox ItemsSource="{Binding RedactionPresets}"
-                                              SelectedItem="{Binding SelectedRedactionPreset, Mode=TwoWay}"
-                                              Margin="0,0,0,4" />
-                                    <DockPanel Margin="0,0,0,4">
-                                        <Button DockPanel.Dock="Right" Content="🕵 Redigir" Command="{Binding RedactSensitiveDataCommand}"
-                                                Padding="8,4" Margin="4,0,0,0" Background="#1F1F1F" Foreground="White" BorderThickness="0" />
-                                        <TextBox Text="{Binding RedactionSearchText, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center" Padding="4,3"
-                                                 ToolTip="Termo/regex customizado (quando Preset = Custom)" />
-                                    </DockPanel>
+                                    <Button Content="Localizar texto ou dados pessoais…" Click="OnTextRedaction"
+                                            IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,0,4"/>
+                                    <Button Content="Tarjar áreas com o mouse…" Click="OnAreaRedaction" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,0,4"/>
+                                    <Button Content="Verificar tarjas falsas" Command="{Binding AuditRedactionsCommand}" Padding="8,4" Margin="0,0,0,4" />
+                                    <Button Content="Salvar cópia sem informações ocultas…" Click="SaveSanitizedCopy" IsEnabled="{Binding HasDocument}" Padding="8,4" Margin="0,0,0,4"/>
                                     <TextBlock Text="{Binding RedactionSummaryText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.85" />
 
                                     <Separator Margin="0,2,0,8" />
 
-                                    <TextBlock Text="ASSINATURA DIGITAL PAdES (.PFX / ICP-BRASIL)" FontWeight="Bold" FontSize="11"
+                                    <TextBlock Text="ASSINATURA DIGITAL" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,6" />
-                                    <TextBox Text="{Binding PfxCertificatePath, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" Margin="0,0,0,4"
-                                             ToolTip="Caminho completo do certificado A1 (.pfx)" />
                                     <DockPanel Margin="0,0,0,4">
-                                        <TextBox Width="110" DockPanel.Dock="Left" Text="{Binding PfxPassword, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" Margin="0,0,4,0" ToolTip="Senha do PFX" />
-                                        <TextBox Text="{Binding SignatureReason, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" ToolTip="Motivo da assinatura" />
+                                        <Button DockPanel.Dock="Right" Content="Escolher PFX…" Click="ChoosePfxFile" Padding="8,3" Margin="4,0,0,0"/>
+                                        <TextBox Text="{Binding PfxCertificatePath, UpdateSourceTrigger=PropertyChanged}" Padding="4,3"
+                                                 AutomationProperties.Name="Arquivo do certificado PFX"/>
                                     </DockPanel>
+                                    <Label Content="Senha do PFX" Target="{Binding ElementName=PfxSecret}" Padding="0,2"/>
+                                    <PasswordBox x:Name="PfxSecret" PasswordChanged="OnPfxSecretChanged" Padding="4,3" AutomationProperties.Name="Senha do PFX"/>
+                                    <Label Content="Motivo da assinatura" Target="{Binding ElementName=ReasonBox}" Padding="0,2"/>
+                                    <TextBox Name="ReasonBox" Text="{Binding SignatureReason, UpdateSourceTrigger=PropertyChanged}" Padding="4,3"/>
+                                    <Label Content="Local da assinatura" Target="{Binding ElementName=LocationBox}" Padding="0,2"/>
+                                    <TextBox Name="LocationBox" Text="{Binding SignatureLocation, UpdateSourceTrigger=PropertyChanged}" Padding="4,3"/>
+                                    <Label Content="Contato do signatário" Target="{Binding ElementName=ContactBox}" Padding="0,2"/>
+                                    <TextBox Name="ContactBox" Text="{Binding SignatureContact, UpdateSourceTrigger=PropertyChanged}" Padding="4,3" Margin="0,0,0,6"/>
+                                    <Button x:Name="SignaturePreviewButton" Content="Conferir documento antes de assinar…" Click="PreviewBeforeSigning"
+                                            Padding="8,4" Margin="0,0,0,4" IsEnabled="{Binding CanInteract}"/>
+                                    <Button x:Name="SignatureStyleButton" Content="Aparência da assinatura…" Click="ChooseSignatureAppearance"
+                                            Padding="8,4" Margin="0,0,0,6" IsEnabled="{Binding CanInteract}"/>
                                     <WrapPanel Margin="0,0,0,4">
-                                        <Button Content="✍ Assinar PAdES" Command="{Binding SignWithPfxCommand}" Padding="8,4" Margin="0,0,4,4" Background="#1473E6" Foreground="White" BorderThickness="0" />
+                                        <CheckBox Content="Assinar no campo selecionado" IsChecked="{Binding UseSelectedSignatureField}" Visibility="{Binding SelectedFormField.IsSignatureField, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}" VerticalAlignment="Center" Margin="0,0,6,4"/>
+                                        <Button Content="Bloquear campos ao assinar…" Click="EditSignatureLock"
+                                                Visibility="{Binding SelectedFormField.CanConfigureSignatureLock, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}"
+                                                Padding="6,3" Margin="0,0,4,4"/>
+                                        <ComboBox ItemsSource="{Binding SignatureDigests}" SelectedItem="{Binding SignatureDigest}" Width="90"
+                                                  AutomationProperties.Name="Hash da assinatura" Margin="0,0,4,4"/>
+                                        <CheckBox Content="Usar PKCS#7 clássico" IsChecked="{Binding UseCompatibilitySignature}"
+                                                  ToolTip="A opção padrão usa PAdES." VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                        <CheckBox x:Name="IncludeTimestampCheck" Content="Incluir carimbo de tempo (PAdES B-T)"
+                                                  IsChecked="{Binding IncludeSignatureTimestamp}"
+                                                  ToolTip="Anexa um token RFC 3161 usando o servidor TSA configurado nas Preferências."
+                                                  VerticalAlignment="Center" Margin="0,0,6,4"/>
+                                        <Button Content="Assinar com PFX" Command="{Binding SignWithPfxCommand}" Padding="8,4" Margin="0,0,4,4" Background="#1473E6" Foreground="White" BorderThickness="0" />
+                                        <Button Content="Certificado do Windows…" Click="SignWithWindowsCertificate" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,4,4"/>
+                                        <Button Content="Gerenciar identidade…" Click="OpenDigitalIdentity" Padding="8,4" Margin="0,0,4,4"/>
                                         <Button Content="✓ Verificar Assinaturas" Command="{Binding VerifyDigitalSignaturesCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="Revisões assinadas…" Click="OnSignedRevisions" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,4,4"/>
+                                        <Button x:Name="ClearSelectedSignatureButton" Content="Limpar assinatura do campo"
+                                                Command="{Binding ClearSelectedSignatureCommand}"
+                                                Visibility="{Binding CanClearSelectedSignature, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                Padding="8,4" Margin="0,0,4,4"/>
+                                        <Button x:Name="ClearAllSignaturesButton" Content="Limpar todas as assinaturas"
+                                                Command="{Binding ClearAllSignaturesCommand}" Padding="8,4" Margin="0,0,4,4"/>
                                     </WrapPanel>
                                     <TextBlock Text="{Binding SignatureStatusText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.85" />
 
@@ -817,15 +1352,53 @@
                                     <TextBlock Text="COMPARAR DOCUMENTOS" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,4" />
                                     <Button Content="⚖ Comparar com outro PDF..." Command="{Binding CompareWithAnotherPdfCommand}" Padding="8,4" Margin="0,0,0,4" />
+                                    <Button Content="Cancelar comparação" Command="{Binding CancelComparisonCommand}" Padding="8,4" Margin="0,0,0,4"
+                                            Visibility="{Binding CompareWithAnotherPdfCommand.IsRunning, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                     <TextBlock Text="{Binding CompareSummaryText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.85" />
 
                                     <Separator Margin="0,2,0,8" />
 
-                                    <TextBlock Text="CONFORMIDADE PDF/A-2b" FontWeight="Bold" FontSize="11"
+                                    <TextBlock Text="SEPARAÇÕES DE CORES" FontWeight="Bold" FontSize="11" Margin="0,0,0,4" />
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <TextBlock Text="Resolução (dpi)" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                        <ComboBox ItemsSource="{Binding PlateResolutions}" SelectedItem="{Binding SelectedPlateResolution}" />
+                                        <Button Content="Exportar chapas TIFF" Command="{Binding ExportSeparationsCommand}" Padding="8,4" Margin="4,0,0,0" />
+                                        <Button Content="Perfil de impressão…" Click="OnCustomPrintInspection" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="4,0,0,0"/>
+                                        <Button Content="Prévia de saída…" Click="OnOutputPreview" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="4,0,0,0" />
+                                    </WrapPanel>
+                                    <TextBlock Text="CÓPIA PARA ARQUIVO OU GRÁFICA" FontWeight="Bold" FontSize="11" Margin="0,0,0,4" />
+                                    <Expander Name="OutputIntentOptions" Header="Perfil de cor e condição de impressão" Margin="0,0,0,5"
+                                              Visibility="{Binding UsesOutputIntent, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <StackPanel Margin="4">
+                                            <Label Content="_Perfil ICC de saída" Target="{Binding ElementName=OutputIccPath}" Padding="0,2"/>
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Content="Procurar…" Click="ChooseOutputIcc" Margin="4,0,0,0"/>
+                                                <TextBox Name="OutputIccPath" Text="{Binding OutputProfilePath, UpdateSourceTrigger=PropertyChanged}" ToolTip="Para usar sRGB em PDF/A, deixe o campo vazio."/>
+                                            </DockPanel>
+                                            <Label Content="Identificador da condição" Target="{Binding ElementName=OutputIdentifier}" Padding="0,2"/>
+                                            <TextBox Name="OutputIdentifier" Text="{Binding OutputConditionIdentifier, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <Label Content="Descrição da impressão" Target="{Binding ElementName=PrintCondition}" Padding="0,2"/>
+                                            <TextBox Name="PrintCondition" Text="{Binding OutputCondition, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                    </Expander>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <ComboBox Name="PrintCopyFormat" ItemsSource="{Binding PrintCopyFormats}" SelectedItem="{Binding SelectedPrintFormat}" AutomationProperties.Name="Formato da cópia" />
+                                        <Button Content="Exportar cópia PDF" Command="{Binding ExportPrintCopyCommand}"
+                                            ToolTip="Gera uma cópia para impressão. Formulários e assinaturas podem perder interatividade ou validade." Padding="8,4" Margin="4,0,0,0" />
+                                    </WrapPanel>
+                                    <TextBlock Text="CONFORMIDADE PDF/A, PDF/X E PDF/UA" FontWeight="Bold" FontSize="11"
                                                Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,0,0,4" />
+                                    <Button Content="Consultar padrões declarados" Command="{Binding InspectDeclaredStandardsCommand}"
+                                            HorizontalAlignment="Left" Padding="8,4" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding DeclaredStandardsText}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding ValidationProfiles}" SelectedItem="{Binding SelectedValidationProfile}"
+                                              AutomationProperties.Name="Perfil de validação" Margin="0,0,0,5" />
                                     <WrapPanel Margin="0,0,0,4">
-                                        <Button Content="Validar PDF/A" Command="{Binding ValidatePdfAComplianceCommand}" Padding="8,4" Margin="0,0,4,4" />
-                                        <Button Content="Aplicar PDF/A-2b" Command="{Binding ConvertToPdfAComplianceCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="Validar documento" Command="{Binding ValidatePdfAComplianceCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="Acessibilidade e ordem de leitura…" Click="OnTaggedPdf" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,4,4"/>
+                                        <Button Content="Adicionar metadados PDF/A-2b" Command="{Binding ConvertToPdfAComplianceCommand}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="Remover identificação PDF/A" Tag="PDF/A" Click="RemoveStandardIdentification" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,4,4" />
+                                        <Button Content="Remover identificação PDF/X" Tag="PDF/X" Click="RemoveStandardIdentification" IsEnabled="{Binding CanInteract}" Padding="8,4" Margin="0,0,4,4" />
                                     </WrapPanel>
                                     <TextBlock Text="{Binding PdfAStatusText}" FontSize="11" TextWrapping="Wrap" Opacity="0.85" />
                                 </StackPanel>
@@ -844,6 +1417,7 @@
                                     <Button Content="▶ Executar Fluxo Automatizado" Command="{Binding RunActionWizardCommand}"
                                             Padding="8,5" Margin="0,0,0,4" Background="#1473E6" Foreground="White" BorderThickness="0" />
                                     <TextBlock Text="{Binding ActionWizardStatusText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" Opacity="0.85" />
+                                    <Button Content="Ações em vários PDFs…" Click="OnGuidedActions" Padding="8,5" Margin="0,0,0,8"/>
 
                                     <Separator Margin="0,2,0,8" />
 
@@ -902,7 +1476,8 @@
                 </Border>
 
                 <!-- Col 6: Painel Direito Fixo estilo Adobe Acrobat Pro DC (só quando nenhum inspetor está aberto) -->
-                <Border Grid.Column="6" Width="174"
+                <Grid x:Name="ToolsRailSlot" Grid.Column="6">
+                <Border Width="174"
                         Background="{DynamicResource ShellBackgroundBrush}"
                         BorderBrush="{DynamicResource ShellBorderBrush}"
                         BorderThickness="1,0,0,0"
@@ -925,7 +1500,7 @@
                                 <Button Content="💬  Comentar e Carimbar" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding OpenInspectorTabCommand}" CommandParameter="Comentar" />
                                 <Button Content="📋  Preencher e Assinar" Style="{StaticResource AcrobatRightToolButtonStyle}"
-                                        Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios" />
+                                        Click="OnFillFlatForm" />
                                 <Button Content="📝  Preparar Formulário" Style="{StaticResource AcrobatRightToolButtonStyle}"
                                         Command="{Binding PrepareFormCommand}" />
                                 <Button Content="🕵  Redigir / PAdES / PDF-A" Style="{StaticResource AcrobatRightToolButtonStyle}"
@@ -952,18 +1527,19 @@
                         </ScrollViewer>
                     </DockPanel>
                 </Border>
+                </Grid>
             </Grid>
 
             <!-- 2. VISÃO INÍCIO (Acrobat Pro DC Home) -->
             <Border Background="{DynamicResource ShellBackgroundBrush}"
-                    Visibility="{Binding IsHomeViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    Visibility="{Binding IsHomeViewActive, Converter={StaticResource BooleanToVisibilityConverter}}" IsVisibleChanged="HomeVisibilityChanged">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="36,28">
                     <StackPanel MaxWidth="980">
                         <Border Background="{DynamicResource ShellSurfaceBrush}"
                                 BorderBrush="{DynamicResource ShellBorderBrush}"
                                 BorderThickness="1" CornerRadius="10" Padding="24,20" Margin="6,0,6,20">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <WrapPanel x:Name="HomeActions" DockPanel.Dock="Right" VerticalAlignment="Center">
                                     <Button Content="📂  Abrir PDF (Ctrl+O)" Command="{Binding OpenCommand}"
                                             Background="#1473E6" Foreground="White" BorderThickness="0"
                                             Padding="18,10" FontWeight="Bold" FontSize="13" Cursor="Hand" />
@@ -971,15 +1547,31 @@
                                             Command="{Binding ShowDocumentViewCommand}"
                                             Visibility="{Binding HasDocument, Converter={StaticResource BooleanToVisibilityConverter}}"
                                             Margin="8,0,0,0" Padding="14,10" FontWeight="SemiBold" />
-                                </StackPanel>
+                                </WrapPanel>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="PDF Studio Local" FontSize="24" FontWeight="Bold" />
-                                    <TextBlock Text="Edição nativa de texto e imagens, OCR offline, formulários, assinatura digital e organização completa."
+                                    <TextBlock TextWrapping="Wrap" Text="Edição nativa de texto e imagens, OCR offline, formulários, assinatura digital e organização completa."
                                                FontSize="13" Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,4,0,0" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>
 
+                        <StackPanel x:Name="HomeHistory" Margin="6,0,6,12" Visibility="Collapsed">
+                            <TextBlock Text="Documentos recentes" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                            <ItemsControl x:Name="HomeRecentFiles">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Click="OpenHomeRecent" Tag="{Binding Path}" IsEnabled="{Binding Exists}" ToolTip="{Binding Path}"
+                                                HorizontalContentAlignment="Stretch" Padding="9,5" Margin="0,0,0,3">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Path}" FontSize="11" TextTrimming="CharacterEllipsis" Opacity="0.75"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                         <TextBlock Text="AÇÕES RÁPIDAS" FontWeight="Bold" FontSize="11.5"
                                    Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="6,8,0,6" />
                         <WrapPanel>
@@ -1044,10 +1636,9 @@
                                                   DisplayMemberPath="Name" Width="170" Height="26" Margin="0,0,8,0" />
                                         <TextBox Text="{Binding CustomIconBadgeText, UpdateSourceTrigger=PropertyChanged}"
                                                  Width="64" MaxLength="4" Padding="6,3" VerticalContentAlignment="Center" Margin="0,0,8,0" />
-                                        <TextBox Text="{Binding InstallerTargetDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                                 Width="420" Padding="6,3" VerticalContentAlignment="Center"
-                                                 ToolTip="Pasta de instalação local (%LOCALAPPDATA%\Programs\PDFStudioLocal)" />
                                     </WrapPanel>
+                                    <TextBox Text="{Binding InstallerTargetDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                             Padding="6,3" ToolTip="Pasta de instalação local (%LOCALAPPDATA%\Programs\PDFStudioLocal)" />
                                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding InstallerProgressPercent, Mode=OneWay}" Height="7" Margin="0,2,0,4" />
                                     <TextBlock Text="{Binding InstallerStatusText}" FontSize="11" Opacity="0.8" />
                                 </StackPanel>
@@ -1066,20 +1657,21 @@
             <!-- 3. VISÃO CENTRAL DE FERRAMENTAS (Acrobat Pro DC Tools Center) -->
             <Border Background="{DynamicResource ShellBackgroundBrush}"
                     Visibility="{Binding IsToolsViewActive, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="36,24">
-                    <StackPanel MaxWidth="1040">
-                        <DockPanel Margin="0,0,0,16">
+                <DockPanel MaxWidth="1040" Margin="16,10" IsVisibleChanged="ToolCatalogueVisibilityChanged">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                             <Button DockPanel.Dock="Right" Content="Voltar ao documento"
                                     Command="{Binding ShowDocumentViewCommand}"
                                     Visibility="{Binding HasDocument, Converter={StaticResource BooleanToVisibilityConverter}}"
                                     Background="#1473E6" Foreground="White" BorderThickness="0" Padding="14,7" FontWeight="SemiBold" />
-                            <StackPanel>
-                                <TextBlock Text="Central de Ferramentas" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="Escolha uma categoria estilo Adobe Acrobat Pro DC para começar imediatamente."
-                                           FontSize="12.5" Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="0,2,0,0" />
-                            </StackPanel>
+                            <TextBlock Text="Ferramentas" FontSize="22" FontWeight="SemiBold" />
                         </DockPanel>
-
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Label Content="_Buscar" Target="{Binding ElementName=ToolQuery}"/>
+                            <TextBox x:Name="ToolQuery" Padding="6,4" TextChanged="FilterToolCatalogue" KeyDown="ToolQueryKey"/>
+                        </DockPanel>
+                        <Expander Header="_Acesso rápido" DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="185">
+                        <StackPanel>
                         <TextBlock Text="CRIAR E EDITAR" FontWeight="Bold" FontSize="11.5"
                                    Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="6,8,0,4" />
                         <WrapPanel>
@@ -1118,10 +1710,10 @@
                         <TextBlock Text="REVISAR, APROVAR E PADRONIZAR" FontWeight="Bold" FontSize="11.5"
                                    Foreground="{DynamicResource ShellSecondaryTextBrush}" Margin="6,14,0,4" />
                         <WrapPanel>
-                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Formularios">
+                            <Button Style="{StaticResource AcrobatCardButtonStyle}" Click="OnFillFlatForm">
                                 <StackPanel>
                                     <TextBlock Text="📋 Preencher e Assinar" FontWeight="Bold" FontSize="13" Foreground="#7A49E5" />
-                                    <TextBlock Text="Inserir rubrica, marcas ✓/✕ e preencher campos AcroForm" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    <TextBlock Text="Posicionar texto, data, assinatura, rubrica ou marcas sobre a página" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding PrepareFormCommand}">
@@ -1179,8 +1771,8 @@
                             </Button>
                             <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding OpenInspectorTabCommand}" CommandParameter="Seguranca">
                                 <StackPanel>
-                                    <TextBlock Text="🕵 Redigir e Assinar PAdES" FontWeight="Bold" FontSize="13" Foreground="#B91C1C" />
-                                    <TextBlock Text="Tarja definitiva por Regex (CPF/CNPJ/E-mail), certificado .pfx e PDF/A" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    <TextBlock Text="Tarjar e assinar" FontWeight="Bold" FontSize="13" Foreground="#B91C1C" />
+                                    <TextBlock Text="Ocultar dados, assinar com certificado e validar a assinatura" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource AcrobatCardButtonStyle}" Command="{Binding CompareWithAnotherPdfCommand}">
@@ -1196,15 +1788,40 @@
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
-                    </StackPanel>
-                </ScrollViewer>
+                        </StackPanel>
+                        </ScrollViewer>
+                        </Expander>
+                        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                            <Button x:Name="ToolRun" DockPanel.Dock="Right" Content="_Executar" Click="RunSelectedTool" Padding="16,5" ToolTipService.ShowOnDisabled="True"/>
+                            <Button x:Name="ToolPin" DockPanel.Dock="Right" Content="Fixar na barra" Click="ToggleToolPin" Padding="8,5" Margin="0,0,6,0"/>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                <TextBlock x:Name="ToolCount" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="ToolReason" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <ListBox x:Name="ToolResults" AutomationProperties.Name="Ferramentas encontradas" HorizontalContentAlignment="Stretch"
+                            SelectionChanged="ToolSelectionChanged" MouseDoubleClick="ToolDoubleClick" KeyDown="ToolResultKey"
+                            ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="4,3">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Shortcut}" Margin="6,0" VerticalAlignment="Center"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding Category}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource ShellSecondaryTextBrush}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                </DockPanel>
             </Border>
 
             <!-- 4. PALETA DE COMANDOS FLUTUANTE (Ctrl+K) -->
-            <Border HorizontalAlignment="Center"
+            <Border HorizontalAlignment="Stretch"
                     VerticalAlignment="Top"
                     Margin="0,18,0,0"
-                    Width="540"
+                    MaxWidth="540"
                     MaxHeight="420"
                     Background="{DynamicResource ShellSurfaceBrush}"
                     BorderBrush="{DynamicResource ShellBorderBrush}"
@@ -1247,4 +1864,7 @@
             </Border>
         </Grid>
     </DockPanel>
+    <ContentControl x:Name="CommentPlacementHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch" KeyboardNavigation.TabNavigation="Cycle"/>
+    </Grid>
 </Window>

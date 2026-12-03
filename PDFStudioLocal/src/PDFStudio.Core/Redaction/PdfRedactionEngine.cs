@@ -22,7 +22,10 @@ public sealed record RedactionMatch(
     TextObject TargetObject,
     string MatchedValue,
     string SanitizedText,
-    ModelBounds BlackoutBounds);
+    ModelBounds BlackoutBounds)
+{
+    public IReadOnlyList<string> Terms { get; init; } = [MatchedValue];
+}
 
 /// <summary>
 /// Motor de Redação Real (Fase 6): detecta padrões sensíveis (CPF, CNPJ, e-mail, telefone ou regex/termo),
@@ -33,7 +36,7 @@ public static partial class PdfRedactionEngine
     [GeneratedRegex(@"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b", RegexOptions.Compiled)]
     private static partial Regex CpfRegex();
 
-    [GeneratedRegex(@"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b[A-Za-z0-9]{2}\.?[A-Za-z0-9]{3}\.?[A-Za-z0-9]{3}/?[A-Za-z0-9]{4}-?[0-9]{2}\b", RegexOptions.Compiled)]
     private static partial Regex CnpjRegex();
 
     [GeneratedRegex(@"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", RegexOptions.Compiled)]
@@ -41,6 +44,9 @@ public static partial class PdfRedactionEngine
 
     [GeneratedRegex(@"(?:\+55\s?)?(?:\(?\d{2}\)?\s?)?\d{4,5}-?\d{4}\b", RegexOptions.Compiled)]
     private static partial Regex PhoneBrRegex();
+
+    public static bool ContainsSensitivePattern(string text) =>
+        CpfRegex().IsMatch(text) || CnpjRegex().IsMatch(text) || EmailRegex().IsMatch(text) || PhoneBrRegex().IsMatch(text);
 
     public static IReadOnlyList<RedactionMatch> FindCandidates(
         IReadOnlyList<PageModel> pages,
@@ -58,7 +64,7 @@ public static partial class PdfRedactionEngine
         var results = new List<RedactionMatch>();
         foreach (var page in pages)
         {
-            foreach (var obj in page.TextObjects)
+            foreach (var obj in page.TextObjects.Concat(page.InsertedTextObjects))
             {
                 if (obj.IsDeleted || obj.IsInvisible || string.IsNullOrWhiteSpace(obj.CurrentText))
                 {
@@ -99,7 +105,7 @@ public static partial class PdfRedactionEngine
                         obj,
                         string.Join(", ", matchedSamples),
                         sanitized,
-                        blackout));
+                        blackout) { Terms = matchedSamples });
                 }
             }
         }
@@ -107,7 +113,7 @@ public static partial class PdfRedactionEngine
         return results;
     }
 
-    private static List<Regex> ResolvePatterns(RedactionPreset preset, string? customTerm, bool isRegex)
+    public static IReadOnlyList<Regex> ResolvePatterns(RedactionPreset preset, string? customTerm, bool isRegex, bool matchCase = false)
     {
         switch (preset)
         {
@@ -127,7 +133,8 @@ public static partial class PdfRedactionEngine
                     return [];
                 }
                 var pattern = isRegex ? customTerm : Regex.Escape(customTerm);
-                return [new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)];
+                return [new Regex(pattern, RegexOptions.CultureInvariant | (matchCase ? RegexOptions.None : RegexOptions.IgnoreCase),
+                    TimeSpan.FromSeconds(1))];
         }
     }
 
@@ -139,11 +146,12 @@ public static partial class PdfRedactionEngine
         }
 
         var startRatio = Math.Clamp((double)matchIndex / totalLen, 0, 1);
-        var widthRatio = Math.Clamp((double)matchLength / totalLen, 0.08, 1.0 - startRatio);
+        var left = full.Left + full.Width * startRatio;
+        var width = full.Width * matchLength / totalLen;
         return new ModelBounds(
-            full.Left + full.Width * startRatio,
+            left,
             full.Bottom,
-            Math.Max(12, full.Width * widthRatio),
+            Math.Min(Math.Max(12, width), Math.Max(0, full.Right - left)),
             full.Height);
     }
 }
@@ -172,6 +180,7 @@ public sealed class ApplyRedactionCommand : ICommand
                 Color = ModelColor.Black,
                 Opacity = 1.0,
                 Text = "REDIGIDO",
+                RedactedTerms = m.Terms,
             })).ToList();
     }
 

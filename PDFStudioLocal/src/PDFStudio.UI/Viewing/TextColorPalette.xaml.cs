@@ -59,6 +59,7 @@ public partial class TextColorPalette : UserControl
     ]);
 
     public IRelayCommand<TextColorSwatch> SelectColorCommand { get; }
+    public event EventHandler? SwatchSelected;
 
     private void SelectColor(TextColorSwatch? swatch)
     {
@@ -67,6 +68,7 @@ public partial class TextColorPalette : UserControl
             // SetValue removeria o binding; SetCurrentValue permite escolher
             // varias cores e continuar recebendo RGB/carregamento do painel.
             SetCurrentValue(SelectedColorProperty, swatch.Color);
+            SwatchSelected?.Invoke(this,EventArgs.Empty);
         }
     }
 }

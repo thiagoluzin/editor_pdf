@@ -13,6 +13,6 @@
         MainViewModel, que a abre via evento. O X (fechar) do titulo ja
         dispoe o view-model em OnClosed — nao e preciso botao extra.
     -->
-    <merge:CreatePdfPanel />
+    <merge:CreatePdfPanel x:Name="MergePanel" OpenDocumentsRequested="AddOpenDocuments" ScanRequested="AcquireScan" CaptureRequested="CaptureScreen" PasteRequested="Paste" BlankRequested="InsertBlank"/>
 
 </Window>

@@ -28,6 +28,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
+    <ProjectReference Include="..\PDFStudio.Rendering\PDFStudio.Rendering.csproj" />
+    <ProjectReference Include="..\PDFStudio.Office\PDFStudio.Office.csproj" />
+    <ProjectReference Include="..\PDFStudio.LayoutEngine\PDFStudio.LayoutEngine.csproj" />
+    <ProjectReference Include="..\PDFStudio.OCR\PDFStudio.OCR.csproj" />
   </ItemGroup>
 
 </Project>

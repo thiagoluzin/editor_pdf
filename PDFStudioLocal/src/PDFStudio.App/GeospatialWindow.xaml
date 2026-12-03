@@ -1,0 +1,33 @@
+<Window x:Class="PDFStudio.App.GeospatialWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Mapa geográfico" Width="900" Height="680"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12" x:Name="Workspace">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,7">
+            <Button Content="Importar GeoTIFF ou JPEG 2000…" Click="Import" Margin="0,0,12,4" Padding="8,3"/>
+            <Button x:Name="Previous" Content="Anterior" Click="Back" Padding="8,3"/>
+            <TextBlock x:Name="PageLabel" VerticalAlignment="Center" Margin="6,0"/>
+            <Button x:Name="Next" Content="Próxima" Click="Forward" Padding="8,3"/>
+        </WrapPanel>
+        <WrapPanel x:Name="Search" DockPanel.Dock="Top" Margin="0,0,0,7">
+            <Label Target="{Binding ElementName=LatitudeInput}" Content="_Latitude"/>
+            <TextBox x:Name="LatitudeInput" Width="134" VerticalContentAlignment="Center" ToolTip="Graus decimais ou graus, minutos e segundos"/>
+            <Label Target="{Binding ElementName=LongitudeInput}" Content="L_ongitude"/>
+            <TextBox x:Name="LongitudeInput" Width="134" VerticalContentAlignment="Center" ToolTip="Graus decimais ou graus, minutos e segundos"/>
+            <Button Content="Localizar ponto" Click="Locate" Padding="8,3" Margin="6,0"/>
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Status" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="20"/>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6">
+            <Button x:Name="UndoPoint" Content="Remover último ponto" Click="RemoveLast" Padding="8,3" Margin="0,0,6,4"/>
+            <Button x:Name="Export" Content="Exportar pontos GeoJSON…" Click="ExportGeoJson" Padding="8,3" Margin="0,0,6,4"/>
+            <Button x:Name="Mark" Content="Gravar pontos em uma cópia PDF…" Click="SaveMarked" Padding="8,3" Margin="0,0,6,4"/>
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Measurements" TextWrapping="Wrap" Margin="0,5"/>
+        <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1" Background="{DynamicResource ShellBackgroundBrush}">
+            <Viewbox Stretch="Uniform" Margin="4"><Grid x:Name="MapSurface" MouseLeftButtonDown="Pick" Background="Transparent">
+                <Image x:Name="Preview" Stretch="Fill"/>
+                <Canvas x:Name="Drawing" IsHitTestVisible="False"/>
+            </Grid></Viewbox>
+        </Border>
+    </DockPanel>
+</Window>

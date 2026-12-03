@@ -12,13 +12,18 @@
 
     <Grid Margin="14">
         <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer Name="Settings" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+        <Grid>
+        <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Name="PreviewRow" Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Origem -->
@@ -31,7 +36,7 @@
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SourceSummary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding DisplayPath}" FontSize="11" Foreground="#666666" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="Atenção: existem edições não salvas no documento aberto. A divisão usa o arquivo gravado em disco."
+                    <TextBlock Text="Atenção: existem edições não salvas no documento aberto. A divisão usa o arquivo gravado em disco." TextWrapping="Wrap"
                                Foreground="#B45309" FontSize="11" Margin="0,4,0,0"
                                Visibility="{Binding HasUnsavedWarning, Converter={StaticResource BoolToVis}}" />
                 </StackPanel>
@@ -48,7 +53,13 @@
                     <RadioButton Content="Por faixas de páginas" IsChecked="{Binding IsRangeMode}" Margin="0,0,18,4" />
                     <RadioButton Content="A cada N páginas" IsChecked="{Binding IsFixedSizeMode}" Margin="0,0,18,4" />
                     <RadioButton Content="1 página por arquivo" IsChecked="{Binding IsOnePerPageMode}" Margin="0,0,18,4" />
+                    <RadioButton Content="Por tamanho do arquivo" IsChecked="{Binding IsFileSizeMode}" Margin="0,0,18,4" />
                     <RadioButton Content="Por marcadores (bookmarks)" IsChecked="{Binding IsBookmarkMode}" Margin="0,0,0,4" />
+                </WrapPanel>
+
+                <WrapPanel Margin="0,4,0,0" Visibility="{Binding IsFileSizeMode, Converter={StaticResource BoolToVis}}">
+                    <Label Target="{Binding ElementName=SizeLimit}" Content="_Limite por arquivo (MB)"/>
+                    <TextBox Name="SizeLimit" Width="85" Text="{Binding Megabytes, UpdateSourceTrigger=PropertyChanged}" Padding="5,3"/>
                 </WrapPanel>
 
                 <!-- Faixas -->
@@ -72,16 +83,11 @@
                 </Grid>
 
                 <!-- Marcadores -->
-                <Grid Margin="0,4,0,0" Visibility="{Binding IsBookmarkMode, Converter={StaticResource BoolToVis}}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="150" />
-                        <ColumnDefinition Width="100" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Nível máximo de marcador:" VerticalAlignment="Center" />
-                    <TextBox Grid.Column="1" Text="{Binding BookmarkLevelText, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
-                    <TextBlock Grid.Column="2" Text="1 = apenas marcadores principais" Foreground="#666666" VerticalAlignment="Center" Margin="10,0,0,0" />
-                </Grid>
+                <WrapPanel Margin="0,4,0,0" Visibility="{Binding IsBookmarkMode, Converter={StaticResource BoolToVis}}">
+                    <Label Target="{Binding ElementName=BookmarkLevel}" Content="Nível máximo de _marcador:" VerticalAlignment="Center" />
+                    <TextBox Name="BookmarkLevel" Width="65" Text="{Binding BookmarkLevelText, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
+                    <TextBlock Text="1 = apenas marcadores principais" Foreground="#666666" VerticalAlignment="Center" Margin="4,0,0,0" />
+                </WrapPanel>
             </StackPanel>
         </GroupBox>
 
@@ -94,20 +100,22 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="130" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Pasta de saída:" VerticalAlignment="Center" />
-                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" />
+                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" Margin="4,0,0,0" />
                 <Button Grid.Row="0" Grid.Column="2" Content="Pasta..." Command="{Binding BrowseOutputFolderCommand}" Padding="10,4" Margin="8,0,0,0" />
 
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="Padrão de nome:" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding NamePattern, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" Margin="0,8,0,0" />
-                <TextBlock Grid.Row="1" Grid.Column="2" Text="{}{n}, {inicio}, {fim}, {titulo}" Foreground="#666666" FontSize="11" VerticalAlignment="Center" Margin="8,8,0,0" />
+                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,8,0,0">
+                    <TextBox Name="Pattern" Text="{Binding NamePattern, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" AutomationProperties.Name="Padrão de nome"/>
+                    <TextBlock Text="{}{n}, {inicio}, {fim}, {titulo}" TextWrapping="Wrap" Foreground="#666666" FontSize="11"/>
+                </StackPanel>
 
-                <CheckBox Grid.Row="2" Grid.Column="1" Content="Sobrescrever arquivos já existentes"
+                <CheckBox Grid.Row="2" Grid.ColumnSpan="3" Content="Sobrescrever arquivos já existentes"
                           IsChecked="{Binding Overwrite}" Margin="0,8,0,0" />
             </Grid>
         </GroupBox>
@@ -123,13 +131,17 @@
 
         <!-- Prévia e resultado -->
         <Grid Grid.Row="4" Margin="0,0,0,10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Name="ResultRow" Height="0"/>
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <GroupBox Grid.Column="0" Header="Prévia das partes" Padding="6">
+            <GroupBox Name="PartsPreview" Grid.Column="0" Header="Prévia das partes" Padding="6">
                 <ListView ItemsSource="{Binding PreviewParts}">
                     <ListView.View>
                         <GridView>
@@ -152,7 +164,7 @@
                 </ListView>
             </GroupBox>
 
-            <GroupBox Grid.Column="2" Header="Resultado da geração" Padding="6">
+            <GroupBox Name="Results" Grid.Column="2" Header="Resultado da geração" Padding="6">
                 <ListView ItemsSource="{Binding ReportItems}">
                     <ListView.View>
                         <GridView>
@@ -182,21 +194,23 @@
             </GroupBox>
         </Grid>
 
+        </Grid>
+        </ScrollViewer>
         <!-- Barra de progresso -->
-        <ProgressBar Grid.Row="5" Minimum="0" Maximum="{Binding ProgressTotal, Mode=OneWay}" Value="{Binding ProgressCurrent, Mode=OneWay}"
+        <ProgressBar Grid.Row="1" Minimum="0" Maximum="{Binding ProgressTotal, Mode=OneWay}" Value="{Binding ProgressCurrent, Mode=OneWay}"
                      Height="10" Margin="0,0,0,8" />
 
         <!-- Rodapé -->
-        <Grid Grid.Row="6">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <StackPanel Grid.Row="2">
+            <ScrollViewer MaxHeight="60" VerticalScrollBarVisibility="Auto">
+                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,0,0,4" />
+            </ScrollViewer>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button Content="Dividir vários…" Command="{Binding SplitSeveralCommand}" Padding="8,6" Margin="0,0,6,0"
+                        ToolTip="Selecione os PDFs e a pasta onde deseja criar as divisões com as opções acima."/>
                 <Button Content="Cancelar" Command="{Binding CancelCommand}" Padding="12,6" Margin="0,0,8,0" />
-                <Button Content="Dividir PDF" Command="{Binding SplitCommand}" Padding="16,6" FontWeight="SemiBold" IsDefault="True" />
-            </StackPanel>
-        </Grid>
+                <Button Name="Split" Content="Dividir PDF" Command="{Binding SplitCommand}" Padding="16,6" FontWeight="SemiBold" IsDefault="True" />
+            </WrapPanel>
+        </StackPanel>
     </Grid>
 </UserControl>

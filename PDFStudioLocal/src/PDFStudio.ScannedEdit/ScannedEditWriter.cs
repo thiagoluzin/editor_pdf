@@ -194,7 +194,7 @@ public static class ScannedEditWriter
             allowShared);
     }
 
-    private static ImageXObjectStream Stream(SkiaSharp.SKBitmap imagem)
+    internal static ImageXObjectStream Stream(SkiaSharp.SKBitmap imagem)
     {
         var rgb = SkiaBitmapBridge.ToRgb(imagem);
         var stream = ImageStreamBuilder.BuildFromRgb(rgb, imagem.Width, imagem.Height);

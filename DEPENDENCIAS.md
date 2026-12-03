@@ -37,7 +37,7 @@ sessão que a introduziu: **nome · versão · licença · por que · sessão**.
 | .NET SDK | 10.0.401 | MIT | Toolchain do projeto (C# 14 / net10.0) | S01 |
 | PDFium (bblanchon/pdfium-binaries) | chromium/8044 (`pdfium-win-x64.tgz`) | BSD-3-Clause | Render de páginas, geometria, coordenadas. **Nunca** salvar | S01 |
 | qpdf | 12.4.1 (`qpdf-12.4.1-msvc64.zip`) | Apache-2.0 | merge, split, rotate, repair, encrypt (subprocesso) | S01 |
-| Visual C++ Runtime (arquivos do pacote qpdf) | 14.51.36247.0 | Microsoft Visual C++ Redistributable | Bibliotecas já distribuídas em native/qpdf; quatro cópias app-local junto de onnxruntime.dll para permitir OCR sem runtime global no Windows limpo | Fechamento 1.0.4, 21/10 |
+| Visual C++ Runtime x64 | 14.51.36247.0 (qpdf) e 14.44.35211.0 (LibreOffice) | Microsoft Visual C++ Redistributable | O instalador coloca as bibliotecas do qpdf junto do OCR e do Ghostscript. O LibreOffice recebe as bibliotecas de seu próprio pacote na pasta do executável. | Instalação independente |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | MVVM (ObservableObject, RelayCommand, Messenger) | S02 |
 | Microsoft.Extensions.Hosting | 10.0.12 | MIT | Host de DI, ciclo de vida, configuration | S02 |
 | Microsoft.Extensions.Hosting.Abstractions | 10.0.12 | MIT | Contratos de host nos projetos de dominio | S02 |
@@ -56,7 +56,15 @@ sessão que a introduziu: **nome · versão · licença · por que · sessão**.
 | OpenCvSharp4.runtime.win | 4.10.0.20241108 | **Apache-2.0** (verificado no nuspec) | Binarios nativos do OpenCV (`opencv_world4.dll`, win-x64). Sem ele o wrapper compila mas estoura em runtime | S18 |
 | Microsoft.ML.OnnxRuntime | 1.30.0 | **MIT** | Inferencia dos modelos do RapidOCR (detector, classificador, reconhecedor). Roda **em processo, na CPU, offline** — nenhuma chamada de rede e nenhum servico em nuvem. O pacote `Microsoft.ML.OnnxRuntime.DirectML` (aceleracao por GPU) **nao foi adicionado**: sua ultima versao e 1.24.4 e nao casa com o runtime 1.30.0, e emparelhar versoes diferentes de ORT quebra o carregamento do modelo. Reavaliar quando sair um DirectML pareado | S19 |
 | DocumentFormat.OpenXml | 3.3.0 | **MIT** | Escrita do DOCX na exportacao PDF -> Word (S21): paragrafos com `Run`/`RunProperties`, tabelas, imagens embutidas, secoes e cabecalho/rodape. A licenca foi conferida no `.nuspec` do pacote (`<license type="expression">MIT</license>`), e o pacote **nao** faz chamada de rede. O `DEPENDENCIAS.md` ja reservava este nome para o `PDFStudio.Office` — o dono previsto e o dono que a S21 construiu | S21 |
-| LibreOffice (headless) | 26.8.0.3 (medido; **nao fixada** — e um programa do usuario, deteccao em runtime) | **MPL-2.0** | Conversao DOCX/XLSX/PPTX → PDF dentro do merge (S16a). Roda **em subprocesso, offline**, como o qpdf: nao ha linkagem nem codigo copiado, entao o MPL-2.0 **nao** se estende ao PDFStudio. Nada e baixado e nada e embutido no instalador — sem ele, os itens Office ficam de fora do merge com motivo e o resto do lote segue. Instrucoes em `docs/INSTALACAO.md` | S16a |
+| LibreOffice (headless) | 26.8.3 x64 | MPL-2.0 e avisos incluídos na distribuição | Motor privado para converter DOCX, XLSX e PPTX em PDF. O instalador inclui os binários e as licenças da distribuição oficial. | Office |
+| Ghostscript | 10.08.0 x64 | AGPL, licença e fontes correspondentes incluídas no pacote | Separações de cores TIFF usando o dispositivo tiffsep. | Impressão |
+| System.Security.Cryptography.Pkcs | 10.0.15 | MIT | Assinatura e verificação CMS e PAdES no computador. O instalador inclui a licença e os avisos do pacote. | Assinatura digital |
+| BitMiracle.LibTiff.NET | 2.4.660 | BSD de três cláusulas e avisos dos componentes incluídos | Leitura dos quadros de digitalizações TIFF. O instalador inclui o texto da licença. | Digitalização |
+| ZXing.Net | 0.16.11 | Apache-2.0 | Geração local de QR Code, PDF417 e Data Matrix e verificação de leitura nos testes. | Formulários |
+| System.Security.Cryptography.Pkcs | 10.0.15 | MIT | Criação e verificação local de envelopes CMS com os provedores criptográficos do Windows. | Assinaturas |
+| veraPDF CLI e Java | 1.30.4 e jdk4py 25.0.5.0 | Licenças do JAR e do runtime incluídas | Validação local de PDF/A e PDF/UA na janela principal. | Conformidade |
+| PdfCraft | 0.21.1 | MIT ou Apache-2.0 e avisos dos recursos | Distribuição web para edição e motor CLI para inspeção de tarjas. | Edição |
+| WebView2 Fixed Version | 158.0.4370.33 x64 | Distribuição Microsoft | Runtime privado quando o Windows não possui uma versão igual ou superior. | Edição |
 
 ### Ferramentas isoladas de validação da 1.0.4 (2026-10-20)
 

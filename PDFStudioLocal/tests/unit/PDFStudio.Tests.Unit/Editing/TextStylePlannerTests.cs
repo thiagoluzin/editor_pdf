@@ -341,7 +341,8 @@ public sealed class TextStylePlannerTests
             engine: new TextEngine());
 
         Assert.True(previa.IsRefused);
-        Assert.Contains("horizontal", previa.Reason!);
+        Assert.Contains("WinAnsiEncoding", previa.Reason!);
+        Assert.Contains("Identity-V", previa.Reason!);
     }
 
     [Fact]

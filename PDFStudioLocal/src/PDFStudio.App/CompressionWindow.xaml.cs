@@ -30,6 +30,8 @@ public partial class CompressionWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
 
         InitializeComponent();
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width * .95);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height * .92);
 
         ViewModel = viewModel;
         DataContext = viewModel;
@@ -67,7 +69,7 @@ public partial class CompressionWindow : Window
         {
             Serilog.Log.Error(ex, "Falha ao carregar a janela de compressão.");
             if (!_closed) MessageBox.Show(this, $"Não foi possível carregar a compressão:\n{ex.Message}",
-                "PDF Studio Local", MessageBoxButton.OK, MessageBoxImage.Error);
+                "FolioForge", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

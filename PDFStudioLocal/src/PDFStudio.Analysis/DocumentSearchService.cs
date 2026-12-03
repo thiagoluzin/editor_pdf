@@ -156,10 +156,12 @@ public sealed class DocumentSearchService : IPageTextProvider, IDisposable, IAsy
     /// <summary>
     /// Procura o termo. Devolve as ocorrencias em ordem de leitura.
     /// </summary>
-    public IReadOnlyList<SearchHit> Search(string query)
+    public IReadOnlyList<SearchHit> Search(string query) => Search(query, 5000, false, false);
+
+    public IReadOnlyList<SearchHit> Search(string query, int limit, bool matchCase, bool wholeWords)
     {
         using var operation = Enter();
-        return _index.Query(query);
+        return _index.Query(query, limit, matchCase, wholeWords);
     }
 
     /// <summary>

@@ -22,4 +22,13 @@ public interface IPdfDocumentService
 
     IPdfDocument OpenSnapshotFromRevision(string destination, string revisionPath)
         => new RevisionPdfDocument(OpenSnapshot(revisionPath), destination);
+
+    /// <summary>The caller owns this revision and never changes its bytes in place.</summary>
+    IPdfDocument OpenImmutableRevision(string destination, string revisionPath)
+        => OpenSnapshotFromRevision(destination, revisionPath);
+
+    void Validate(string path)
+    {
+        using var document = Open(path);
+    }
 }

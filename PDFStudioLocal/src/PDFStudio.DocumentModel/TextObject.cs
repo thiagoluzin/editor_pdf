@@ -12,13 +12,14 @@ namespace PDFStudio.DocumentModel;
 /// linhas/paragrafos e trabalho do LayoutEngine (S21).
 /// </para>
 /// <para>
-/// <b>Espaco de coordenadas.</b> <see cref="BoundingBox"/> e
-/// <see cref="TransformMatrix"/> estao no <b>espaco exibido da pagina</b>:
+/// <b>Espaco de coordenadas.</b> <see cref="BoundingBox"/> e <see cref="Quad"/>
+/// estão no espaço exibido da página:
 /// pontos PDF, origem no canto inferior-esquerdo, Y para cima, e ja com
 /// <c>/Rotate</c> aplicado. E o mesmo espaco que o PDFium entrega no bitmap,
 /// entao a caixa pode ser desenhada sobre o render sem nenhuma conversao extra
 /// alem do zoom (basta <c>PageGeometry(largura, altura, rotacao: 0, escala)</c>).
-/// A rotacao original da pagina fica em <see cref="PageModel.Rotation"/>.
+/// A matriz de texto usa as coordenadas nativas do conteúdo, antes de aplicar
+/// o recorte e a rotação da página.
 /// </para>
 /// <para>
 /// <b>OriginalText x CurrentText.</b> <see cref="OriginalText"/> nunca muda:
@@ -40,7 +41,35 @@ public sealed class TextObject
     /// e para medir cobertura. Nao serve para decidir que objeto esta sob o
     /// cursor — para isso existe <see cref="Quad"/>.
     /// </remarks>
-    public ModelBounds BoundingBox { get; set; }
+    private ModelBounds _bounds;
+    private ModelQuad _quad;
+    public ModelPoint MoveOffset { get; set; }
+    // Extracted advance endpoints in display space before any pending move.
+    public ModelPoint? OriginalBaselineStart { get; init; }
+    public ModelPoint? OriginalBaselineEnd { get; init; }
+    public TextObject PreviewAtOffset(ModelPoint offset)
+    {
+        var preview = (TextObject)MemberwiseClone();
+        preview.MoveOffset = offset;
+        return preview;
+    }
+    public string? ShowOperator { get; init; }
+    public bool NextShowUsesAdvance { get; init; }
+    public bool FollowsTextAdvance { get; init; }
+    public bool HasExplicitClip { get; init; }
+    public bool HasMoveOnlyGlyphGeometry { get; init; }
+    public bool CanMove => !IsDeleted && (IsInserted || ((IsNativelyEditable && IsReliable ||
+          HasMoveOnlyGlyphGeometry && FormPath.All(f => !f.HasStructureParent || f.IsOnlyInvocation)) &&
+        (WritingMode == WritingMode.Horizontal || !string.IsNullOrEmpty(ResourceName)) && (int)TextRenderMode < 3 && RawFontSize > 0 &&
+        ShowOperator is "Tj" or "TJ" or "'" or "\"" && (SourceStreamId.Count(c => c == '/') == 1 || FormPath.Count > 0) &&
+        (FormPath.Count == 0 || (FormPath.All(f => f.CanSeparatePaint) && !FormPath.SkipLast(1).Any(f => f.HasStructureParent) &&
+          (!FormPath[^1].HasStructureParent || FormPath[^1] is { TextShows: 1, HasOtherPaint: false, ChildCalls.Count: 0 }))) &&
+        TransformMatrix.TryInvert(out _)));
+    public ModelBounds BoundingBox
+    {
+        get => _bounds with { Left = _bounds.Left + MoveOffset.X, Bottom = _bounds.Bottom + MoveOffset.Y };
+        set => _bounds = value with { Left = value.Left - MoveOffset.X, Bottom = value.Bottom - MoveOffset.Y };
+    }
 
     /// <summary>
     /// Quadrilatero real do texto (os 4 cantos), no mesmo espaco de
@@ -64,7 +93,13 @@ public sealed class TextObject
     /// extraido, ou texto dentro de XObject nao resolvido).
     /// </para>
     /// </remarks>
-    public ModelQuad Quad { get; init; } = ModelQuad.Empty;
+    public ModelQuad Quad
+    {
+        get => MoveOffset == default ? _quad : new ModelQuad(
+            _quad.P0.Offset(MoveOffset.X, MoveOffset.Y), _quad.P1.Offset(MoveOffset.X, MoveOffset.Y),
+            _quad.P2.Offset(MoveOffset.X, MoveOffset.Y), _quad.P3.Offset(MoveOffset.X, MoveOffset.Y));
+        init => _quad = value;
+    }
 
     /// <summary>
     /// Matriz que leva do espaco de texto ao espaco da pagina, ja incluindo
@@ -135,6 +170,10 @@ public sealed class TextObject
     /// (<see cref="FillColor"/>).
     /// </summary>
     public ModelColor? CurrentFillColor { get; set; }
+    public PdfDeviceColorSpace? CurrentColorSpace { get; set; }
+    public string? OriginalColorSpace { get; init; }
+    public string? EffectiveColorSpace => CurrentFillColor is { } color
+        ? (CurrentColorSpace ?? color.DefaultSpace).ToString() : OriginalColorSpace;
 
     /// <summary>
     /// Familia de fonte corrente escolhida pelo usuario. <c>null</c> significa
@@ -248,6 +287,9 @@ public sealed class TextObject
     /// <summary>Entrelinha declarada (<c>TL</c>), em pontos.</summary>
     public double LineSpacing { get; init; }
 
+    /// <summary>Page points per vertical unit of Td or TL, before font size is applied.</summary>
+    public double TextLineUnitScale { get; init; } = 1;
+
     /// <summary>Alinhamento — reservado para o LayoutEngine (S21); aqui fica <c>Unknown</c>.</summary>
     public TextAlignment TextAlignment { get; init; } = TextAlignment.Unknown;
 
@@ -257,6 +299,7 @@ public sealed class TextObject
     /// <c>.../{NomeDoXObject}</c> para Form XObjects aninhados
     /// (ex.: <c>p0/c0/Fm1</c>).
     /// </summary>
+    public IReadOnlyList<FormInvocation> FormPath { get; init; } = [];
     public string SourceStreamId { get; init; } = string.Empty;
 
     /// <summary>Intervalo de bytes do operador dentro do stream decodificado.</summary>
@@ -317,6 +360,7 @@ public sealed class TextObject
     /// originais para reescrever o operador sem corromper o arquivo.
     /// </remarks>
     public byte[] SourceOperandBytes { get; init; } = [];
+    public IReadOnlyList<TextSpacingAdjustment> SpacingAdjustments { get; init; } = [];
 
     /// <summary>Quantas letras o PdfPig associou a este operador.</summary>
     public int LetterCount { get; init; }
@@ -337,8 +381,8 @@ public sealed class TextObject
     /// sem incluir o estilo aqui, a troca de cor ficaria so na tela (exatamente
     /// o que o DoD da sessao proibe).
     /// </remarks>
-    public bool IsModified =>
-        !string.Equals(OriginalText, CurrentText, StringComparison.Ordinal) || IsStyleModified;
+    public bool HasEditedAppearance => !string.Equals(OriginalText, CurrentText, StringComparison.Ordinal) || IsStyleModified;
+    public bool IsModified => MoveOffset != default || HasEditedAppearance;
 
     /// <summary>Verdadeiro quando o texto pode ser mostrado e editado com seguranca.</summary>
     public bool IsReliable => Confidence >= 0.999 && OriginalText.Length > 0;
@@ -384,7 +428,8 @@ public sealed class TextObject
     /// </para>
     /// </remarks>
     public bool IsNativelyEditable =>
-        EditCapability is not (EditCapability.Unknown or EditCapability.Vector);
+        EditCapability is not (EditCapability.Unknown or EditCapability.Vector) &&
+        FormPath.All(f => !f.HasStructureParent || f.IsOnlyInvocation);
 
     public override string ToString() =>
         $"{Id} \"{(OriginalText.Length <= 32 ? OriginalText : OriginalText[..32] + "...")}\" " +

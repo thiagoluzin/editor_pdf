@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 using PDFStudio.Analysis;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Editing.Commands;
@@ -196,6 +197,106 @@ public sealed class Fase1SessionTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void FailedSnapshotPublicationKeepsMatchingPdfAndDraftAfterRestart()
+    {
+        var dir = Directory.CreateTempSubdirectory("pdfstudio-interrupted-autosave-");
+        try
+        {
+            var original = Path.Combine(dir.FullName, "original.pdf");
+            var first = File.ReadAllBytes(AnalysisTestSupport.CorpusPath("sample-01-texto-1pagina.pdf"));
+            var next = AnalysisTestSupport.CorpusPath("sample-02-texto-3paginas.pdf");
+            File.WriteAllBytes(original, first);
+            using var db = new SqliteConnection($"Data Source={Path.Combine(dir.FullName, "sessions.db")};Pooling=False");
+            using (var store = new SessionRecoveryStore(dir.FullName))
+            {
+                store.SetPendingText("doc", original, original, "primeiro");
+                File.Copy(next, original, overwrite: true);
+                db.Open();
+                using var fault = db.CreateCommand();
+                fault.CommandText = "CREATE TRIGGER fail_snapshot BEFORE UPDATE OF snapshot_pdf_path ON sessions BEGIN SELECT RAISE(ABORT,'falha simulada'); END;";
+                fault.ExecuteNonQuery();
+                Assert.Throws<SqliteException>(() => store.UpsertAutosave("doc", original, original, next, appliedDraft: "primeiro"));
+                fault.CommandText = "DROP TRIGGER fail_snapshot";
+                fault.ExecuteNonQuery();
+            }
+
+            using var reopened = new SessionRecoveryStore(dir.FullName);
+            var old = Assert.Single(reopened.FindRecoverableSessions(_ => false));
+            Assert.Equal("primeiro", old.PendingTextJson);
+            Assert.Equal(first, File.ReadAllBytes(reopened.CreateRecoveredCopy(old)));
+            reopened.SetPendingText("doc", original, original, "segundo");
+            Assert.Throws<IOException>(() => reopened.CreateRecoveredCopy(old));
+            reopened.UpsertAutosave("doc", original, original, next, appliedDraft: "primeiro");
+            var current = Assert.Single(reopened.FindRecoverableSessions(_ => false));
+            Assert.Equal("segundo", current.PendingTextJson);
+            Assert.False(File.Exists(old.SnapshotPdfPath));
+            Assert.Equal(File.ReadAllBytes(next), File.ReadAllBytes(reopened.CreateRecoveredCopy(current)));
+            reopened.UpsertAutosave("doc", original, original, next, appliedDraft: "segundo");
+            Assert.Null(Assert.Single(reopened.FindRecoverableSessions(_ => false)).PendingTextJson);
+            Assert.Equal(File.ReadAllBytes(next), File.ReadAllBytes(original));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void TypingAfterCleanRecoversEvenWhenPreviousSnapshotWasLocked()
+    {
+        var dir = Directory.CreateTempSubdirectory("pdfstudio-locked-autosave-");
+        try
+        {
+            var source = AnalysisTestSupport.CorpusPath("sample-01-texto-1pagina.pdf");
+            using var store = new SessionRecoveryStore(dir.FullName);
+            store.SetPendingText("doc", source, source, "antigo");
+            var old = Assert.Single(store.FindRecoverableSessions(_ => false));
+            using (File.OpenRead(old.SnapshotPdfPath))
+            {
+                store.MarkClean("doc");
+                store.SetPendingText("doc", source, source, "novo");
+            }
+            var current = Assert.Single(store.FindRecoverableSessions(_ => false));
+            Assert.Equal("novo", current.PendingTextJson);
+            Assert.NotEqual(old.SnapshotPdfPath, current.SnapshotPdfPath);
+            Assert.False(File.Exists(old.SnapshotPdfPath));
+            Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(store.CreateRecoveredCopy(current)));
+            store.RemoveSession("doc");
+            Assert.False(File.Exists(current.SnapshotPdfPath));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void OlderJournalWithReusedProcessIdKeepsItsDraftThroughMigration()
+    {
+        var dir = Directory.CreateTempSubdirectory("pdfstudio-legacy-draft-");
+        try
+        {
+            var snapshots = dir.CreateSubdirectory("snapshots");
+            var snapshot = Path.Combine(snapshots.FullName, "legado.pdf");
+            File.Copy(AnalysisTestSupport.CorpusPath("sample-01-texto-1pagina.pdf"), snapshot);
+            using (var db = new SqliteConnection($"Data Source={Path.Combine(dir.FullName, "sessions.db")};Pooling=False"))
+            {
+                db.Open();
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = """
+                    CREATE TABLE sessions(session_id TEXT PRIMARY KEY,original_path TEXT,editable_source_path TEXT,
+                        snapshot_pdf_path TEXT,process_id INTEGER,is_dirty INTEGER,updated_utc TEXT);
+                    INSERT INTO sessions VALUES ('legado',$path,$path,$path,$pid,1,'2000-01-01T00:00:00Z');
+                    PRAGMA user_version = 1;
+                    """;
+                cmd.Parameters.AddWithValue("$path", snapshot);
+                cmd.Parameters.AddWithValue("$pid", Environment.ProcessId);
+                cmd.ExecuteNonQuery();
+            }
+            using var store = new SessionRecoveryStore(dir.FullName);
+            var recovered = Assert.Single(store.FindRecoverableSessions());
+            Assert.Equal("legado", recovered.SessionId);
+            Assert.Null(recovered.PendingTextJson);
+            Assert.Equal(File.ReadAllBytes(snapshot), File.ReadAllBytes(store.CreateRecoveredCopy(recovered)));
+        }
+        finally { dir.Delete(true); }
     }
 
     private static PageModel EmptyPage(int index, IReadOnlyList<TextObject>? texts = null) =>

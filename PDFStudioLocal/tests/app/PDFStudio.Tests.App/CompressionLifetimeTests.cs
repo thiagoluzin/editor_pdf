@@ -10,6 +10,38 @@ namespace PDFStudio.Tests.App;
 
 public sealed class CompressionLifetimeTests
 {
+    [Fact]
+    public Task CompressionSettingsAndPagePreviewRemainReachableInASmallWindow() => SessionTests.Sta(async () =>
+    {
+        using var service = new PausedService("");
+        using var vm = new CompressionViewModel(service, new Picker(""));
+        var window = new CompressionWindow(vm) { Width = 340, Height = 355, Left = -16000, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            vm.Escolhido = vm.Perfis.First(p => p.Perfil.ExigeAviso());
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var panel = Assert.IsType<CompressionPanel>(window.Content);
+            var scroll = (System.Windows.Controls.ScrollViewer)panel.FindName("ContentScroll");
+            var button = (System.Windows.Controls.Button)panel.FindName("Compress");
+            Assert.InRange(window.ActualWidth, 310, 345);
+            Assert.InRange(window.ActualHeight, 280, 360);
+            Assert.True(scroll.ScrollableHeight > 0);
+            var bottom = button.TranslatePoint(new Point(button.ActualWidth, button.ActualHeight), panel);
+            Assert.InRange(bottom.Y, 1, panel.ActualHeight);
+            Assert.InRange(bottom.X, 1, panel.ActualWidth);
+            scroll.ScrollToEnd();
+            window.UpdateLayout();
+            Assert.True(scroll.VerticalOffset > 0);
+            Assert.Equal(bottom, button.TranslatePoint(new Point(button.ActualWidth, button.ActualHeight), panel));
+            window.Height = 680;
+            window.Width = 720;
+            window.UpdateLayout();
+            Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Disabled, scroll.VerticalScrollBarVisibility);
+        }
+        finally { window.Close(); }
+    });
+
     [Theory]
     [InlineData("estimate")] [InlineData("render")] [InlineData("compress")]
     public Task ClosingRealWindowRejectsLateCompletionAndReleasesBitmap(string stage) => SessionTests.Sta(async () =>

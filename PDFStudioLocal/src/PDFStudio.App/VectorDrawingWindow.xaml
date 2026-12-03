@@ -1,0 +1,31 @@
+<Window x:Class="PDFStudio.App.VectorDrawingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Editar desenho vetorial" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="Selecione um desenho na página ou na lista. Arraste a borda de seleção para movê-lo." TextWrapping="Wrap"/>
+            <ComboBox x:Name="Drawings" SelectionChanged="SelectDrawing" Margin="0,6,0,8" AutomationProperties.Name="Desenho vetorial"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <WrapPanel>
+                <StackPanel Margin="0,0,8,4"><TextBlock Text="Esquerda (pt)"/><TextBox x:Name="LeftPt" MinWidth="80" AutomationProperties.Name="Esquerda em pontos" TextChanged="UpdateOutline"/></StackPanel>
+                <StackPanel Margin="0,0,8,4"><TextBlock Text="Topo (pt)"/><TextBox x:Name="TopPt" MinWidth="80" AutomationProperties.Name="Topo em pontos" TextChanged="UpdateOutline"/></StackPanel>
+                <StackPanel Margin="0,0,8,4"><TextBlock Text="Escala X (%)"/><TextBox x:Name="WidthScale" MinWidth="80" AutomationProperties.Name="Escala horizontal" TextChanged="UpdateOutline"/></StackPanel>
+                <StackPanel Margin="0,0,8,4"><TextBlock Text="Escala Y (%)"/><TextBox x:Name="HeightScale" MinWidth="80" AutomationProperties.Name="Escala vertical" TextChanged="UpdateOutline"/></StackPanel>
+                <StackPanel Margin="0,0,8,4"><TextBlock Text="Preenchimento"/><TextBox x:Name="FillHex" MinWidth="92" ToolTip="#RRGGBB. Vazio preserva a tinta original." AutomationProperties.Name="Cor do preenchimento em hexadecimal"/></StackPanel>
+                <StackPanel Margin="0,0,8,4"><TextBlock Text="Contorno"/><TextBox x:Name="StrokeHex" MinWidth="92" ToolTip="#RRGGBB. Vazio preserva a tinta original." AutomationProperties.Name="Cor do contorno em hexadecimal"/></StackPanel>
+            </WrapPanel>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,3"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button x:Name="DeleteButton" Content="Excluir desenho" Click="Delete" Padding="10,5" Margin="0,3,12,0"/>
+                <Button IsCancel="True" Content="Cancelar" Padding="10,5" Margin="0,3,6,0"/>
+                <Button x:Name="ApplyButton" IsDefault="True" Content="Aplicar" Click="Apply" Padding="14,5" Margin="0,3,0,0"/>
+            </WrapPanel>
+        </StackPanel>
+        <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1">
+            <Viewbox Stretch="Uniform"><Canvas x:Name="Surface" Background="White" ClipToBounds="True"
+                MouseLeftButtonDown="BeginDrag" MouseMove="Drag" MouseLeftButtonUp="EndDrag" LostMouseCapture="LostCapture"/></Viewbox>
+        </Border>
+    </DockPanel>
+</Window>

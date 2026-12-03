@@ -31,8 +31,11 @@ public static class OcrCrop
     /// reconhecedor so foi treinado na horizontal.
     /// </para>
     /// </remarks>
-    public static Mat CropLine(Mat image, OcrQuad quad)
+    public static Mat CropLine(Mat image, OcrQuad quad) => CropLine(image, quad, out _);
+
+    internal static Mat CropLine(Mat image, OcrQuad quad, out OcrQuad readingOrder)
     {
+        readingOrder = quad;
         ArgumentNullException.ThrowIfNull(image);
         if (image.Empty())
         {
@@ -79,6 +82,7 @@ public static class OcrCrop
             using var temporario = recorte;
             recorte = new Mat();
             Cv2.Rotate(temporario, recorte, RotateFlags.Rotate90Counterclockwise);
+            readingOrder = new(quad.TopRight, quad.BottomRight, quad.BottomLeft, quad.TopLeft);
         }
 
         return recorte;

@@ -10,13 +10,8 @@ namespace PDFStudio.Tests.Unit.Editing;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Por que os JPEG de recusa sao montados byte a byte.</b> Um JPEG CMYK real
-/// e um JPEG com EXIF <c>Orientation=6</c> nao saem do Skia: ele nao escreve
-/// CMYK nem EXIF. Mas a decisao que a S14b toma nesses dois casos e lida
-/// <b>so no cabecalho</b> (<see cref="JpegHeader.Parse"/>), antes de qualquer
-/// decodificacao — entao um JPEG minimo (<c>SOI</c> + <c>APP1</c>/<c>SOF0</c> +
-/// <c>EOI</c>) exercita exatamente o codigo sob teste. Um fixture decodificavel
-/// aqui nao provaria nada a mais.
+/// Os arquivos mínimos verificam a recusa de CMYK e de fotos orientadas sem amostras
+/// decodificáveis. ImageInsertionTests verifica a orientação de fotos completas no PDF salvo.
 /// </para>
 /// <para>
 /// <b>Os PNG saem do Skia.</b> Ali o canal alfa e o espaco de cor vem do arquivo
@@ -86,14 +81,11 @@ public sealed class ImageStreamBuilderTests : IDisposable
     }
 
     [Fact]
-    public void Jpeg_com_EXIF_orientado_e_recusado()
+    public void Jpeg_orientado_sem_amostras_legiveis_e_recusado()
     {
         var path = Path.Combine(_dir, "girado.jpg");
         File.WriteAllBytes(path, JpegWithExifOrientation(6, width: 8, height: 4));
 
-        // O PDF nao tem EXIF: embutir os bytes crus deixaria a imagem RETA no
-        // documento e GIRADA no Explorer. O usuario veria uma coisa e o
-        // documento mostraria outra.
         var stream = ImageStreamBuilder.Build(path);
 
         Assert.False(stream.CanApply);
@@ -171,18 +163,14 @@ public sealed class ImageStreamBuilderTests : IDisposable
     }
 
     [Fact]
-    public void Raster_com_alfa_e_recusado()
+    public void Raster_com_alfa_separa_os_pixels_e_a_opacidade_sem_premultiplicar()
     {
         var path = WriteTranslucentPng("transparente.png", width: 4, height: 4);
 
-        // PDF nao tem canal alfa numa imagem comum: transparencia exige um
-        // SEGUNDO objeto /SMask em tons de cinza. Ignorar o alfa deixa as areas
-        // transparentes PRETAS — o sintoma classico de "o logo veio com fundo
-        // preto".
         var stream = ImageStreamBuilder.Build(path);
-
-        Assert.False(stream.CanApply);
-        Assert.Contains("alfa", stream.Warning, StringComparison.Ordinal);
+        Assert.True(stream.CanApply, stream.Warning);
+        Assert.Equal(new byte[] { 0, 64, 128, 192 }, Inflate(stream.CompressedAlpha!)[..4]);
+        Assert.Equal(new byte[] { 255, 0, 0 }, Inflate(stream.Data)[3..6]);
     }
 
     // -------------------------------------------------------------------
@@ -334,7 +322,7 @@ public sealed class ImageStreamBuilderTests : IDisposable
         {
             for (var x = 0; x < width; x++)
             {
-                bitmap.SetPixel(x, y, new SKColor(0, 0, 0, 0)); // totalmente transparente
+                bitmap.SetPixel(x, y, new SKColor(255, 0, 0, (byte)(x * 64)));
             }
         }
 

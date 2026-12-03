@@ -1,0 +1,20 @@
+<Window x:Class="PDFStudio.App.SignatureFieldLockWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="470" Height="420" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="14">
+        <StackPanel DockPanel.Dock="Top">
+            <Label Content="_Depois de assinar este campo" Target="{Binding ElementName=Mode}"/>
+            <ComboBox Name="Mode" SelectionChanged="ModeChanged" Margin="0,0,0,8">
+                <ComboBoxItem Content="Manter as permissões atuais"/>
+                <ComboBoxItem Content="Bloquear todos os campos"/>
+                <ComboBoxItem Content="Bloquear somente os selecionados"/>
+                <ComboBoxItem Content="Bloquear todos, exceto os selecionados"/>
+            </ComboBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="Cancelar" IsCancel="True" Padding="8,4" Margin="0,0,5,0"/>
+            <Button Name="Apply" Content="Aplicar" IsDefault="True" Click="Accept" Padding="8,4"/>
+        </StackPanel>
+        <ListBox Name="FieldNames" SelectionMode="Multiple" SelectionChanged="NamesChanged" AutomationProperties.Name="Campos do formulário"/>
+    </DockPanel>
+</Window>

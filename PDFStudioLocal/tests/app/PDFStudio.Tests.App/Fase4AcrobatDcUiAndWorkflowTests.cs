@@ -20,7 +20,7 @@ namespace PDFStudio.Tests.App;
 public sealed class Fase4AcrobatDcUiAndWorkflowTests
 {
     [Fact]
-    public Task AcrobatDcShell_SwitchesViewsRailsAndPreservesRequiredNamedControls() => Sta(async () =>
+    public Task AcrobatDcShell_SwitchesViewsRailsAndPreservesRequiredNamedControls() => SessionTests.Sta(async () =>
     {
         using var scope = new TempScope();
         var dialogs = new StubDialogs(scope.Folder);
@@ -79,11 +79,58 @@ public sealed class Fase4AcrobatDcUiAndWorkflowTests
     });
 
     [Fact]
+    public Task ResizingDocument_KeepsPagesInspectorAndCommandsInView() => SessionTests.Sta(async () =>
+    {
+        using var scope = new TempScope();
+        using var vm = CreateVm(new StubDialogs(scope.Folder));
+        var main = new MainWindow(vm, new ServiceCollection().BuildServiceProvider())
+        {
+            ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -10000, Top = -10000
+        };
+        main.Show();
+        try
+        {
+            await vm.OpenFileAsync(scope.Sample1Page);
+            await WaitForAnalysis(vm);
+            vm.OpenInspectorTabCommand.Execute("Comentar");
+            await vm.ToggleSplitViewCommand.ExecuteAsync(null);
+            foreach (var (width, height) in new[] { (1280, 752), (760, 580), (640, 480), (1440, 900) })
+            {
+                main.Width = width;
+                main.Height = height;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                main.UpdateLayout();
+                var page = (FrameworkElement)main.FindName("PageArea");
+                var split = (FrameworkElement)main.FindName("SplitArea");
+                var inspector = (FrameworkElement)main.FindName("Inspector");
+                Assert.True(page.ActualWidth >= 180 && page.ActualHeight >= 160);
+                Assert.Equal(PdfZoomMode.FitPage, vm.Viewer!.ZoomMode);
+                Assert.True(vm.Viewer.Pages[0].Width <= page.ActualWidth + 1);
+                Assert.True(vm.Viewer.Pages[0].Height <= page.ActualHeight + 1);
+                Assert.InRange(Math.Abs(page.ActualWidth - split.ActualWidth), 0, 2);
+                Assert.Equal(width < 820 ? 1 : 0, Grid.GetRow(inspector));
+                var content = (FrameworkElement)main.Content;
+                foreach (var name in new[] { "PageArea", "SplitArea", "Inspector", "DocumentTools", "DocumentSearch" })
+                {
+                    var element = (FrameworkElement)main.FindName(name);
+                    Assert.True(element.IsVisible);
+                    var bounds = element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
+                    Assert.InRange(bounds.Left, -1, content.ActualWidth);
+                    Assert.InRange(bounds.Right, 0, content.ActualWidth + 1);
+                    Assert.InRange(bounds.Bottom, 0, content.ActualHeight + 1);
+                }
+            }
+        }
+        finally { main.Close(); }
+    });
+
+    [Fact]
     public Task Fase4EndToEnd_AnnotationsStampsBatesWatermarkOutlinesCropAndSavePersist() => Sta(async () =>
     {
         using var scope = new TempScope();
         var dialogs = new StubDialogs(scope.Folder);
-        using var vm = CreateVm(dialogs);
+        await using var vm = CreateVm(dialogs);
 
         await vm.OpenFileAsync(scope.Sample1Page);
         await WaitForAnalysis(vm);
@@ -216,14 +263,14 @@ public sealed class Fase4AcrobatDcUiAndWorkflowTests
         }
     }
 
-    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs
+    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs
     {
         public string? OpenPdf() => null;
         public string? SavePdfAs(string? initialPath) => Path.Combine(folder, "out.pdf");
         public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => Path.Combine(folder, $"out.{format}");
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public MessageBoxResult Show(
             string text,
             string caption,

@@ -1,0 +1,98 @@
+<Window x:Class="PDFStudio.App.PrintInspectionWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:PDFStudio.App"
+        xmlns:analysis="clr-namespace:PDFStudio.Analysis;assembly=PDFStudio.Analysis" Title="Verificação de impressão" Width="660" Height="590"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button x:Name="Export" Content="Salvar relatório…" Click="SaveReport" Padding="8,4" Margin="4,0" IsEnabled="False"/>
+            <Button x:Name="AcceptFixes" Content="Aplicar correções ao documento" Click="AcceptCorrections" Padding="8,4" Margin="4,0" IsEnabled="False"/>
+            <Button Content="Fechar" IsCancel="True" Padding="10,4"/>
+        </WrapPanel>
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="*" MaxHeight="290"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="Settings">
+                <TextBlock Text="Regras predefinidas"/>
+                <ComboBox x:Name="Presets" Margin="0,3,0,6" DisplayMemberPath="Name" SelectionChanged="ChoosePreset" AutomationProperties.Name="Regras predefinidas"/>
+                <StackPanel x:Name="LibraryPanel" Visibility="Collapsed">
+                    <TextBlock Text="Perfis importados"/>
+                    <ComboBox x:Name="ImportedProfiles" DisplayMemberPath="Label" SelectionChanged="ChooseImported"
+                              AutomationProperties.Name="Perfis importados" Margin="0,3,0,6"/>
+                </StackPanel>
+                <WrapPanel Margin="0,0,0,6">
+                    <Button Content="Importar perfil…" Click="OpenProfile" Padding="8,3"/>
+                    <Button Content="Exportar perfil…" Click="SaveProfile" Padding="8,3" Margin="4,0"/>
+                </WrapPanel>
+                <Expander x:Name="LockOptions">
+                    <StackPanel Margin="4">
+                        <TextBlock Text="Senha do perfil"/>
+                        <PasswordBox x:Name="ProfilePassword" AutomationProperties.Name="Senha do perfil"/>
+                        <StackPanel x:Name="Confirmation">
+                            <TextBlock Text="Confirme a senha"/>
+                            <PasswordBox x:Name="ConfirmPassword" AutomationProperties.Name="Confirme a senha"/>
+                        </StackPanel>
+                        <Button x:Name="LockAction" Click="ChangeLock" HorizontalAlignment="Left" Margin="0,4" Padding="8,3"/>
+                    </StackPanel>
+                </Expander>
+                <TextBlock x:Name="ProfileStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="Nome do perfil"/>
+                <TextBox x:Name="ProfileName" Margin="0,3,0,8" AutomationProperties.Name="Nome do perfil"/>
+                <StackPanel x:Name="RuleFields">
+                <TextBlock Text="Verificação PDF/X"/>
+                <ComboBox x:Name="PdfX" Margin="0,3,0,6" AutomationProperties.Name="Verificação PDF/X"/>
+                <CheckBox x:Name="Embed" Content="Exigir incorporação das fontes utilizadas" Margin="0,2,0,6"/>
+                <WrapPanel>
+                    <StackPanel Margin="0,2,12,6"><TextBlock Text="Imagem mín. (ppi)"/><TextBox x:Name="ImagePpi" AutomationProperties.Name="Resolução mínima das imagens"/></StackPanel>
+                    <StackPanel Margin="0,2,12,6"><TextBlock Text="Texto mín. (pt)"/><TextBox x:Name="TextPt" AutomationProperties.Name="Corpo mínimo do texto"/></StackPanel>
+                    <StackPanel Margin="0,2,12,6"><TextBlock Text="Largura (mm)"/><TextBox x:Name="WidthMm" AutomationProperties.Name="Largura da página"/></StackPanel>
+                    <StackPanel Margin="0,2,12,6"><TextBlock Text="Altura (mm)"/><TextBox x:Name="HeightMm" AutomationProperties.Name="Altura da página"/></StackPanel>
+                    <StackPanel Margin="0,2,12,6"><TextBlock Text="Tolerância (mm)"/><TextBox x:Name="Tolerance" AutomationProperties.Name="Tolerância das dimensões"/></StackPanel>
+                </WrapPanel>
+                <TextBlock Text="Use zero para desativar um limite."/>
+                <Expander Header="Regras de acabamento e sangria" Margin="0,4">
+                    <StackPanel>
+                        <CheckBox x:Name="SetTrim" Content="Definir TrimBox pela área visível se faltar acabamento"/>
+                        <CheckBox x:Name="PreferTrim" Content="Preferir TrimBox quando houver também ArtBox"/>
+                        <CheckBox x:Name="ClipBoxes" Content="Limitar as caixas de produção às bordas do papel"/>
+                        <CheckBox x:Name="SetBleed" Content="Definir BleedBox explícita que contenha o acabamento"/>
+                    </StackPanel>
+                </Expander>
+                </StackPanel>
+                <WrapPanel Margin="0,6,0,8">
+                    <Button x:Name="Run" Content="Verificar documento" Click="Inspect" Padding="10,4"/>
+                    <Button x:Name="RunFixes" Content="Verificar e corrigir" Click="FixAll" Padding="10,4" Margin="4,0"
+                        ToolTip="Preparar as correções marcadas e verificar novamente o resultado"/>
+                </WrapPanel>
+            </StackPanel>
+        </ScrollViewer>
+          <TabControl x:Name="Results" Grid.Row="1" SelectionChanged="ShowPreview">
+            <TabItem Header="Relatório">
+                <TextBox x:Name="Report" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="8" AutomationProperties.Name="Resultado da verificação"/>
+            </TabItem>
+            <TabItem Header="Objetos encontrados" x:Name="ObjectTab" IsEnabled="False">
+              <DockPanel>
+                <Button x:Name="FixSelected" Content="Corrigir ocorrência selecionada" Click="FixOne" DockPanel.Dock="Bottom" HorizontalAlignment="Left"
+                    Margin="6" Padding="6,3" IsEnabled="False"/>
+                <TextBlock DockPanel.Dock="Bottom" x:Name="ObjectDetails" Margin="6" TextWrapping="Wrap" />
+                <TreeView x:Name="Findings" SelectedItemChanged="SelectFinding" AutomationProperties.Name="Ocorrências por página">
+                  <TreeView.Resources>
+                    <HierarchicalDataTemplate DataType="{x:Type local:PrintFindingGroup}" ItemsSource="{Binding Findings}">
+                      <TextBlock Text="{Binding Title}" />
+                    </HierarchicalDataTemplate>
+                    <DataTemplate DataType="{x:Type analysis:PrintFinding}">
+                      <TextBlock Text="{Binding Message}" TextWrapping="Wrap"/>
+                    </DataTemplate>
+                  </TreeView.Resources>
+                </TreeView>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="Prévia do objeto" x:Name="PreviewTab" IsEnabled="False">
+                <DockPanel>
+                    <TextBlock x:Name="PreviewStatus" DockPanel.Dock="Bottom" Margin="6" TextWrapping="Wrap"/>
+                    <Image x:Name="ObjectPreview" Margin="4" Stretch="Uniform" AutomationProperties.Name="Área impressa do objeto selecionado"/>
+                </DockPanel>
+            </TabItem>
+          </TabControl>
+        </Grid>
+    </DockPanel>
+</Window>

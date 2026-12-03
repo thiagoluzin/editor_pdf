@@ -1,0 +1,34 @@
+<Window x:Class="PDFStudio.UI.Viewing.ScannedLineWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Editar linha da digitalização" WindowStartupLocation="CenterOwner"
+        Width="780" Height="510" ResizeMode="CanResizeWithGrip">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Label Content="_Texto" Target="{Binding ElementName=ContentEditor}"/>
+        <TextBox Grid.Row="1" x:Name="ContentEditor" Text="{Binding NovoTexto, UpdateSourceTrigger=PropertyChanged}"
+                 FontSize="20" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10"/>
+        <WrapPanel Grid.Row="2" Margin="0,8">
+            <Label Content="_Fonte" Target="{Binding ElementName=Typeface}"/>
+            <ComboBox x:Name="Typeface" Width="200" IsEditable="True" ItemsSource="{Binding InstalledFonts}"
+                      Text="{Binding FontFamily, UpdateSourceTrigger=PropertyChanged}" ToolTip="Em branco usa a fonte estimada pelo OCR"/>
+            <Label Content="Tamanho (px)" Target="{Binding ElementName=FontPixels}"/>
+            <TextBox x:Name="FontPixels" Width="60" Text="{Binding TamanhoFonte, UpdateSourceTrigger=PropertyChanged}"/>
+            <Label Content="Cor" Target="{Binding ElementName=Ink}"/>
+            <TextBox x:Name="Ink" Width="85" Text="{Binding CorHex, UpdateSourceTrigger=PropertyChanged}" ToolTip="#RRGGBB"/>
+        </WrapPanel>
+        <Image Grid.Row="3" Source="{Binding PreviewImagem}" Stretch="Uniform" AutomationProperties.Name="Comparação antes e depois"/>
+        <StackPanel Grid.Row="4">
+            <TextBlock Text="{Binding ErrosParse}" TextWrapping="Wrap" Foreground="DarkRed"/>
+            <TextBlock Text="{Binding AvisoRegiao}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <WrapPanel Grid.Row="5" HorizontalAlignment="Right">
+            <Button Content="Prever" Command="{Binding PreverCommand}" Padding="12,5" Margin="3"/>
+            <Button x:Name="AcceptEdit" Content="Aplicar" Click="Accept" IsDefault="True" Padding="12,5" Margin="3"/>
+            <Button Content="Cancelar" IsCancel="True" Padding="12,5" Margin="3"/>
+        </WrapPanel>
+    </Grid>
+</Window>

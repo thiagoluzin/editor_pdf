@@ -11,11 +11,13 @@ namespace PDFStudio.Tests.Unit.Support;
 internal sealed class FakeDocument : IPdfDocument
 {
     private readonly Action? _onRender;
+    private readonly Func<int, PdfSize>? _size;
 
-    public FakeDocument(int pageCount = 1, Action? onRender = null)
+    public FakeDocument(int pageCount = 1, Action? onRender = null, Func<int, PdfSize>? size = null)
     {
         PageCount = pageCount;
         _onRender = onRender;
+        _size = size;
     }
 
     public string FilePath => "fake.pdf";
@@ -25,7 +27,7 @@ internal sealed class FakeDocument : IPdfDocument
     /// <summary>Quantos renders foram concluidos.</summary>
     public int RenderCount { get; private set; }
 
-    public PdfSize GetPageSize(int pageIndex) => PdfSize.A4;
+    public PdfSize GetPageSize(int pageIndex) => _size?.Invoke(pageIndex) ?? PdfSize.A4;
 
     public SKBitmap RenderPage(int pageIndex, double scale, CancellationToken cancellationToken = default)
     {

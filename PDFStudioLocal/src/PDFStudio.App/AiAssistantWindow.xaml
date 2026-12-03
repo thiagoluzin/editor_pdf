@@ -1,0 +1,101 @@
+<Window x:Class="PDFStudio.App.AiAssistantWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Assistente de IA (desativado por padrão)"
+        Width="740" Height="540" MinWidth="620" MinHeight="460"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" MinWidth="88" Padding="12,5" Click="CloseClick"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+        </DockPanel>
+
+        <TabControl x:Name="SectionTabs">
+            <TabItem x:Name="ProviderTab" Header="Provedor de IA">
+                <StackPanel Margin="10">
+                    <TextBlock Text="Privacidade: nenhum modelo de IA ou endpoint externo é consultado por padrão. Ao habilitar, apenas os trechos necessários para a tarefa solicitada são processados após confirmação."
+                               TextWrapping="Wrap" Margin="0,0,0,10" Opacity="0.9"/>
+
+                    <CheckBox x:Name="EnableAiCheck" Content="Ativar interface do provedor de IA para sugestões assistidas" Margin="0,0,0,10"
+                              Checked="ProviderEnabledChanged" Unchecked="ProviderEnabledChanged"/>
+
+                    <TextBlock Text="Tipo de provedor" Margin="0,0,0,3"/>
+                    <ComboBox x:Name="ProviderKindChoice" Margin="0,0,0,8" SelectionChanged="ProviderKindChanged"/>
+
+                    <TextBlock Text="URL do endpoint (para provedor OpenAiCompatibleEndpoint local/próprio)" Margin="0,0,0,3"/>
+                    <TextBox x:Name="EndpointUrlBox" Padding="5,3" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="Nome do modelo" Margin="0,0,0,3"/>
+                    <TextBox x:Name="ModelNameBox" Padding="5,3" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="Variável de ambiente da chave API (opcional)" Margin="0,0,0,3"/>
+                    <TextBox x:Name="ApiKeyEnvBox" Padding="5,3" Margin="0,0,0,12"/>
+
+                    <Button x:Name="SaveProviderButton" Content="Salvar configuração do provedor" HorizontalAlignment="Left"
+                            Padding="12,5" Click="SaveProviderClick"/>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem x:Name="AltTextTab" Header="Texto alternativo (Figuras)">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button x:Name="SuggestAltTextButton" Content="Gerar sugestões de texto alternativo" Padding="10,5" Margin="0,0,8,0" Click="SuggestAltTextClick"/>
+                        <Button x:Name="ApplyAltTextButton" Content="Aplicar aprovados em cópia do PDF…" Padding="10,5" Click="ApplyAltTextClick"/>
+                    </WrapPanel>
+
+                    <ListBox x:Name="AltTextList">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="4">
+                                    <CheckBox IsChecked="{Binding Approved, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold">
+                                            <Run Text="Página "/>
+                                            <Run Text="{Binding PageNumber, Mode=OneWay}"/>
+                                            <Run Text=" · Figura "/>
+                                            <Run Text="{Binding FigureIndex, Mode=OneWay}"/>
+                                        </TextBlock>
+                                        <TextBox Text="{Binding SuggestedAltText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 MinWidth="460" Padding="4,2"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem x:Name="RedactAiTab" Header="Sugestões de tarja (IA)">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button x:Name="SuggestRedactionsButton" Content="Analisar conteúdo sensível com IA" Padding="10,5" Margin="0,0,8,0" Click="SuggestRedactionsClick"/>
+                        <Button x:Name="ApplyRedactionsButton" Content="Aplicar tarjas aprovadas em cópia…" Padding="10,5" Click="ApplyRedactionsClick"/>
+                    </WrapPanel>
+
+                    <ListBox x:Name="RedactionList">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="4">
+                                    <CheckBox IsChecked="{Binding Approved, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold">
+                                            <Run Text="Página "/>
+                                            <Run Text="{Binding PageNumber, Mode=OneWay}"/>
+                                            <Run Text=" · "/>
+                                            <Run Text="{Binding Category, Mode=OneWay}"/>
+                                            <Run Text=": "/>
+                                            <Run Text="{Binding MatchedText, Mode=OneWay}"/>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Reason, Mode=OneWay}" Opacity="0.85" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

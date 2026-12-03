@@ -127,10 +127,8 @@ public sealed class PublicationRecoveryTests(ITestOutputHelper output)
 
     private async Task Interrupt(Fixture f, string checkpoint)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PDFStudioLocal.slnx"))) root = root.Parent;
-        Assert.NotNull(root);
-        var host = Path.Combine(root.FullName, "tests/tools/PDFStudio.Tests.CrashHost/bin/Release/net10.0/PDFStudio.Tests.CrashHost.dll");
+        var host = Path.Combine(AppContext.BaseDirectory, "PDFStudio.Tests.CrashHost.dll");
+        Assert.True(File.Exists(host), $"Auxiliar de recuperação ausente: {host}");
         var dotnet = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "../../../dotnet.exe"));
         var start = new ProcessStartInfo(dotnet) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true };

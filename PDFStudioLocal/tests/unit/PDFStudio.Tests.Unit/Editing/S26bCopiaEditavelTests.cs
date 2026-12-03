@@ -104,6 +104,53 @@ public sealed class S26bCopiaEditavelTests
 
     // ------------------------------------------------------------ falsos ----
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreparingAnotherCopyNeverReplacesChangesPublishedByAnotherWindow(bool temporary)
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-copias-");
+        string? first = null, second = null;
+        try
+        {
+            var name = temporary ? folder.Name : "laudo";
+            var source = Path.Combine(folder.FullName, name + ".pdf");
+            var sample = AnalysisTestSupport.CorpusPath("sample-01-texto-1pagina.pdf");
+            File.Copy(sample, source);
+            if (temporary)
+                for (int n = 1; n <= 50; n++)
+                    File.WriteAllText(Path.Combine(folder.FullName, n == 1 ? $"{name}-editavel.pdf" : $"{name}-editavel-{n}.pdf"), "ocupado");
+            int calls = 0;
+            var tool = new QpdfFalso("qpdf.exe", (_, staged) =>
+            {
+                // Another editor publishes its result after this window has chosen a name.
+                if (!temporary && calls++ == 0)
+                    File.WriteAllText(Path.Combine(folder.FullName, "laudo-editavel.pdf"), "trabalho da outra janela");
+                File.Copy(sample, staged, true);
+                return new QpdfResult(0, "", "", "qpdf");
+            });
+            var preparer = new EditableCopyPreparer(tool);
+            var a = preparer.Preparar(source);
+            Assert.True(a.Preparada, a.Motivo);
+            first = a.Caminho;
+            if (!temporary) Assert.Equal("trabalho da outra janela", File.ReadAllText(Path.Combine(folder.FullName, "laudo-editavel.pdf")));
+            File.WriteAllText(first, "minha edição salva");
+            var b = preparer.Preparar(source);
+            Assert.True(b.Preparada, b.Motivo);
+            second = b.Caminho;
+            Assert.Equal("minha edição salva", File.ReadAllText(first));
+            Assert.NotEqual(first, second);
+            Assert.Equal(File.ReadAllBytes(sample), File.ReadAllBytes(second));
+            Assert.Equal(File.ReadAllBytes(sample), File.ReadAllBytes(source));
+        }
+        finally
+        {
+            if (first is not null) File.Delete(first);
+            if (second is not null) File.Delete(second);
+            folder.Delete(true);
+        }
+    }
+
     [Fact]
     public void SemQpdf_FalhaComMotivoLegivelENaoCriaNada()
     {

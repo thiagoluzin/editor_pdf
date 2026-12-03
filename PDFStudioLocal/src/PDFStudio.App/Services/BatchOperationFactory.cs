@@ -54,6 +54,12 @@ public sealed class BatchOperationFactory : IBatchOperationFactory
         return pedido.Operacao switch
         {
             BatchOperation.Comprimir => BatchOperations.Comprimir(pedido.Perfil, compact: true),
+            BatchOperation.Otimizar => BatchOperations.Otimizar(pedido.Otimizacao),
+            BatchOperation.TarjarTexto => BatchOperations.TarjarTexto(pedido.TextoParaTarjar!),
+            BatchOperation.Converter => BatchOperations.Converter(pedido.FormatoOffice),
+            BatchOperation.Mesclar => (item, temporary, token) =>
+                BatchOperations.Mesclar(item, temporary, token, pedido.PaginasPorArquivo),
+            BatchOperation.Ocr => BatchOcr.Create(pedido.IdiomaOcr ?? PDFStudio.OCR.OcrRecognitionProfile.Default),
 
             BatchOperation.Proteger => ExigindoQpdf(
                 () => BatchOperations.Proteger(

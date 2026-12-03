@@ -101,9 +101,7 @@ public static class TextToPdfNormalizer
     }
 
     /// <summary>
-    /// Decodifica o texto. UTF-8 quando é válido; Latin-1 quando não é — o
-    /// Latin-1 nunca falha e acerta os acentos do Windows-1252, que e de onde
-    /// vem a maior parte dos .txt.
+    /// Reconhece as marcas de ordem de bytes do Unicode. Sem marca, tenta UTF-8 e depois Windows-1252.
     /// </summary>
     public static string ReadText(byte[] bytes)
     {
@@ -112,19 +110,25 @@ public static class TextToPdfNormalizer
             return string.Empty;
         }
 
-        // BOM UTF-8: os tres primeiros bytes nao sao texto.
-        var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        foreach (var encoding in BomEncodings)
+        {
+            var preamble = encoding.Preamble;
+            if (bytes.AsSpan().StartsWith(preamble)) return encoding.GetString(bytes.AsSpan(preamble.Length));
+        }
 
         try
         {
             return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
-                .GetString(bytes, start, bytes.Length - start);
+                .GetString(bytes);
         }
         catch (DecoderFallbackException)
         {
-            return Encoding.Latin1.GetString(bytes, start, bytes.Length - start);
+            return CodePagesEncodingProvider.Instance.GetEncoding(1252)!.GetString(bytes);
         }
     }
+
+    private static readonly Encoding[] BomEncodings =
+        [Encoding.UTF32, new UTF32Encoding(bigEndian: true, byteOrderMark: true), Encoding.Unicode, Encoding.BigEndianUnicode, Encoding.UTF8];
 
     /// <summary>
     /// Quebra o texto em linhas que cabem na largura útil.
@@ -142,7 +146,7 @@ public static class TextToPdfNormalizer
             return result;
         }
 
-        var paragraphs = text.Split(['\r', '\n'], StringSplitOptions.None);
+        var paragraphs = text.ReplaceLineEndings("\n").Split('\n');
         foreach (var paragraph in paragraphs)
         {
             if (paragraph.Length == 0)

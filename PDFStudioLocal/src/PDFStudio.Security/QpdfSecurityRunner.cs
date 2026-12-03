@@ -49,6 +49,9 @@ internal sealed class QpdfSecurityRunner
     /// <summary>Nome do executável procurado em <c>native/qpdf/</c>.</summary>
     internal const string ExecutableName = "qpdf.exe";
 
+    internal static string TemporaryOutput(string destination) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, $".pdfstudio-{Guid.NewGuid():N}.tmp");
+
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(5);
 
     private readonly string? _executablePath;

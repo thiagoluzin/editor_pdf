@@ -6,6 +6,17 @@ using PDFStudio.DocumentModel;
 
 namespace PDFStudio.Core.Annotations;
 
+public sealed class MoveCommentPopupCommand(PdfAnnotationItem item, ModelBounds bounds) : ICommand
+{
+    private readonly ModelBounds? _before = item.PopupBounds;
+    private readonly DateTimeOffset _created = DateTimeOffset.UtcNow;
+    public string Description => "Mover janela do comentário";
+    public void Execute() => item.PopupBounds = bounds;
+    public void Undo() => item.PopupBounds = _before;
+    public CommandRecord Serialize() => new(CommandRecordConstants.CurrentVersion, _created.ToString("o"),
+        typeof(MoveCommentPopupCommand).FullName!, item.Id, JsonSerializer.Serialize(bounds));
+}
+
 /// <summary>Adiciona uma anotação ou carimbo a uma página com suporte a Undo/Redo.</summary>
 public sealed class AddAnnotationCommand : ICommand
 {
@@ -98,6 +109,60 @@ public sealed class RemoveAnnotationCommand : ICommand
         typeof(RemoveAnnotationCommand).FullName!,
         _item.Id,
         JsonSerializer.Serialize(new { _page.PageIndex, _item.Id }, CommandJson.Options));
+}
+
+public sealed class RemoveSavedCommentsCommand(IReadOnlyList<PdfAnnotationItem> comments) : ICommand
+{
+    private readonly DateTimeOffset _created = DateTimeOffset.UtcNow;
+    public string Description => "Remover comentário";
+    public void Execute() { foreach (var item in comments) item.Removed = true; }
+    public void Undo() { foreach (var item in comments) item.Removed = false; }
+    public CommandRecord Serialize() => new(CommandRecordConstants.CurrentVersion, _created.ToString("O"),
+        typeof(RemoveSavedCommentsCommand).FullName!, comments[0].Id,
+        JsonSerializer.Serialize(comments.Select(c => new { c.PageIndex, c.SourceObject, c.SourceGeneration })));
+}
+
+public sealed class EraseInkStrokesCommand(PageModel page, PdfAnnotationItem item, IReadOnlyList<IReadOnlyList<ModelPoint>> remaining) : ICommand
+{
+    private readonly IReadOnlyList<IReadOnlyList<ModelPoint>>? _original = item.EditedInk;
+    private readonly ModelBounds _bounds = item.Bounds;
+    private readonly string? _subtype = item.SourceSubtype;
+    private readonly DateTimeOffset _created = DateTimeOffset.UtcNow;
+    public string Description => "Apagar traços de tinta";
+    public void Execute()
+    {
+        item.EditedInk = remaining;
+        if (remaining.Count > 0) { item.Bounds = PdfAnnotationEngine.InkBounds(remaining, item.InkWidth); return; }
+        // Keep the thread on the page when its last line of ink is erased.
+        double width = Math.Min(18,page.WidthPt), height = Math.Min(18,page.HeightPt);
+        item.Bounds = new(Math.Clamp(_bounds.Left,0,page.WidthPt-width), Math.Clamp(_bounds.Top-height,0,page.HeightPt-height),width,height);
+        item.Kind = PdfAnnotationKind.StickyNote;
+        item.SourceSubtype = "Text";
+    }
+    public void Undo() => (item.EditedInk, item.Bounds, item.Kind, item.SourceSubtype) = (_original, _bounds, PdfAnnotationKind.FreehandInk, _subtype);
+    public CommandRecord Serialize() => new(CommandRecordConstants.CurrentVersion, _created.ToString("O"),
+        typeof(EraseInkStrokesCommand).FullName!, item.Id, JsonSerializer.Serialize(new { item.PageIndex, remaining }));
+}
+
+public sealed class RemoveCommentSelectionCommand(IReadOnlyList<ICommand> changes, string description = "Remover comentários selecionados") : ICommand
+{
+    private readonly DateTimeOffset _created = DateTimeOffset.UtcNow;
+    public string Description => description;
+    public void Execute() { foreach (var change in changes) change.Execute(); }
+    public void Undo() { for (int i = changes.Count - 1; i >= 0; i--) changes[i].Undo(); }
+    public CommandRecord Serialize() => new(CommandRecordConstants.CurrentVersion, _created.ToString("O"),
+        typeof(RemoveCommentSelectionCommand).FullName!, "comentarios", JsonSerializer.Serialize(changes.Select(change => change.Serialize())));
+}
+
+public sealed class EditCommentTextCommand(PdfAnnotationItem item, string text, string? author = null, string? subject = null) : ICommand
+{
+    private readonly (string Text, string Author, string Subject) _previous = (item.Text, item.Author, item.Subject);
+    private readonly DateTimeOffset _created = DateTimeOffset.UtcNow;
+    public string Description => "Editar comentário";
+    public void Execute() => (item.Text, item.Author, item.Subject) = (text, author ?? _previous.Author, subject ?? _previous.Subject);
+    public void Undo() => (item.Text, item.Author, item.Subject) = _previous;
+    public CommandRecord Serialize() => new(CommandRecordConstants.CurrentVersion, _created.ToString("O"),
+        typeof(EditCommentTextCommand).FullName!, item.Id, JsonSerializer.Serialize(new { item.PageIndex, text, author, subject }));
 }
 
 /// <summary>Aplica em lote anotações em múltiplas páginas (ex.: Cabeçalho/Rodapé, Marca d'Água, Bates) com Undo em 1 passo.</summary>

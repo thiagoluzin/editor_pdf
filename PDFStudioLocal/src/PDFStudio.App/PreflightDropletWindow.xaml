@@ -1,0 +1,62 @@
+<Window x:Class="PDFStudio.App.PreflightDropletWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Droplets e preflight em lote"
+        Width="740" Height="540" MinWidth="620" MinHeight="460"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="220"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Nome do droplet" Margin="0,0,0,3"/>
+                    <TextBox x:Name="DropletNameBox" Padding="5,3" Text="Droplet PDF/E-1" Margin="0,0,0,8"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Perfil de preflight" Margin="0,0,0,3"/>
+                    <ComboBox x:Name="ProfileChoice" Margin="0,0,0,8"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="Pasta de entrada (PDFs)" Margin="0,0,0,3"/>
+            <DockPanel Margin="0,0,0,8">
+                <Button x:Name="BrowseInputButton" DockPanel.Dock="Right" Content="Procurar…" Padding="8,3" Margin="6,0,0,0" Click="BrowseInputClick"/>
+                <TextBox x:Name="InputFolderBox" Padding="5,3"/>
+            </DockPanel>
+
+            <TextBlock Text="Pasta de aprovados" Margin="0,0,0,3"/>
+            <DockPanel Margin="0,0,0,8">
+                <Button x:Name="BrowseSuccessButton" DockPanel.Dock="Right" Content="Procurar…" Padding="8,3" Margin="6,0,0,0" Click="BrowseSuccessClick"/>
+                <TextBox x:Name="SuccessFolderBox" Padding="5,3"/>
+            </DockPanel>
+
+            <TextBlock Text="Pasta de reprovados" Margin="0,0,0,3"/>
+            <DockPanel Margin="0,0,0,8">
+                <Button x:Name="BrowseErrorButton" DockPanel.Dock="Right" Content="Procurar…" Padding="8,3" Margin="6,0,0,0" Click="BrowseErrorClick"/>
+                <TextBox x:Name="ErrorFolderBox" Padding="5,3"/>
+            </DockPanel>
+
+            <CheckBox x:Name="IncludeSubfoldersCheck" Content="Incluir subpastas" Margin="0,0,0,6"/>
+            <CheckBox x:Name="WriteReportCheck" Content="Gerar relatório .preflight.json por arquivo" IsChecked="True" Margin="0,0,0,10"/>
+
+            <WrapPanel Margin="0,0,0,10">
+                <Button x:Name="RunDropletButton" Content="Executar lote agora" Padding="12,5" Margin="0,0,8,0" Click="RunDropletClick"/>
+                <Button x:Name="SaveDropletButton" Content="Salvar .pdfdroplet…" Padding="10,5" Margin="0,0,8,0" Click="SaveDropletClick"/>
+                <Button x:Name="LoadDropletButton" Content="Abrir .pdfdroplet…" Padding="10,5" Click="LoadDropletClick"/>
+            </WrapPanel>
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" MinWidth="88" Padding="12,5" Click="CloseClick"/>
+            <TextBlock x:Name="SummaryText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+        </DockPanel>
+
+        <ListBox x:Name="ResultsList"/>
+    </DockPanel>
+</Window>

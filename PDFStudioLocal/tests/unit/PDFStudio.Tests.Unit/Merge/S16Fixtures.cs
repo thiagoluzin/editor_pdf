@@ -90,10 +90,11 @@ internal static class S16Fixtures
     /// O APP1 é injetado logo depois do SOI: o leitor procura EXIF no começo
     /// do arquivo, e é lá que o celular o põe.
     /// </remarks>
-    public static byte[] JpegWithExif(int orientation, int width, int height)
-    {
-        var jpeg = Jpeg(width, height, SKColors.CornflowerBlue);
+    public static byte[] JpegWithExif(int orientation, int width, int height) =>
+        WithExif(Jpeg(width, height, SKColors.CornflowerBlue), orientation);
 
+    internal static byte[] WithExif(byte[] jpeg, int orientation)
+    {
         // IFD0 big-endian, como manda a spec do EXIF (o TIFF dele e MM).
         var tiff = new List<byte>
         {

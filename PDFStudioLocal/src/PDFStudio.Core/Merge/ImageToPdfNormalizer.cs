@@ -1,4 +1,6 @@
 using SkiaSharp;
+using BitMiracle.LibTiff.Classic;
+using System.Runtime.InteropServices;
 
 namespace PDFStudio.Core.Merge;
 
@@ -48,46 +50,22 @@ public static class ImageToPdfNormalizer
         ArgumentException.ThrowIfNullOrWhiteSpace(imagePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPdfPath);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.ImageEncodingQuality is < 1 or > 101)
+            return NormalizationResult.Fail("Qualidade de imagem inválida.");
 
-        byte[] bytes;
-        try
-        {
-            bytes = File.ReadAllBytes(imagePath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return NormalizationResult.Fail($"não foi possível ler o arquivo ({ex.Message})");
-        }
-
-        using var stream = new MemoryStream(bytes, writable: false);
-        using var codec = SKCodec.Create(stream);
-        if (codec is null)
-        {
-            return NormalizationResult.Fail(ExplainUnsupported(imagePath));
-        }
-
-        // Armadilha 11: a orientação vem do próprio codec, que já leu o EXIF —
-        // não de um parse nosso. Medido: um JPEG com orientation 6 chega aqui
-        // como `RightTop`. Assim a leitura serve para qualquer formato que
-        // carregue orientação, não só JPEG.
-        var orientation = OriginToExif(codec.EncodedOrigin);
-
-        // TIFF multipágina: N quadros, N páginas — nao uma (armadilha 13).
-        // FrameCount vem 0 em imagem de um quadro só: o piso é 1.
-        var frameCount = Math.Max(1, codec.FrameCount);
+        var frameCount = 0;
         string? warning = null;
-
         try
         {
-            using var output = File.OpenWrite(outputPdfPath);
-            using var document = SKDocument.CreatePdf(output)
-                ?? throw new InvalidOperationException("SKDocument.CreatePdf devolveu nulo.");
-
-            for (var frame = 0; frame < frameCount; frame++)
+            using var output = File.Create(outputPdfPath);
+            var metadata = SKDocumentPdfMetadata.Default;
+            metadata.EncodingQuality = options.ImageEncodingQuality;
+            using var document = SKDocument.CreatePdf(output, metadata)
+                ?? throw new InvalidOperationException("Falha ao iniciar o documento PDF.");
+            foreach (var (bitmap, orientation, _) in ReadFrames(imagePath))
             {
-                using var decoded = DecodeFrame(codec, frame)
-                    ?? throw new InvalidOperationException(
-                        $"não foi possível decodificar o quadro {frame + 1} de {frameCount}");
+                using var decoded = bitmap;
+                frameCount++;
 
                 // Alfa sobre branco ANTES de qualquer cálculo (armadilha 12):
                 // PNG transparente vira fundo preto se o visualizador compor
@@ -96,8 +74,7 @@ public static class ImageToPdfNormalizer
                 using var flattened = FlattenOntoWhite(decoded);
                 using var oriented = ApplyExifOrientation(flattened, orientation);
 
-                var placement = ImagePageLayout.Compute(
-                    oriented.Width, oriented.Height, options.PageWidthPt, options.PageHeightPt, options.MarginPt);
+                var placement = ImagePageLayout.Compute(oriented.Width, oriented.Height, options.PageWidthPt, options.PageHeightPt, options.MarginPt);
 
                 // Downscale: 4000 px numa página que precisa de 1341 e desperdício
                 // de bytes sem ganho de nitidez (armadilha 15).
@@ -122,9 +99,10 @@ public static class ImageToPdfNormalizer
                 }
             }
 
+            if (frameCount == 0) throw new InvalidDataException("A imagem não contém páginas.");
             document.Close();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or OverflowException)
         {
             return NormalizationResult.Fail($"falha ao gerar a página ({ex.Message})");
         }
@@ -148,25 +126,49 @@ public static class ImageToPdfNormalizer
         _ => 1,
     };
 
-    /// <summary>
-    /// Motivo legível quando o codec recusa a imagem.
-    /// </summary>
-    /// <remarks>
-    /// <b>Medido em 2026-09-16:</b> o SkiaSharp desta versão <b>não decodifica
-    /// TIFF</b> (`SKCodec.Create` devolve null). Em vez de uma mensagem générica
-    /// de "arquivo corrompido" para um arquivo que está perfeito, o motivo diz
-    /// exatamente qual é a limitação.
-    /// </remarks>
-    private static string ExplainUnsupported(string imagePath)
+    internal static IEnumerable<(SKBitmap Bitmap, int Orientation, (double X, double Y) Dpi)> ReadFrames(string path,
+        bool readScanSize = false, (double X, double Y) dpiForOtherFormats = default)
     {
-        var extension = Path.GetExtension(imagePath);
-        if (extension.Equals(".tif", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase))
+        var extension = Path.GetExtension(path);
+        if (extension.Equals(".tif", StringComparison.OrdinalIgnoreCase) || extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase))
         {
-            return "TIFF não é suportado pelo decodificador desta versão";
+            using var tiff = Tiff.Open(path, "r") ?? throw new InvalidDataException("Cabeçalho TIFF inválido.");
+            do
+            {
+                var flags = tiff.GetField(TiffTag.SUBFILETYPE)?[0].ToInt() ?? 0;
+                if ((flags & 5) != 0) continue; // Reduced-resolution thumbnails and transparency masks.
+                int Dimension(TiffTag field) => tiff.GetField(field)?[0].ToInt() ?? 0;
+                var width = Dimension(TiffTag.IMAGEWIDTH);
+                var height = Dimension(TiffTag.IMAGELENGTH);
+                if (width <= 0 || height <= 0) throw new InvalidDataException("Dimensões inválidas na página TIFF.");
+                var orientation = tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt();
+                (double, double) dpi = default;
+                if (readScanSize)
+                {
+                    int unit = tiff.GetFieldDefaulted(TiffTag.RESOLUTIONUNIT)?[0].ToInt() ?? 2;
+                    double perInch = unit switch { 2 => 1, 3 => 2.54, _ => 0 };
+                    double Dpi(TiffTag tag) => (tiff.GetField(tag)?[0].ToDouble() ?? 0) * perInch;
+                    dpi = (Dpi(TiffTag.XRESOLUTION), Dpi(TiffTag.YRESOLUTION));
+                }
+                // Read storage rows in their original order and use the same eight EXIF transforms as JPEG.
+                tiff.SetField(TiffTag.ORIENTATION, Orientation.TOPLEFT);
+                var raster = new int[checked(width * height)];
+                if (!tiff.ReadRGBAImageOriented(width, height, raster, Orientation.TOPLEFT, true))
+                    throw new InvalidDataException("Falha ao decodificar a página TIFF.");
+                var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+                try { Marshal.Copy(raster, 0, bitmap.GetPixels(), raster.Length); }
+                catch { bitmap.Dispose(); throw; }
+                yield return (bitmap, orientation, dpi);
+            } while (tiff.ReadDirectory());
+            yield break;
         }
 
-        return "não foi possível decodificar a imagem (formato não suportado ou arquivo corrompido)";
+        using var stream = File.OpenRead(path);
+        using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException("Formato de imagem desconhecido ou arquivo corrompido.");
+        var count = Math.Max(1, codec.FrameCount);
+        for (var frame = 0; frame < count; frame++)
+            yield return (DecodeFrame(codec, frame) ?? throw new InvalidDataException($"Falha ao decodificar o quadro {frame + 1} de {count}."),
+                OriginToExif(codec.EncodedOrigin), dpiForOtherFormats);
     }
 
     private static SKBitmap? DecodeFrame(SKCodec codec, int frame)
@@ -195,7 +197,7 @@ public static class ImageToPdfNormalizer
     /// Compõe a imagem sobre branco. É o que impede PNG transparente de sair
     /// com fundo preto (armadilha 12).
     /// </summary>
-    private static SKBitmap FlattenOntoWhite(SKBitmap source)
+    internal static SKBitmap FlattenOntoWhite(SKBitmap source)
     {
         if (source.AlphaType == SKAlphaType.Opaque)
         {
@@ -216,7 +218,7 @@ public static class ImageToPdfNormalizer
     /// <summary>
     /// Gira/espelha conforme a orientação EXIF.
     /// </summary>
-    private static SKBitmap ApplyExifOrientation(SKBitmap source, int orientation)
+    internal static SKBitmap ApplyExifOrientation(SKBitmap source, int orientation, bool preserveAlpha = false)
     {
         if (orientation is < 2 or > 8)
         {
@@ -225,10 +227,10 @@ public static class ImageToPdfNormalizer
 
         var (width, height) = ImagePageLayout.ApplyOrientation(source.Width, source.Height, orientation);
         var target = new SKBitmap(new SKImageInfo(
-            width, height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+            width, height, SKColorType.Bgra8888, preserveAlpha ? SKAlphaType.Premul : SKAlphaType.Opaque));
 
         using var canvas = new SKCanvas(target);
-        canvas.Clear(SKColors.White);
+        canvas.Clear(preserveAlpha ? SKColors.Transparent : SKColors.White);
 
         // Cada orientação e uma matriz. O centro e o pivô: girar em torno da
         // origem mandaria a imagem para fora da página.

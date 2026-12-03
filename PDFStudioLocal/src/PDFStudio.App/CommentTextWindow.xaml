@@ -1,0 +1,21 @@
+<Window x:Class="PDFStudio.App.CommentTextWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="16">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="Ortografia" Click="CheckSpelling" Margin="0,0,6,0" Padding="10,4" ToolTip="F7"/>
+            <Button Content="Cancelar" IsCancel="True" Margin="0,0,6,0" Padding="10,4"/>
+            <Button Content="Aplicar" Click="Apply" Padding="12,4" ToolTip="Ctrl+Enter"/>
+        </WrapPanel>
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Label Content="_Autor" Target="{Binding ElementName=AuthorBox}" Padding="0,2"/>
+            <TextBox x:Name="AuthorBox" Padding="4,3"/>
+            <Label Content="As_sunto" Target="{Binding ElementName=SubjectBox}" Padding="0,4,0,2"/>
+            <TextBox x:Name="SubjectBox" Padding="4,3"/>
+            <Label Content="_Comentário" Target="{Binding ElementName=Editor}" Padding="0,6,0,0"/>
+        </StackPanel>
+        <TextBox x:Name="Editor" viewing:SpellingReview.Enabled="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                 FontSize="17" Padding="8" AutomationProperties.Name="Texto do comentário"/>
+    </DockPanel>
+</Window>

@@ -83,11 +83,19 @@
                        MaxHeight="180"
                        Stretch="Uniform"
                        Margin="0,4,0,0" />
-                <TextBox Text="{Binding NovoTexto, UpdateSourceTrigger=PropertyChanged}"
+                <TextBox x:Name="RegionText" Text="{Binding NovoTexto, UpdateSourceTrigger=PropertyChanged}"
                          Margin="0,6,0,0"
-                         Padding="2"
-                         FontSize="12"
-                         ToolTip="O texto novo da regiao selecionada" />
+                         Padding="6" MinHeight="54" MaxHeight="100" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                         FontSize="15" AutomationProperties.Name="Texto da linha reconhecida"
+                         ToolTip="Editar o texto da linha selecionada" />
+                <Button x:Name="ExpandRegion" Content="Ampliar edição…" HorizontalAlignment="Right" Padding="8,3"
+                        IsEnabled="{Binding HasSelectedRegion}" Click="ExpandEditor" Margin="0,4,0,0"/>
+                <DockPanel Margin="0,6,0,0">
+                    <Label Target="{Binding ElementName=ScanFont}" Content="_Fonte"/>
+                    <ComboBox x:Name="ScanFont" IsEditable="True" ItemsSource="{Binding InstalledFonts}"
+                              Text="{Binding FontFamily, UpdateSourceTrigger=PropertyChanged}"
+                              ToolTip="Escolha uma fonte instalada ou deixe em branco para usar a estimativa do OCR"/>
+                </DockPanel>
                 <!-- S20d: ajustes manuais — TEXTOS na VM; a fronteira
                      texto -> numero (cultura invariante) e o parser do motor. -->
                 <UniformGrid Columns="4"

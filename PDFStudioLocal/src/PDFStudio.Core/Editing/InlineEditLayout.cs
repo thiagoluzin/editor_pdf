@@ -88,7 +88,7 @@ public static class InlineEditLayout
         DocumentModel.TextObject obj,
         IReadOnlyList<PdfPoint> deviceCorners,
         double scale,
-        ITextEngine engine)
+        ITextEngine engine, TextEditPlan? currentPlan = null)
     {
         ArgumentNullException.ThrowIfNull(obj);
         ArgumentNullException.ThrowIfNull(engine);
@@ -100,7 +100,8 @@ public static class InlineEditLayout
                 nameof(deviceCorners));
         }
 
-        var plan = engine.Edit(obj, obj.CurrentText);
+        var plan = currentPlan ?? (obj.IsInserted ? engine.PlanInsertion(EditPlanBuilder.InsertionRequestOf(obj))
+            : engine.Edit(obj, obj.CurrentText));
 
         var left = deviceCorners.Min(c => c.X);
         var top = deviceCorners.Min(c => c.Y);

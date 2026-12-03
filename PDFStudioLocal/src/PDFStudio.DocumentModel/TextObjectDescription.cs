@@ -45,6 +45,7 @@ public readonly record struct TextObjectDescription
 
     /// <summary>Operador de cor original do content stream, quando conhecido.</summary>
     public required string ColorOperator { get; init; }
+    public string? ColorSpace { get; init; }
 
     /// <summary>Verdadeiro quando a cor nao pode ser expressa em RGB.</summary>
     public required bool IsColorUnresolved { get; init; }
@@ -82,7 +83,8 @@ public readonly record struct TextObjectDescription
             notes.Add("Texto invisivel no arquivo (Tr 3/Tr 7).");
         }
 
-        if (text.FillColorUnresolved)
+        bool unresolved = text.FillColorUnresolved && text.CurrentFillColor is null;
+        if (unresolved)
         {
             notes.Add("Cor nao resolvida: nao ha RGB para este preenchimento.");
         }
@@ -94,20 +96,21 @@ public readonly record struct TextObjectDescription
 
         return new TextObjectDescription
         {
-            Text = text.OriginalText.Length == 0 ? "(sem texto)" : text.OriginalText,
-            FontName = text.Font is null
+            Text = text.CurrentText.Length == 0 ? "(sem texto)" : text.CurrentText,
+            FontName = text.CurrentFontFamily ?? (text.Font is null
                 ? "(fonte nao resolvida)"
                 : string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{text.Font.BaseFont} (/{text.Font.ResourceName}, {text.Font.Subtype})"),
-            FontEmbedding = text.Font is null
+                    $"{text.Font.BaseFont} (/{text.Font.ResourceName}, {text.Font.Subtype})")),
+            FontEmbedding = text.CurrentFontFilePath is { Length: > 0 } ? "Incorporação ao salvar" : text.Font is null
                 ? FontEmbeddingStateText.Describe(FontEmbeddingState.Unknown)
                 : FontEmbeddingStateText.Describe(text.Font.EmbeddingState),
-            FontSize = string.Create(CultureInfo.InvariantCulture, $"{text.FontSize:0.##} pt"),
+            FontSize = string.Create(CultureInfo.InvariantCulture, $"{text.CurrentFontSize ?? text.FontSize:0.##} pt"),
             Encoding = text.Encoding.Length == 0 ? "(sem /Encoding)" : text.Encoding,
-            Color = text.FillColorUnresolved ? UnresolvedColorText : text.FillColor.ToString(),
+            Color = unresolved ? UnresolvedColorText : (text.CurrentFillColor ?? text.FillColor).ToString(),
+            ColorSpace = text.EffectiveColorSpace ?? "Não identificado",
             ColorOperator = text.FillColorOperator ?? "(operador desconhecido)",
-            IsColorUnresolved = text.FillColorUnresolved,
+            IsColorUnresolved = unresolved,
             Capability = NativeEditCapabilityEvaluator.DescribeCapability(text.EditCapability),
             Reason = text.EditCapabilityReason ?? string.Empty,
             Confidence = NativeEditCapabilityEvaluator.DescribeConfidence(text.Confidence),

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     Abstracoes, pipeline, command stack, journal e edicao de texto (S11).
@@ -22,12 +22,23 @@
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="SkiaSharp" Version="4.152.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.152.0" />
+    <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <None Include="../../installer/licenses/ZXing.Net.txt" Link="licenses/ZXing.Net.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="$(PdfStudioRuntimeVersion)" GeneratePathProperty="true" />
+    <None Include="../../installer/licenses/System.Security.Cryptography.Pkcs.txt" Link="licenses/System.Security.Cryptography.Pkcs.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <None Include="$(PkgSystem_Security_Cryptography_Pkcs)/THIRD-PARTY-NOTICES.TXT" Link="licenses/System.Security.Cryptography.Pkcs.NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <None Include="../../installer/licenses/LibTiff.NET.txt" Link="licenses/LibTiff.NET.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="PDFStudio.Tests.Unit" />
+    <InternalsVisibleTo Include="PDFStudio.Analysis" />
+    <InternalsVisibleTo Include="PDFStudio.Compression" />
+    <EmbeddedResource Include="Editing/InvisibleText.ttf" LogicalName="PDFStudio.Core.InvisibleText.ttf" />
     <InternalsVisibleTo Include="PDFStudio.Tests.CrashHost" />
     <ProjectReference Include="..\PDFStudio.DocumentModel\PDFStudio.DocumentModel.csproj" />
+    <ProjectReference Include="..\PDFStudio.Security\PDFStudio.Security.csproj" />
   </ItemGroup>
 
 </Project>

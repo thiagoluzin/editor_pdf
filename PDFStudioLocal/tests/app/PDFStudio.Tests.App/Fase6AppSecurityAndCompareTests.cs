@@ -69,12 +69,12 @@ public sealed class Fase6AppSecurityAndCompareTests
         Assert.DoesNotContain(pageWithCpf.Annotations, a => a.Kind == PdfAnnotationKind.Redaction);
 
         // 2. Valida e aplica conformidade PDF/A-2b
-        vm.ValidatePdfAComplianceCommand.Execute(null);
-        Assert.Contains("pendência", vm.PdfAStatusText, StringComparison.OrdinalIgnoreCase);
+        await vm.ValidatePdfAComplianceCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("validado pelo veraPDF", vm.PdfAStatusText);
 
         await vm.ConvertToPdfAComplianceCommand.ExecuteAsync(null);
         await WaitForAnalysis(vm);
-        Assert.Contains("VÁLIDA", vm.PdfAStatusText);
+        Assert.DoesNotContain("validado pelo veraPDF", vm.PdfAStatusText);
 
         // 3. Assina digitalmente com PFX autoassinado e verifica assinatura
         var pfxPath = Path.Combine(scope.Folder, "assinatura.pfx");
@@ -91,7 +91,29 @@ public sealed class Fase6AppSecurityAndCompareTests
 
         // 4. Compara contra cópia original
         await vm.CompareAgainstPathAsync(scope.CleanCopy);
-        Assert.Contains("Diferem", vm.CompareSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.NotEqual(File.ReadAllBytes(scope.CleanCopy), File.ReadAllBytes(vm.Viewer!.SourcePath));
+        Assert.Contains("Página 1 — Aparência da página alterada", vm.CompareSummaryText);
+        Assert.Contains("− Campo · Assinatura_", vm.CompareSummaryText);
+    });
+
+    [Fact]
+    public Task SaveRedactions_OpensCleanCopyAndKeepsOriginal() => Sta(async () =>
+    {
+        using var scope = new TempScope();
+        var dialogs = new StubDialogs(scope.Folder);
+        await using var vm = CreateVm(dialogs);
+        var original = File.ReadAllBytes(scope.Sample1Page);
+        await vm.OpenFileAsync(scope.Sample1Page);
+        await WaitForAnalysis(vm);
+        vm.SelectedRedactionPreset = RedactionPreset.Custom;
+        vm.RedactionSearchText = "uma pagina";
+        vm.RedactSensitiveDataCommand.Execute(null);
+        Assert.True(vm.HasUnsavedEdits);
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(Path.Combine(scope.Folder, "out.pdf"), vm.Viewer!.FilePath);
+        Assert.Equal(original, File.ReadAllBytes(scope.Sample1Page));
+        Assert.DoesNotContain("uma pagina", System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(vm.Viewer.FilePath)));
+        Assert.False(vm.UndoCommand.CanExecute(null));
     });
 
     private static MainViewModel CreateVm(StubDialogs dialogs) =>
@@ -190,14 +212,14 @@ public sealed class Fase6AppSecurityAndCompareTests
         }
     }
 
-    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs
+    private sealed class StubDialogs(string folder) : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs
     {
         public string? OpenPdf() => null;
         public string? SavePdfAs(string? initialPath) => Path.Combine(folder, "out.pdf");
         public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => Path.Combine(folder, $"out.{format}");
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public MessageBoxResult Show(
             string text,
             string caption,

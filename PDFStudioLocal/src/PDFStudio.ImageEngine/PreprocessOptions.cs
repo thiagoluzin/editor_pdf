@@ -27,6 +27,13 @@ public record PreprocessOptions
     /// <summary>Reduzir ruído (fastNlMeans, leve).</summary>
     public bool Denoise { get; init; }
 
+    public bool RemovePaperBackground { get; init; }
+    public bool RemoveIsolatedSpecks { get; init; }
+    public bool ReduceHalftone { get; init; }
+    public bool RemoveEdgeShadows { get; init; }
+    public bool RemoveTextHalos { get; init; }
+    public bool HasScanCleanup => RemoveEdgeShadows || RemoveIsolatedSpecks || ReduceHalftone || RemovePaperBackground || RemoveTextHalos;
+
     /// <summary>Método de binarização (None = não binarizar).</summary>
     public BinarizeMethod Binarize { get; init; } = BinarizeMethod.None;
 
@@ -61,6 +68,42 @@ public record PreprocessOptions
             NormalizeContrast = true,
             Denoise = true,
             Binarize = BinarizeMethod.Adaptive,
+        },
+        PreprocessProfile.PaperBackground => new() { Profile = profile, RemovePaperBackground = true },
+        PreprocessProfile.IsolatedSpecks => new() { Profile = profile, RemoveIsolatedSpecks = true },
+        PreprocessProfile.PrintedHalftone => new() { Profile = profile, ReduceHalftone = true },
+        PreprocessProfile.EdgeShadows => new() { Profile = profile, RemoveEdgeShadows = true },
+        PreprocessProfile.TextHalos => new() { Profile = profile, RemoveTextHalos = true },
+        PreprocessProfile.CameraWhiteboard => new PreprocessOptions
+        {
+            Profile = PreprocessProfile.CameraWhiteboard,
+            DetectAndCorrectOrientation = true,
+            CorrectPerspective = true,
+            RemovePaperBackground = true,
+            NormalizeContrast = true,
+            Denoise = true,
+            Grayscale = true,
+            Binarize = BinarizeMethod.Adaptive,
+        },
+        PreprocessProfile.CameraBusinessCard => new PreprocessOptions
+        {
+            Profile = PreprocessProfile.CameraBusinessCard,
+            DetectAndCorrectOrientation = true,
+            CorrectPerspective = true,
+            NormalizeContrast = true,
+            Denoise = true,
+            RemoveTextHalos = true,
+        },
+        PreprocessProfile.CameraForm => new PreprocessOptions
+        {
+            Profile = PreprocessProfile.CameraForm,
+            DetectAndCorrectOrientation = true,
+            Grayscale = true,
+            CorrectPerspective = true,
+            Deskew = true,
+            RemoveEdgeShadows = true,
+            NormalizeContrast = true,
+            Binarize = BinarizeMethod.Otsu,
         },
         _ => new PreprocessOptions(),
     };

@@ -156,6 +156,18 @@ public readonly record struct OcrQuad(
 {
     public static OcrQuad Empty => new(default, default, default, default);
 
+    /// <summary>Altura da linha perpendicular à direção de leitura, em pixels.</summary>
+    public double LineHeight
+    {
+        get
+        {
+            double x = TopRight.X - TopLeft.X, y = TopRight.Y - TopLeft.Y;
+            double length = Math.Sqrt(x * x + y * y);
+            return length == 0 ? 0 :
+                Math.Abs(x * (BottomLeft.Y - TopLeft.Y) - y * (BottomLeft.X - TopLeft.X)) / length;
+        }
+    }
+
     /// <summary>Menor retangulo alinhado aos eixos que contem os quatro cantos.</summary>
     public (double X, double Y, double Width, double Height) Bounds
     {

@@ -10,8 +10,11 @@ namespace PDFStudio.Imaging;
 /// </summary>
 public static class PerspectiveStep
 {
-    public static (Mat Image, bool Corrected) Correct(Mat src, CancellationToken ct = default)
+    public static (Mat Image, bool Corrected) Correct(Mat src, CancellationToken ct = default) => Correct(src, out _, ct);
+
+    internal static (Mat Image, bool Corrected) Correct(Mat src, out double[]? inverse, CancellationToken ct)
     {
+        inverse = null;
         if (src is null)
             throw new ArgumentNullException(nameof(src));
         ImageStats.RequireNotEmpty(src, nameof(src));
@@ -35,7 +38,7 @@ public static class PerspectiveStep
 
             double peri = Cv2.ArcLength(c, true);
             Point[] approx = Cv2.ApproxPolyDP(c, 0.02 * peri, true);
-            if (approx.Length != 4)
+            if (approx.Length != 4 || !Cv2.IsContourConvex(approx))
                 continue;
 
             if (area > bestArea)
@@ -49,6 +52,7 @@ public static class PerspectiveStep
             return (src.Clone(), false);
 
         Point2f[] ordered = OrderCorners(best);
+        if (ordered.Distinct().Count() != 4) return (src.Clone(), false);
         float w = Math.Max(Distance(ordered[0], ordered[1]), Distance(ordered[2], ordered[3]));
         float h = Math.Max(Distance(ordered[0], ordered[3]), Distance(ordered[1], ordered[2]));
 
@@ -63,6 +67,9 @@ public static class PerspectiveStep
         };
 
         using var m = Cv2.GetPerspectiveTransform(ordered, target);
+        using var reverse = Cv2.GetPerspectiveTransform(target, ordered);
+        reverse.GetArray(out double[] coefficients);
+        inverse = coefficients;
         var dst = new Mat();
         Cv2.WarpPerspective(src, dst, m, new Size((int)w, (int)h));
         return (dst, true);

@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Diagnostics;
+using System.Xml.Linq;
 using PDFStudio.Core.Editing;
 using PDFStudio.Core.Split;
 using PDFStudio.DocumentModel;
@@ -15,9 +17,24 @@ public sealed record PdfAReport(bool IsCompliant, string Profile, IReadOnlyList<
 /// </summary>
 public static class PdfAEngine
 {
-    public static PdfAReport Validate(string pdfPath)
+    public static IReadOnlyList<string> Profiles { get; } = Array.AsReadOnly(new[]
+    {
+        "PDF/A-2b", "PDF/A-1a", "PDF/A-1b", "PDF/A-2a", "PDF/A-2u",
+        "PDF/A-3a", "PDF/A-3b", "PDF/A-3u", "PDF/A-4", "PDF/A-4f", "PDF/A-4e", "PDF/UA-1", "PDF/UA-2"
+    });
+
+    public static PdfAReport Validate(string pdfPath, string profile = "PDF/A-2b")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
+        var jar = Environment.GetEnvironmentVariable("PDFSTUDIO_VERAPDF_JAR");
+        if (!Profiles.Contains(profile)) throw new ArgumentOutOfRangeException(nameof(profile));
+        if (string.IsNullOrWhiteSpace(jar))
+        {
+            var bundled = BundledComponent.PathFor("verapdf/cli-1.30.4.jar");
+            if (File.Exists(bundled)) jar = bundled;
+        }
+        if (!string.IsNullOrWhiteSpace(jar)) return ValidateWithVeraPdf(pdfPath, jar, profile);
+        if (profile != "PDF/A-2b") throw new FileNotFoundException("O verificador veraPDF não foi localizado na instalação.");
         var issues = new List<PdfAIssue>();
 
         var raw = Encoding.Latin1.GetString(File.ReadAllBytes(pdfPath));
@@ -55,7 +72,45 @@ public static class PdfAEngine
             issues.Add(new PdfAIssue("ISO 19005-2 §6.2", "OutputIntent de perfil de cor sRGB (/GTS_PDFA1) ausente.", true));
         }
 
-        return new PdfAReport(issues.Count == 0, "PDF/A-2b", issues);
+        issues.Add(new PdfAIssue("Validação independente",
+            "Conformidade não verificada. Configure o JAR do veraPDF em PDFSTUDIO_VERAPDF_JAR para validar o perfil completo.", false));
+        return new PdfAReport(false, "PDF/A-2b", issues);
+    }
+
+    private static PdfAReport ValidateWithVeraPdf(string pdfPath, string jar, string profile)
+    {
+        var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+        var java = string.IsNullOrWhiteSpace(javaHome) ? "java.exe" : Path.Combine(javaHome, "bin", "java.exe");
+        var privateJava = BundledComponent.PathFor("verapdf/jdk4py/java-runtime/bin/java.exe");
+        if (File.Exists(privateJava)) java = privateJava;
+        var flavour = profile.StartsWith("PDF/UA", StringComparison.Ordinal) ? "ua" + profile[^1] : profile[6..];
+        var info = new ProcessStartInfo(java)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "-jar", Path.GetFullPath(jar), "--format", "xml", "-f", flavour,
+            "--maxfailuresdisplayed", "1", Path.GetFullPath(pdfPath) }) info.ArgumentList.Add(arg);
+
+        using var process = Process.Start(info) ?? throw new IOException("Não foi possível iniciar o veraPDF.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(120_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("O veraPDF excedeu o tempo de validação.");
+        }
+        var xml = stdout.GetAwaiter().GetResult();
+        _ = stderr.GetAwaiter().GetResult();
+        var report = XDocument.Parse(xml).Root?.Element("jobs")?.Elements("job").SingleOrDefault()?.Element("validationReport");
+        if (report is null || !string.Equals(report.Attribute("profileName")?.Value.Split(' ')[0], profile, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"O veraPDF não devolveu um relatório do perfil {profile}.");
+        if (process.ExitCode == 0 && (bool?)report.Attribute("isCompliant") == true)
+            return new PdfAReport(true, profile, []);
+        var failures = report.Descendants("rule").Where(r => (string?)r.Attribute("status") == "failed")
+            .Select(r => new PdfAIssue((string?)r.Attribute("clause") ?? "veraPDF",
+                (string?)r.Element("description") ?? "Requisito de arquivamento não atendido.", false)).ToList();
+        if (failures.Count == 0) failures.Add(new PdfAIssue("veraPDF", "O validador não confirmou a conformidade.", false));
+        return new PdfAReport(false, profile, failures);
     }
 
     /// <summary>
@@ -128,59 +183,73 @@ public static class PdfAEngine
         string outputPath,
         IReadOnlyList<(int ObjNum, byte[] BodyBytes)> objects,
         int highestObjectNumber,
-        int rootObjNum)
+        int rootObjNum,
+        PDFStudio.Core.Split.PdfTextObjectReader? index = null)
     {
         var prevXref = FindLastStartXref(sourceBytes);
-        using var ms = new MemoryStream(sourceBytes.Length + 4096);
-        ms.Write(sourceBytes, 0, sourceBytes.Length);
-        if (sourceBytes.Length == 0 || sourceBytes[^1] != (byte)'\n')
+        var tmp = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            ms.WriteByte((byte)'\n');
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(sourceBytes);
+                WriteRevision(stream);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, outputPath, overwrite: true);
         }
+        finally { File.Delete(tmp); }
 
-        var offsets = new SortedDictionary<int, long>();
-        foreach (var (objNum, body) in objects)
+        void WriteRevision(Stream ms)
         {
-            offsets[objNum] = ms.Position;
-            ms.Write(body, 0, body.Length);
+            if (sourceBytes.Length == 0 || sourceBytes[^1] != (byte)'\n')
+            {
+                ms.WriteByte((byte)'\n');
+            }
+
+            var offsets = new SortedDictionary<int, long>();
+            foreach (var (objNum, body) in objects)
+            {
+                offsets[objNum] = ms.Position;
+                ms.Write(body, 0, body.Length);
+            }
+
+            var xrefPos = ms.Position;
+            var xrefSb = new StringBuilder();
+            xrefSb.Append("xref\n");
+            foreach (var kv in offsets)
+            {
+                xrefSb.Append(kv.Key.ToString(CultureInfo.InvariantCulture)).Append(" 1\n");
+                var generation = index?.GenerationOf(kv.Key) ?? 0;
+                xrefSb.Append(kv.Value.ToString("D10", CultureInfo.InvariantCulture)).Append(' ')
+                    .Append(generation.ToString("D5", CultureInfo.InvariantCulture)).Append(" n \n");
+            }
+
+            var size = highestObjectNumber + 1;
+            xrefSb.Append("trailer\n<< /Size ").Append(size.ToString(CultureInfo.InvariantCulture));
+            xrefSb.Append(" /Root ").Append(rootObjNum.ToString(CultureInfo.InvariantCulture)).Append(' ')
+                .Append((index?.GenerationOf(rootObjNum) ?? 0).ToString(CultureInfo.InvariantCulture)).Append(" R");
+            if (index is not null) xrefSb.Append(index.AdditionalTrailerEntries());
+            if (prevXref > 0)
+            {
+                xrefSb.Append(" /Prev ").Append(prevXref.ToString(CultureInfo.InvariantCulture));
+            }
+            xrefSb.Append(" >>\nstartxref\n").Append(xrefPos.ToString(CultureInfo.InvariantCulture)).Append("\n%%EOF\n");
+
+            var trailerBytes = Encoding.Latin1.GetBytes(xrefSb.ToString());
+            ms.Write(trailerBytes, 0, trailerBytes.Length);
         }
-
-        var xrefPos = ms.Position;
-        var xrefSb = new StringBuilder();
-        xrefSb.Append("xref\n");
-        foreach (var kv in offsets)
-        {
-            xrefSb.Append(kv.Key.ToString(CultureInfo.InvariantCulture)).Append(" 1\n");
-            xrefSb.Append(kv.Value.ToString("D10", CultureInfo.InvariantCulture)).Append(" 00000 n \n");
-        }
-
-        var size = highestObjectNumber + 1;
-        xrefSb.Append("trailer\n<< /Size ").Append(size.ToString(CultureInfo.InvariantCulture));
-        xrefSb.Append(" /Root ").Append(rootObjNum.ToString(CultureInfo.InvariantCulture)).Append(" 0 R");
-        if (prevXref > 0)
-        {
-            xrefSb.Append(" /Prev ").Append(prevXref.ToString(CultureInfo.InvariantCulture));
-        }
-        xrefSb.Append(" >>\nstartxref\n").Append(xrefPos.ToString(CultureInfo.InvariantCulture)).Append("\n%%EOF\n");
-
-        var trailerBytes = Encoding.ASCII.GetBytes(xrefSb.ToString());
-        ms.Write(trailerBytes, 0, trailerBytes.Length);
-
-        var tmp = outputPath + ".tmp";
-        File.WriteAllBytes(tmp, ms.ToArray());
-        File.Move(tmp, outputPath, overwrite: true);
     }
 
     internal static long FindLastStartXref(byte[] bytes)
     {
-        var text = Encoding.Latin1.GetString(bytes);
-        var idx = text.LastIndexOf("startxref", StringComparison.Ordinal);
+        var idx = bytes.AsSpan().LastIndexOf("startxref"u8);
         if (idx < 0) return -1;
         var pos = idx + "startxref".Length;
-        while (pos < text.Length && char.IsWhiteSpace(text[pos])) pos++;
+        while (pos < bytes.Length && char.IsWhiteSpace((char)bytes[pos])) pos++;
         var start = pos;
-        while (pos < text.Length && char.IsAsciiDigit(text[pos])) pos++;
-        return long.TryParse(text.AsSpan(start, pos - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val) ? val : -1;
+        while (pos < bytes.Length && char.IsAsciiDigit((char)bytes[pos])) pos++;
+        return long.TryParse(bytes.AsSpan(start, pos - start), NumberStyles.None, CultureInfo.InvariantCulture, out var val) ? val : -1;
     }
 
     internal static int FindMaxObjectNumber(string latin1Text, int fallbackMin)
@@ -196,7 +265,7 @@ public static class PdfAEngine
         return max;
     }
 
-    private static byte[] BuildStreamObjBytes(int objNum, string dict, byte[] data)
+    internal static byte[] BuildStreamObjBytes(int objNum, string dict, byte[] data)
     {
         var head = Encoding.ASCII.GetBytes($"{objNum} 0 obj\n{dict}\nstream\n");
         var foot = Encoding.ASCII.GetBytes("\nendstream\nendobj\n");
@@ -207,7 +276,7 @@ public static class PdfAEngine
         return all;
     }
 
-    private static string SetEntry(string dict, string key, string value)
+    internal static string SetEntry(string dict, string key, string value)
     {
         var at = PdfDictionaryText.FindTopLevelKey(dict, key);
         if (at < 0)

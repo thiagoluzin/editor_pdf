@@ -33,8 +33,8 @@ namespace PDFStudio.Core.Editing.Commands;
 /// </para>
 /// <para>
 /// <b>Validacao no construtor.</b> Troca que o motor recusa (inline, Form
-/// XObject, XObject compartilhado sem confirmacao, JPEG CMYK, JPEG com EXIF
-/// orientado, PNG com alfa, proporcao incompativel) <b>nao chega a ser criada</b>.
+/// XObject, XObject compartilhado sem confirmacao, JPEG CMYK,
+/// proporcao incompativel) <b>nao chega a ser criada</b>.
 /// A interface mostra o motivo antes de aplicar, em vez de o usuario descobrir no
 /// PDF salvo que a imagem nao trocou.
 /// </para>
@@ -75,7 +75,7 @@ public sealed class ReplaceImageCommand : ICommand
         }
 
         _image = image;
-        _replacement = replacement;
+        _replacement = replacement with { SelectedImage = plan.Stream };
         _previousReplacement = image.Replacement;
         Plan = plan;
         _timestampUtc = DateTimeOffset.UtcNow;

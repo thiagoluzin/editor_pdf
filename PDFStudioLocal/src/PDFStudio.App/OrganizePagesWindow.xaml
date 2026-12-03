@@ -1,0 +1,45 @@
+<Window x:Class="PDFStudio.App.OrganizePagesWindow" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
+        Title="Organizar páginas" Width="870" Height="640" MinWidth="330" MinHeight="320" WindowStartupLocation="CenterOwner"
+        viewing:PageEdgeShadow.ShowShadows="{Binding ShowPageShadows, FallbackValue=True}"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <WrapPanel.Resources><Style TargetType="Button"><Setter Property="Padding" Value="8,4"/><Setter Property="Margin" Value="0,0,5,4"/></Style></WrapPanel.Resources>
+            <Button Content="Girar à esquerda" Command="{Binding Thumbnails.RotateCounterClockwiseCommand}"/>
+            <Button Content="Girar à direita" Command="{Binding Thumbnails.RotateClockwiseCommand}"/>
+            <Button Content="Mover antes" Command="{Binding Thumbnails.MoveUpCommand}"/>
+            <Button Content="Mover depois" Command="{Binding Thumbnails.MoveDownCommand}"/>
+            <Button Content="Duplicar" Command="{Binding Thumbnails.DuplicateCommand}"/>
+            <Button Content="Extrair…" Click="ExtractPages"/>
+            <Button Content="Ordem de tabulação…" Click="SetTabOrder"/>
+            <Button Content="Copiar" Click="CopyPages" ToolTip="Copiar páginas selecionadas (Ctrl+C)"/>
+            <Button Content="Recortar" Click="CutPages" ToolTip="Recortar páginas selecionadas (Ctrl+X)"/>
+            <Button Content="Colar depois" Click="PastePages" ToolTip="Colar depois da seleção (Ctrl+V)"/>
+            <Button Content="Inserir em branco" Command="{Binding Thumbnails.InsertBlankCommand}"/>
+            <Button Content="Excluir" Command="{Binding Thumbnails.DeleteCommand}"/>
+            <Button Content="Desfazer" Command="{Binding UndoCommand}"/>
+            <Button Content="Refazer" Command="{Binding RedoCommand}"/>
+        </WrapPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Label Target="{Binding ElementName=RangeText}" Content="_Páginas"/>
+            <TextBox Name="RangeText" Width="104" MinHeight="25" VerticalContentAlignment="Center" Margin="0,0,5,4"
+                     ToolTip="Números e intervalos, por exemplo 1, 3-8. Deixe vazio para todas as páginas." KeyDown="OnRangeKeyDown"/>
+            <ComboBox Name="PageFilter" SelectedIndex="0" Margin="0,0,5,4" VerticalContentAlignment="Center" AutomationProperties.Name="Filtrar páginas">
+                <ComboBoxItem Content="Todas"/><ComboBoxItem Content="Ímpares"/><ComboBoxItem Content="Pares"/>
+                <ComboBoxItem Content="Paisagem"/><ComboBoxItem Content="Retrato"/>
+            </ComboBox>
+            <Button Name="ApplySelection" Content="Selecionar" Click="SelectPages" Padding="8,3" Margin="0,0,5,4"/>
+            <Label Target="{Binding ElementName=ThumbnailZoom}" Content="_Miniaturas"/>
+            <Slider x:Name="ThumbnailZoom" Width="86" Minimum="0.5" Maximum="2" Value="1" SmallChange="0.1" LargeChange="0.25"
+                    TickFrequency="0.1" VerticalAlignment="Center" Margin="0,0,4,2" AutomationProperties.Name="Tamanho das miniaturas"/>
+            <TextBlock Text="{Binding ElementName=ThumbnailZoom, Path=Value, StringFormat={}{0:P0}}" VerticalAlignment="Center" Margin="0,0,8,2"/>
+            <TextBlock Name="SelectionFeedback" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+        </WrapPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Content="Concluir" IsCancel="True" Padding="12,4"/>
+            <TextBlock Text="Use Ctrl ou Shift para selecionar páginas. Arraste a seleção para mudar a ordem." TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        </DockPanel>
+        <viewing:ThumbnailsPanel x:Name="Organizer" IsGrid="True" GridScale="{Binding ElementName=ThumbnailZoom, Path=Value}" DataContext="{Binding Thumbnails}" AutomationProperties.Name="Grade de páginas"/>
+    </DockPanel>
+</Window>

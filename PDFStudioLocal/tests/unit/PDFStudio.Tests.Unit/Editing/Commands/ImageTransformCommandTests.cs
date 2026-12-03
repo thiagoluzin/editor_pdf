@@ -199,31 +199,34 @@ public sealed class ImageTransformCommandTests : IDisposable
     // ======================================== C. recusas ----
 
     [Fact]
-    public void Mover_sem_cm_proprio_e_recusado()
+    public void Mover_sem_cm_proprio_isola_o_desenho()
     {
         // Imagem desenhada no quadrado unitario: a posicao vem da CTM, nao ha cm
         // proprio para reescrever.
-        var (_, image, _) = SourcePage("/Im1 Do");
-
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => new MoveImageCommand(image, dx: 10, dy: 0));
-
-        Assert.Contains("sem cm proprio", ex.Message, StringComparison.Ordinal);
+        var (page, image, pdf) = SourcePage("/Im1 Do");
+        new MoveImageCommand(image, dx: 10, dy: 0).Execute();
+        new IncrementalPatchWriter().Apply(pdf, pdf, EditPlanBuilder.CollectDirtyPlans([page], new TextEngine()));
+        var saved = new PdfAnalyzer().Analyze(pdf).Pages[0].ImageObjects.Single();
+        Assert.Equal(image.BoundingBox.Left + 10, saved.BoundingBox.Left, 4);
+        Assert.Equal(image.BoundingBox.Width, saved.BoundingBox.Width, 4);
     }
 
     [Fact]
-    public void Mover_com_o_cm_fora_de_q_e_recusado()
+    public void Mover_com_o_cm_fora_de_q_preserva_a_matriz_dos_desenhos_seguintes()
     {
         // cm solto: ele vaza para o que vem depois na pagina, entao reescrever
         // aqui mudaria tambem o desenho seguinte.
-        var (_, image, _) = SourcePage("100 0 0 50 20 30 cm /Im1 Do");
+        var (page, image, pdf) = SourcePage("100 0 0 50 20 30 cm /Im1 Do 0 0 1 1 re S");
 
         Assert.Equal(0, image.GraphicsStateDepth);
 
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => new MoveImageCommand(image, dx: 10, dy: 0));
-
-        Assert.Contains("fora de um q/Q", ex.Message, StringComparison.Ordinal);
+        new MoveImageCommand(image, dx: 10, dy: 0).Execute();
+        new IncrementalPatchWriter().Apply(pdf, pdf, EditPlanBuilder.CollectDirtyPlans([page], new TextEngine()));
+        var saved = new PdfAnalyzer().Analyze(pdf).Pages[0].ImageObjects.Single();
+        Assert.Equal(image.BoundingBox.Left + 10, saved.BoundingBox.Left, 4);
+        var content = Encoding.Latin1.GetString(AnalysisTestSupport.DecodePageContentStreamFromPath(pdf, 0));
+        Assert.Contains("100 0 0 50 20 30 cm q", content);
+        Assert.Matches(@"Do\s+Q\s+0 0 1 1 re S", content);
     }
 
     [Fact]
@@ -251,18 +254,24 @@ public sealed class ImageTransformCommandTests : IDisposable
     }
 
     [Fact]
-    public void Imagem_inline_e_recusada()
+    public void Mover_inline_preserva_o_bloco_BI_ID_EI_e_o_XObject_vizinho()
     {
-        var model = new PdfAnalyzer().Analyze(
-            AnalysisTestSupport.CorpusPath("hard-08-imagens-inline-xobject.pdf"));
+        var pdf = Path.Combine(_dir, "inline.pdf");
+        File.Copy(AnalysisTestSupport.CorpusPath("hard-08-imagens-inline-xobject.pdf"), pdf);
+        var model = new PdfAnalyzer().Analyze(pdf);
         var inline = model.Pages[0].ImageObjects.FirstOrDefault(i => i.IsInline);
 
         Assert.True(inline is not null, "hard-08 deveria ter uma imagem inline (BI/ID/EI).");
 
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => new MoveImageCommand(inline!, dx: 10, dy: 0));
-
-        Assert.Contains("inline", ex.Message, StringComparison.Ordinal);
+        var original = AnalysisTestSupport.DecodePageContentStreamFromPath(pdf, 0);
+        var chunk = original.AsSpan((int)inline!.Range.Start, (int)(inline.Range.End - inline.Range.Start)).ToArray();
+        var other = model.Pages[0].ImageObjects.Single(i => !i.IsInline);
+        new MoveImageCommand(inline, dx: 10, dy: 0).Execute();
+        new IncrementalPatchWriter().Apply(pdf, pdf, EditPlanBuilder.CollectDirtyPlans(model.Pages, new TextEngine()));
+        var saved = new PdfAnalyzer().Analyze(pdf).Pages[0].ImageObjects;
+        Assert.Equal(inline.BoundingBox.Left + 10, saved.Single(i => i.IsInline).BoundingBox.Left, 4);
+        Assert.Equal(other.BoundingBox, saved.Single(i => !i.IsInline).BoundingBox);
+        Assert.True(AnalysisTestSupport.DecodePageContentStreamFromPath(pdf, 0).AsSpan().IndexOf(chunk) >= 0);
     }
 
     [Fact]

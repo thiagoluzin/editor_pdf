@@ -142,23 +142,39 @@ public sealed class PdfUnprotector : IPdfUnprotector
             return falha;
         }
 
-        var temporario = CaminhoTemporario(destino);
+        var temporario = QpdfSecurityRunner.TemporaryOutput(destino);
         try
         {
-            var resultado = _runner.Run([
-                "--password=" + senha,
-                "--decrypt",
-                QpdfSecurityRunner.Normalize(origem),
-                QpdfSecurityRunner.Normalize(temporario),
-            ], cancellationToken);
-
-            _audit?.Registrar(new SecurityEvent(
-                "remover-senha", origem, resultado.Success, resultado.CommandLine));
-
-            if (resultado.ExitCode != 0 || !File.Exists(temporario))
+            if (antes.SomenteAnexosCriptografados)
             {
-                return SecurityOperationResult.Falha(
-                    destino, $"O qpdf não conseguiu remover a senha: {Limpar(resultado.StandardError)}");
+                try
+                {
+                    AttachmentOnlyEncryption.Decrypt(origem, temporario, senha, _runner, cancellationToken);
+                    _audit?.Registrar(new SecurityEvent("remover-senha-anexos", origem, true, "eff-decrypt"));
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    _audit?.Registrar(new SecurityEvent("remover-senha-anexos", origem, false, "senha incorreta"));
+                    return SecurityOperationResult.Falha(destino, ex.Message);
+                }
+            }
+            else
+            {
+                var resultado = _runner.Run([
+                    "--password=" + senha,
+                    "--decrypt",
+                    QpdfSecurityRunner.Normalize(origem),
+                    QpdfSecurityRunner.Normalize(temporario),
+                ], cancellationToken);
+
+                _audit?.Registrar(new SecurityEvent(
+                    "remover-senha", origem, resultado.Success, resultado.CommandLine));
+
+                if (resultado.ExitCode != 0 || !File.Exists(temporario))
+                {
+                    return SecurityOperationResult.Falha(
+                        destino, $"O qpdf não conseguiu remover a senha: {Limpar(resultado.StandardError)}");
+                }
             }
 
             var depois = _inspector.Inspect(temporario);
@@ -183,13 +199,6 @@ public sealed class PdfUnprotector : IPdfUnprotector
         {
             Apagar(temporario);
         }
-    }
-
-    private static string CaminhoTemporario(string destino)
-    {
-        var pasta = Path.GetDirectoryName(Path.GetFullPath(destino)) ?? ".";
-        var nome = Path.GetFileName(destino);
-        return Path.Combine(pasta, ".pdfstudio-" + nome + ".tmp");
     }
 
     private static void Apagar(string caminho)

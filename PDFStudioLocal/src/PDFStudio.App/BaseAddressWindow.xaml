@@ -1,0 +1,14 @@
+<Window x:Class="PDFStudio.App.BaseAddressWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Endereço base dos links" Width="500" MinWidth="300" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <StackPanel Margin="16">
+        <Label Content="_Endereço base dos links relativos" Target="{Binding ElementName=Address}"/>
+        <TextBox Name="Address" TextChanged="ValidateAddress" Padding="5"/>
+        <TextBlock Name="Hint" TextWrapping="Wrap" Margin="0,6"/>
+        <WrapPanel HorizontalAlignment="Right">
+            <Button Content="Cancelar" IsCancel="True" Margin="0,0,6,0" Padding="12,4"/>
+            <Button Name="Apply" Content="Aplicar" IsDefault="True" Click="Accept" Padding="12,4"/>
+        </WrapPanel>
+    </StackPanel>
+</Window>

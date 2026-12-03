@@ -57,6 +57,7 @@ public sealed class ImageObject
 
     /// <summary>Verdadeiro quando a imagem e uma mascara (<c>/ImageMask true</c>).</summary>
     public bool IsImageMask { get; init; }
+    public bool HasTransparencyMask { get; init; }
 
     /// <summary>Filtros declarados (<c>FlateDecode</c>, <c>DCTDecode</c>, ...), na ordem do PDF.</summary>
     public IReadOnlyList<string> Filters { get; init; } = [];
@@ -111,6 +112,32 @@ public sealed class ImageObject
     /// </para>
     /// </remarks>
     public ModelMatrix Ctm { get; init; } = ModelMatrix.Identity;
+    public (double Horizontal, double Vertical)? EffectiveResolution
+    {
+        get
+        {
+            double width = double.Hypot(Ctm.A, Ctm.B), height = double.Hypot(Ctm.C, Ctm.D);
+            return SourceStreamId.Length > 0 && width > 0 && height > 0 && WidthInSamples > 0 && HeightInSamples > 0
+                ? (WidthInSamples * 72 / width, HeightInSamples * 72 / height) : null;
+        }
+    }
+    public ModelMatrix? DisplayToPage { get; init; }
+    public bool IsolatedDrawMatrix { get; init; }
+    public IReadOnlyList<FormInvocation> FormPath { get; init; } = [];
+    public bool HasLocalizedDraw => DisplayToPage.HasValue && Range.IsValid &&
+        (!InsideFormXObject || FormPath.Count > 0);
+    public ModelMatrix DisplayTransform(ModelBounds target)
+    {
+        var frame = DisplayToPage ?? ModelMatrix.Identity;
+        if (!frame.TryInvert(out var pageToDisplay) || BoundingBox.IsEmpty || IsInserted)
+            return ModelMatrix.FromBounds(target);
+        var original = Ctm.Multiply(pageToDisplay);
+        if (target == BoundingBox) return original;
+        var sx = target.Width / BoundingBox.Width;
+        var sy = target.Height / BoundingBox.Height;
+        return original.Multiply(new ModelMatrix(sx, 0, 0, sy,
+            target.Left - BoundingBox.Left * sx, target.Bottom - BoundingBox.Bottom * sy));
+    }
 
     /// <summary>Profundidade de <c>q</c>/<c>Q</c> no momento do desenho.</summary>
     /// <remarks>Zero significa que o <c>cm</c> vaza para o resto da pagina.</remarks>
@@ -155,6 +182,8 @@ public sealed class ImageObject
 
     /// <summary>Arquivo de origem da imagem a gravar (bloco novo ou troca).</summary>
     public string? SourceFilePath { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public PDFStudio.Core.Editing.ImageXObjectStream? SelectedImage { get; init; }
 
     /// <summary>
     /// Pedido de troca desta imagem: o XObject sera redefinido com os bytes de
@@ -196,8 +225,8 @@ public sealed class ImageObject
 
             // 1 polegada = 72 pt. Usa o menor dos dois eixos: se a imagem foi
             // esticada num eixo so, o eixo esticado nao e a resolucao real.
-            var dpiX = WidthInSamples * 72.0 / bounds.Width;
-            var dpiY = HeightInSamples * 72.0 / bounds.Height;
+            var dpiX = (Replacement?.SelectedImage?.Width ?? WidthInSamples) * 72.0 / bounds.Width;
+            var dpiY = (Replacement?.SelectedImage?.Height ?? HeightInSamples) * 72.0 / bounds.Height;
             return Math.Min(dpiX, dpiY);
         }
     }
@@ -232,7 +261,7 @@ public sealed class ImageObject
     /// </para>
     /// </remarks>
     public bool CanTransform =>
-        IsInserted || (!IsInline && MatrixRange.IsValid && GraphicsStateDepth > 0);
+        IsInserted || HasLocalizedDraw || (!IsInline && MatrixRange.IsValid && GraphicsStateDepth > 0);
 
     /// <summary>
     /// Copia rasa, suficiente para memento e snapshot.
@@ -285,4 +314,9 @@ public sealed class ImageObject
 public sealed record ImageReplacement(
     string SourceFilePath,
     bool PreserveAspectRatio = false,
-    bool AllowShared = false);
+    bool AllowShared = false)
+{
+    public bool IsolateOccurrence { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public PDFStudio.Core.Editing.ImageXObjectStream? SelectedImage { get; init; }
+}

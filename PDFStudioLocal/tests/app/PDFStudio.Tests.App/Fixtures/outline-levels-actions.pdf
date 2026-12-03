@@ -1,0 +1,49 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 400] /Resources << >> >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 400] /Resources << >> >>
+endobj
+5 0 obj
+<< /Type /Outlines /First 6 2 R /Last 9 0 R /Count 2 >>
+endobj
+6 2 obj
+<< /Title (Parte A) /Parent 5 0 R /Next 9 0 R /First 7 0 R /Last 8 0 R /Count -2 /Dest [4 0 R /XYZ 40 155 1.5] /C [1 0 0] /F 3 >>
+endobj
+7 0 obj
+<< /Title (Detalhe) /Parent 6 2 R /Next 8 0 R /Dest [3 0 R /FitH 200] >>
+endobj
+8 0 obj
+<< /Title (Referencia) /Parent 6 2 R /Prev 7 0 R /A 10 0 R >>
+endobj
+9 0 obj
+<< /Title (Anexo) /Parent 5 0 R /Prev 6 2 R /Dest [4 0 R /Fit] >>
+endobj
+10 0 obj
+<< /S /URI /URI (https://example.invalid/leitura) >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000074 00000 n 
+0000000137 00000 n 
+0000000225 00000 n 
+0000000313 00000 n 
+0000000384 00002 n 
+0000000529 00000 n 
+0000000617 00000 n 
+0000000694 00000 n 
+0000000775 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+844
+%%EOF

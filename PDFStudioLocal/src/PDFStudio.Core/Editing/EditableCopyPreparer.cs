@@ -70,6 +70,15 @@ public sealed class EditableCopyPreparer : IEditableCopyPreparer
     /// </remarks>
     private const int MaximoDeCopias = 50;
 
+    public static string SugerirCaminhoDeGravacao(string path)
+    {
+        if (!EhCopiaTemporaria(path)) return path;
+        var name = Path.GetFileNameWithoutExtension(path);
+        int suffix = name.LastIndexOf('-');
+        if (suffix > 0 && Guid.TryParseExact(name[(suffix + 1)..], "N", out _)) name = name[..suffix];
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), name + "-editavel.pdf");
+    }
+
     private readonly IEditableCopyTool _qpdf;
 
     /// <param name="qpdf">O qpdf injetado (nos testes, falso ou o da arvore).</param>
@@ -99,35 +108,48 @@ public sealed class EditableCopyPreparer : IEditableCopyPreparer
                 "(native/qpdf/qpdf.exe — rode tools/fetch-native.ps1).");
         }
 
-        var destino = SugerirDestino(pdfPath);
-        var resultado = _qpdf.DisableObjectStreams(pdfPath, destino);
-
-        if (!resultado.Success)
+        try
         {
-            // Segunda tentativa: a pasta do usuario pode ser somente leitura (o
-            // caso real e o PDF em Program Files). Vale mais entregar a copia no
-            // temporario da sessao, dizendo onde ela ficou, do que desistir.
-            destino = CaminhoTemporario(pdfPath);
-            resultado = _qpdf.DisableObjectStreams(pdfPath, destino);
+            var destino = SugerirDestino(pdfPath);
+            try { return PrepararEm(pdfPath, destino); }
+            catch (Exception ex) when (!EhCopiaTemporaria(destino) && ex is (IOException or UnauthorizedAccessException))
+            {
+                return PrepararEm(pdfPath, CaminhoTemporario(pdfPath));
+            }
         }
-
-        if (!resultado.Success)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return ResultadoCopiaEditavel.Falha(
-                $"o qpdf nao conseguiu preparar a copia ({PrimeiraLinha(resultado.StandardError)}).");
+            return ResultadoCopiaEditavel.Falha(ex.Message);
         }
+    }
 
-        var suporte = SuporteDeGravacao.AvaliarArquivo(destino);
-        if (!suporte.PodeGravar)
+    private ResultadoCopiaEditavel PrepararEm(string origem, string destino)
+    {
+        var pasta = Path.GetDirectoryName(destino)!;
+        var etapa = Path.Combine(pasta, $".pdfstudio-{Guid.NewGuid():N}.tmp");
+        try
         {
-            // Copia que ainda nao grava seria pior que nenhuma: o usuario ja
-            // teria editado nela. Desiste aqui, apaga o que criou e diz o motivo.
-            Apagar(destino);
-            return ResultadoCopiaEditavel.Falha(
-                $"a copia preparada ainda nao e gravavel ({suporte.Rotulo}).");
+            var resultado = _qpdf.DisableObjectStreams(origem, etapa);
+            if (!resultado.Success) throw new IOException($"O qpdf não conseguiu preparar a cópia ({PrimeiraLinha(resultado.StandardError)}).");
+            var suporte = SuporteDeGravacao.AvaliarArquivo(etapa);
+            if (!suporte.PodeGravar)
+                return ResultadoCopiaEditavel.Falha($"A cópia preparada ainda não é gravável ({suporte.Rotulo}).");
+            for (int tentativa = 0; tentativa <= MaximoDeCopias; tentativa++)
+            {
+                try
+                {
+                    File.Move(etapa, destino, overwrite: false);
+                    return ResultadoCopiaEditavel.Ok(destino);
+                }
+                catch (IOException) when (File.Exists(destino) || Directory.Exists(destino))
+                {
+                    destino = EhCopiaTemporaria(destino) ? CaminhoTemporario(origem) : SugerirDestino(origem);
+                    if (!string.Equals(Path.GetDirectoryName(destino), pasta, StringComparison.OrdinalIgnoreCase)) break;
+                }
+            }
+            throw new IOException("Não foi possível reservar um nome para a cópia editável.");
         }
-
-        return ResultadoCopiaEditavel.Ok(destino);
+        finally { Apagar(etapa); }
     }
 
     /// <summary>
@@ -148,7 +170,7 @@ public sealed class EditableCopyPreparer : IEditableCopyPreparer
     public static string SugerirDestino(string pdfPath, Func<string, bool>? ocupado = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
-        ocupado ??= File.Exists;
+        ocupado ??= path => File.Exists(path) || Directory.Exists(path);
 
         var pasta = Path.GetDirectoryName(Path.GetFullPath(pdfPath));
         if (string.IsNullOrEmpty(pasta))
@@ -176,17 +198,19 @@ public sealed class EditableCopyPreparer : IEditableCopyPreparer
     /// Onde vai a copia quando a pasta do original nao aceita escrita: numa pasta
     /// do proprio aplicativo dentro do temporario do usuario.
     /// </summary>
-    /// <param name="pdfPath">Caminho do original (so o nome e o hash importam).</param>
+    private static string PastaTemporaria => Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "editavel");
+
+    public static bool EhCopiaTemporaria(string caminho) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(caminho)), PastaTemporaria, StringComparison.OrdinalIgnoreCase);
+
     private static string CaminhoTemporario(string pdfPath)
     {
-        var pasta = Path.Combine(Path.GetTempPath(), "PDFStudioLocal", "editavel");
+        var pasta = PastaTemporaria;
         Directory.CreateDirectory(pasta);
 
-        // Sufixo com o hash do caminho: dois arquivos de mesmo nome em pastas
-        // diferentes nao podem cair no mesmo temporario.
-        var hash = Path.GetFullPath(pdfPath).GetHashCode(StringComparison.Ordinal);
         var nome = Path.GetFileNameWithoutExtension(pdfPath);
-        return Path.Combine(pasta, $"{nome}-{(uint)hash:X8}.pdf");
+        if (nome.Length > 200) nome = nome[..(char.IsHighSurrogate(nome[199]) ? 199 : 200)];
+        return Path.Combine(pasta, $"{nome}-{Guid.NewGuid():N}.pdf");
     }
 
     /// <summary>A primeira linha nao vazia do stderr do qpdf, ou um texto generico.</summary>

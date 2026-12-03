@@ -83,12 +83,12 @@ public static class ImageObjectHitTester
         // um ponto no canto inferior esquerdo da folha. O sintoma e cruel: o
         // bloco "existe", a gravacao o escreve na caixa certa, e na tela nao
         // aparece nada (a nao ser um risco de 1 pt no canto).
-        if (image.IsInserted || image.IsMovedOrResized)
+        if (image.IsInserted || image.IsMovedOrResized && !image.HasLocalizedDraw)
         {
             return ModelQuad.FromBoundsTopLeft(image.CurrentBounds);
         }
 
-        var m = image.Ctm;
+        var m = image.DisplayTransform(image.CurrentBounds);
         return new ModelQuad(
             Aplicar(m, 0, 1),
             Aplicar(m, 1, 1),

@@ -60,10 +60,29 @@ public sealed class TextDetector : IDisposable
             return [];
         }
 
-        var entrada = ConstruirTensor(redimensionada);
-        var saida = _modelo.Predict(entrada, [1, 3, alt, larg]);
+        using var white = new Mat();
+        Cv2.InRange(redimensionada, Scalar.All(255), Scalar.All(255), white);
+        Cv2.BitwiseNot(white, white);
+        var ink = Cv2.BoundingRect(white);
+        if (ink.Width == 0 || ink.Height == 0) return [];
+        var area = new Rect(0, 0, larg, alt);
+        if (Math.Min(origW, origH) >= _opcoes.DetectionLimitSideLen)
+        {
+            // Preserve scale, pyramid alignment and a surrounding margin. Short strips
+            // enlarged by DBNet must retain the full canvas for line grouping.
+            const int stride = 32, margin = 192;
+            int x = Math.Max(0, ink.X - margin) / stride * stride;
+            int y = Math.Max(0, ink.Y - margin) / stride * stride;
+            int right = Math.Min(larg, (ink.Right + margin + stride - 1) / stride * stride);
+            int bottom = Math.Min(alt, (ink.Bottom + margin + stride - 1) / stride * stride);
+            if ((long)(right - x) * (bottom - y) * 2 < (long)larg * alt)
+                area = new Rect(x, y, right - x, bottom - y);
+        }
+        using var region = new Mat(redimensionada, area);
+        var entrada = ConstruirTensor(region);
+        var saida = _modelo.Predict(entrada, [1, 3, area.Height, area.Width]);
 
-        using var probabilidade = ParaMat(saida.Data, alt, larg);
+        using var probabilidade = ParaMat(saida.Data, area.Height, area.Width);
         using var binaria = Binarizar(probabilidade);
 
         Cv2.FindContours(
@@ -102,8 +121,8 @@ public sealed class TextDetector : IDisposable
             // Do grid da rede para a escala da imagem original.
             var escalados = final
                 .Select(p => new Point2f(
-                    (float)Math.Clamp(Math.Round((p.X / larg) * origW), 0, origW),
-                    (float)Math.Clamp(Math.Round((p.Y / alt) * origH), 0, origH)))
+                    (float)Math.Clamp(Math.Round(((p.X + area.X) / larg) * origW), 0, origW),
+                    (float)Math.Clamp(Math.Round(((p.Y + area.Y) / alt) * origH), 0, origH)))
                 .ToArray();
 
             var ordenada = OcrGeometry.OrderClockwise(escalados);
@@ -192,6 +211,14 @@ public sealed class TextDetector : IDisposable
             var largura = flutuante.Cols;
             var plano = altura * largura;
             var dados = new float[3 * plano];
+
+            if (canais.Length == 1)
+            {
+                CopiarCanal(canais[0], dados, 0);
+                Array.Copy(dados, 0, dados, plano, plano);
+                Array.Copy(dados, 0, dados, 2 * plano, plano);
+                return dados;
+            }
 
             for (var c = 0; c < 3; c++)
             {

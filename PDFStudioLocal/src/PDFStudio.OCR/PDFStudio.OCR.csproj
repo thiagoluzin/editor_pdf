@@ -19,6 +19,7 @@
   <!-- OCRObject/OcrPage/ModelColor sao o vocabulario de toda a solucao. -->
   <ItemGroup>
     <Using Include="PDFStudio.DocumentModel" />
+    <EmbeddedResource Include="recognition-models.json" LogicalName="PDFStudio.OCR.recognition-models.json"/>
   </ItemGroup>
 
   <ItemGroup>

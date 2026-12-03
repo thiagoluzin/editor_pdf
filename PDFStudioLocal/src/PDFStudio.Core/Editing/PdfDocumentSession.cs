@@ -22,7 +22,7 @@ public sealed class PdfDocumentSession : IDisposable
     private string? _lastPreviewFile;
     private bool _disposed;
 
-    public PdfDocumentSession(string editableSourcePath, string displayFilePath, CommandStack? initialStack = null)
+    public PdfDocumentSession(string editableSourcePath, string displayFilePath, CommandStack? initialStack = null, bool immutableSource = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(editableSourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(displayFilePath);
@@ -31,7 +31,7 @@ public sealed class PdfDocumentSession : IDisposable
         Directory.CreateDirectory(_sessionDir);
 
         DisplayFilePath = displayFilePath;
-        var initialBaseline = CopyToSessionBaseline(editableSourcePath);
+        var initialBaseline = CopyToSessionBaseline(editableSourcePath, immutableSource);
         ActiveSegment = new SessionSegment(
             _nextSegmentId++,
             initialBaseline,
@@ -63,7 +63,8 @@ public sealed class PdfDocumentSession : IDisposable
 
     /// <summary>Verdadeiro quando existe comando para desfazer (no segmento atual ou em anteriores).</summary>
     public bool CanUndo =>
-        ActiveSegment.Stack.UndoCount > 0 || _pastSegments.Any(static s => s.Stack.UndoCount > 0);
+        ActiveSegment.Stack.UndoCount > 0 || ActiveSegment.EntryEdit is not null ||
+        _pastSegments.Any(static s => s.Stack.UndoCount > 0 || s.EntryEdit is not null);
 
     /// <summary>Verdadeiro quando existe comando para refazer (no segmento atual ou em posteriores).</summary>
     public bool CanRedo =>
@@ -79,12 +80,14 @@ public sealed class PdfDocumentSession : IDisposable
                 return ActiveSegment.Stack.NextUndoDescription;
             }
 
+            if (ActiveSegment.EntryEdit is { } edit) return edit;
             for (var i = _pastSegments.Count - 1; i >= 0; i--)
             {
                 if (_pastSegments[i].Stack.UndoCount > 0)
                 {
                     return _pastSegments[i].Stack.NextUndoDescription;
                 }
+                if (_pastSegments[i].EntryEdit is { } previous) return previous;
             }
 
             return null;
@@ -101,12 +104,27 @@ public sealed class PdfDocumentSession : IDisposable
                 return ActiveSegment.Stack.NextRedoDescription;
             }
 
-            return _redoSegments.Count > 0 ? _redoSegments.Peek().Stack.NextRedoDescription : null;
+            foreach (var next in _redoSegments)
+                if ((next.EntryEdit ?? next.Stack.NextRedoDescription) is { } description) return description;
+            return null;
         }
     }
 
     /// <summary>Limpa qualquer redo futuro quando uma nova edição acontece após cruzar um salvamento.</summary>
     public void InvalidateFutureCheckpoints() => _redoSegments.Clear();
+
+    public IReadOnlyList<string> UndoHistory()
+    {
+        var descriptions = new List<string>();
+        void AddSegment(SessionSegment segment)
+        {
+            descriptions.AddRange(segment.Stack.UndoDescriptions);
+            if (segment.EntryEdit is { } edit) descriptions.Add(edit);
+        }
+        AddSegment(ActiveSegment);
+        for (int i = _pastSegments.Count - 1; i >= 0; i--) AddSegment(_pastSegments[i]);
+        return descriptions;
+    }
 
     /// <summary>
     /// Materializa uma revisão temporária de prévia com os planos sujos sobre
@@ -117,17 +135,19 @@ public sealed class PdfDocumentSession : IDisposable
         IReadOnlyList<TextEditPlan> plans,
         bool allowSignatureLoss = true,
         IReadOnlyList<PageModel>? overlayPages = null,
-        PageSequence? pageSequence = null)
+        PageSequence? pageSequence = null,
+        Action<string, IReadOnlyList<string>>? publishRedactions = null,
+        IReadOnlyList<ScannedEditPatch>? scanned = null, IReadOnlyList<PdfBookmarkNode>? bookmarks = null)
     {
         ArgumentNullException.ThrowIfNull(plans);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var hasOverlays = overlayPages is { Count: > 0 } && overlayPages.Any(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified));
+        var hasOverlays = overlayPages is { Count: > 0 } && overlayPages.Any(p => p.HasOverlayChanges);
         var hasPageChanges = pageSequence is { HasChanges: true };
 
         lock (_revisionLock)
         {
-            if (plans.Count == 0 && !hasOverlays && !hasPageChanges)
+            if (plans.Count == 0 && !hasOverlays && !hasPageChanges && scanned is not { Count: > 0 } && bookmarks is null)
             {
                 TryDeleteFile(_lastPreviewFile);
                 _lastPreviewFile = null;
@@ -135,34 +155,16 @@ public sealed class PdfDocumentSession : IDisposable
             }
 
             var previewPath = Path.Combine(_sessionDir, $"preview_{Interlocked.Increment(ref _nextFileSeq)}.pdf");
-            File.Copy(ActiveSegment.BaselinePdfPath, previewPath, overwrite: true);
-
-            var writer = new IncrementalPatchWriter();
-            if (plans.Count > 0)
+            try
             {
-                GravadorComResgate.Aplicar(
-                    previewPath,
-                    input => writer.Apply(input, previewPath, plans, null, allowSignatureLoss),
-                    permitirPerdaDeAssinatura: allowSignatureLoss);
+                DocumentSaveTransaction.ApplyToCopy(previewPath, plans, pageSequence, scanned ?? [], allowSignatureLoss,
+                    overlayPages, bookmarks, bookmarks is not null, publishRedactions, ActiveSegment.BaselinePdfPath);
             }
-
-            if (hasOverlays)
+            catch
             {
-                GravadorComResgate.Aplicar(
-                    previewPath,
-                    input => writer.ApplyPageOverlaysAndOutlines(
-                        input, previewPath, overlayPages!, bookmarks: null, writeOutlines: false, allowSignatureLoss),
-                    permitirPerdaDeAssinatura: allowSignatureLoss);
+                TryDeleteFile(previewPath);
+                throw;
             }
-
-            if (hasPageChanges)
-            {
-                GravadorComResgate.Aplicar(
-                    previewPath,
-                    input => writer.Apply(input, previewPath, [], pageSequence, allowSignatureLoss),
-                    permitirPerdaDeAssinatura: allowSignatureLoss);
-            }
-
             TryDeleteFile(_lastPreviewFile);
             _lastPreviewFile = previewPath;
             return previewPath;
@@ -178,26 +180,26 @@ public sealed class PdfDocumentSession : IDisposable
         string newDisplayFilePath,
         PdfDocumentModel? preSaveModel,
         PageSequence? preSavePages,
-        CommandStack? nextStack = null)
+        CommandStack? nextStack = null, bool immutableSource = false, bool published = true, string? entryEdit = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(savedEditableSourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(newDisplayFilePath);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var nextBaseline = CopyToSessionBaseline(savedEditableSourcePath, immutableSource);
 
         ActiveSegment.Model = preSaveModel ?? ActiveSegment.Model;
         ActiveSegment.Pages = preSavePages ?? ActiveSegment.Pages;
-        ActiveSegment.Stack.MarkSaved();
+        if (published) ActiveSegment.Stack.MarkSaved();
 
         _pastSegments.Add(ActiveSegment);
         _redoSegments.Clear();
 
         DisplayFilePath = newDisplayFilePath;
-        var nextBaseline = CopyToSessionBaseline(savedEditableSourcePath);
         ActiveSegment = new SessionSegment(
             _nextSegmentId++,
             nextBaseline,
-            nextStack ?? new CommandStack());
-        _diskSavedSegmentId = ActiveSegment.SegmentId;
+            nextStack ?? new CommandStack()) { EntryEdit = entryEdit };
+        if (published) _diskSavedSegmentId = ActiveSegment.SegmentId;
 
         lock (_revisionLock)
         {
@@ -227,15 +229,11 @@ public sealed class PdfDocumentSession : IDisposable
             var previous = _pastSegments[^1];
             _pastSegments.RemoveAt(_pastSegments.Count - 1);
 
-            if (previous.Stack.UndoCount == 0)
-            {
-                _redoSegments.Push(ActiveSegment);
-                ActiveSegment = previous;
-                continue;
-            }
-
+            bool undoEntry = ActiveSegment.EntryEdit != null;
             _redoSegments.Push(ActiveSegment);
             ActiveSegment = previous;
+            if (undoEntry) return new(true, true, ActiveSegment);
+            if (previous.Stack.UndoCount == 0) continue;
             ActiveSegment.Stack.Undo();
             return new SessionStepResult(Executed: true, SwitchedSegment: true, ActiveSegment);
         }
@@ -258,7 +256,7 @@ public sealed class PdfDocumentSession : IDisposable
             var switched = false;
             if (ActiveSegment.Stack.RedoCount == 0
                 && !ActiveSegment.Stack.IsDirtySinceSave
-                && _redoSegments.Count > 0)
+                && _redoSegments.Count > 0 && _redoSegments.Peek().EntryEdit is null)
             {
                 _pastSegments.Add(ActiveSegment);
                 ActiveSegment = _redoSegments.Pop();
@@ -268,14 +266,25 @@ public sealed class PdfDocumentSession : IDisposable
             return new SessionStepResult(Executed: true, SwitchedSegment: switched, ActiveSegment);
         }
 
-        if (_redoSegments.Count > 0)
+        while (_redoSegments.Count > 0)
         {
             _pastSegments.Add(ActiveSegment);
             ActiveSegment = _redoSegments.Pop();
+            if (ActiveSegment.EntryEdit is not null)
+            {
+                // A save immediately after a paste represents the same visible revision.
+                while (ActiveSegment.Stack.RedoCount == 0 && _redoSegments.TryPeek(out var saved) && saved.EntryEdit is null)
+                {
+                    _pastSegments.Add(ActiveSegment);
+                    ActiveSegment = _redoSegments.Pop();
+                }
+                return new(true, true, ActiveSegment);
+            }
             if (ActiveSegment.Stack.RedoCount > 0)
             {
                 ActiveSegment.Stack.Redo();
             }
+            else if (_redoSegments.Count > 0) continue;
 
             return new SessionStepResult(Executed: true, SwitchedSegment: true, ActiveSegment);
         }
@@ -283,10 +292,10 @@ public sealed class PdfDocumentSession : IDisposable
         return new SessionStepResult(Executed: false, SwitchedSegment: false, ActiveSegment);
     }
 
-    private string CopyToSessionBaseline(string sourcePath)
+    private string CopyToSessionBaseline(string sourcePath, bool immutableSource)
     {
         var path = Path.Combine(_sessionDir, $"rev_{Interlocked.Increment(ref _nextFileSeq)}.pdf");
-        File.Copy(sourcePath, path, overwrite: true);
+        if (!immutableSource || !ImmutableRevisionFile.TryLink(sourcePath, path)) File.Copy(sourcePath, path);
         return path;
     }
 
@@ -340,9 +349,15 @@ public sealed class SessionSegment
 
     public long SegmentId { get; }
     public string BaselinePdfPath { get; }
+    internal string? EntryEdit { get; init; }
     public CommandStack Stack { get; }
     public PdfDocumentModel? Model { get; set; }
     public PageSequence? Pages { get; set; }
+    public int BaselinePageCount { get; set; }
+    public IReadOnlyList<Pdf.PdfSize> BaselinePageSizes { get; set; } = [];
+    public IReadOnlyDictionary<int, string> BaselinePageLabels { get; set; } = new Dictionary<int, string>();
+    public IReadOnlyList<PdfBookmarkNode> OriginalBookmarks { get; set; } = [];
+    public IReadOnlyList<PdfBookmarkNode>? EditedBookmarks { get; internal set; }
 }
 
 /// <summary>Resultado de um passo de <see cref="PdfDocumentSession.Undo"/> ou <see cref="PdfDocumentSession.Redo"/>.</summary>

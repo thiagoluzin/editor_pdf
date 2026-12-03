@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using PDFStudio.DocumentModel;
 
 namespace PDFStudio.Core.PageStamping;
@@ -233,6 +234,24 @@ public static class PageStampingEngine
             Text = text,
             FontSizePt = fontSizePt,
         }));
+    }
+
+    public static async Task WriteWithHeaderSpaceAsync(string source, string destination, string header, string footer,
+        int pageCount, CancellationToken token)
+    {
+        string date = DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        string Template(string value) => Expand(value.Replace("{page}", "<<1>>", StringComparison.OrdinalIgnoreCase), 1, pageCount, date);
+        var args = new JsonObject { ["doc"] = 1, ["header_center"] = Template(header), ["footer_center"] = Template(footer),
+            ["shrink"] = true, ["font_size"] = 10, ["margins"] = new JsonArray(28, 28, 28, 28) };
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-cabecalho-");
+        try
+        {
+            var marked = Path.Combine(folder.FullName, "marcado.pdf");
+            await PdfCraftCommands.OnDocumentAsync(source, [new JsonObject { ["tool"] = "doc_header_footer", ["args"] = args }],
+                marked, token).ConfigureAwait(false);
+            HeaderAnnotationPlacement.Apply(source, marked, destination, folder, token);
+        }
+        finally { folder.Delete(true); }
     }
 
     public static string Expand(string? template, int pageOneBased, int totalPages, string dateText)

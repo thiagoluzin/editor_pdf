@@ -67,6 +67,8 @@ public sealed class TextEngine : ITextEngine
     /// computador que tivesse exatamente a fonte esperada.
     /// </remarks>
     private readonly IFontCatalog _fontCatalog;
+    private readonly IComplexTextLayout? _complexLayout;
+    private readonly Func<TextObject, string?>? _originalFace;
 
     /// <summary>
     /// resolvedor de fonte usado quando faltam glifos (S14).
@@ -78,9 +80,15 @@ public sealed class TextEngine : ITextEngine
     /// <see cref="FontResolver"/> real.
     /// </remarks>
     public TextEngine(IFontResolver? fontResolver = null, IFontCatalog? fontCatalog = null)
+        : this(fontResolver, fontCatalog, null, null) { }
+
+    public TextEngine(IFontResolver? fontResolver, IFontCatalog? fontCatalog,
+        IComplexTextLayout? complexLayout, Func<TextObject, string?>? originalFace)
     {
         _fontResolver = fontResolver ?? new FontResolver();
         _fontCatalog = fontCatalog ?? new WindowsFontCatalog();
+        _complexLayout = complexLayout;
+        _originalFace = originalFace;
     }
 
     /// <summary>
@@ -115,8 +123,8 @@ public sealed class TextEngine : ITextEngine
         newText ??= string.Empty;
 
         var state = CaptureState(obj);
-        var encoding = ResolveEncoding(obj.Encoding);
-        var dropKerning = StartsWithTjArray(obj.SourceOperandBytes);
+        var encoding = ResolveEncoding(obj.Encoding, obj.Font);
+        var dropKerning = obj.ShowOperator is null && StartsWithTjArray(obj.SourceOperandBytes);
 
         // --- Recusas que nao dependem de medida -----------------------------
 
@@ -152,17 +160,12 @@ public sealed class TextEngine : ITextEngine
                 "altera o que aparece na pagina inteira.");
         }
 
-        // Armadilha 8: escrita vertical mede no outro eixo.
         if (obj.WritingMode != WritingMode.Horizontal)
-        {
-            return Reject(
-                TextEditLevel.Reconstruction, obj, newText, state, encoding, dropKerning,
-                $"Escrita {obj.WritingMode}: a S11 so edita texto horizontal.");
-        }
+            return PlanVerticalText(obj, newText, state, encoding);
 
         // Armadilha 6: sem /ToUnicode nao ha como saber se o codepoint que o
         // usuario digitou existe no CMap. Gravar bytes seria chute.
-        if (encoding.kind == TextEncodingKind.HexString && obj.Font?.HasToUnicode != true)
+        if (encoding.kind == TextEncodingKind.HexString && obj.Font?.HasCidTextMapping != true)
         {
             return Reject(
                 TextEditLevel.FontReconstruction, obj, newText, state, encoding, dropKerning,
@@ -192,26 +195,31 @@ public sealed class TextEngine : ITextEngine
         }
 
         var typeface = ResolveTypeface(obj, out var fontInstalled);
-        var em = MeasureEmAdvance(typeface, newText);
-        var measured = (em * hScale) + SpacingAdvance(obj, newText);
+        var declaredWidth = DeclaredWidth(obj, newText, hScale);
+        var measured = declaredWidth ?? (MeasureEmAdvance(typeface, newText) * hScale + SpacingAdvance(obj, newText));
         var available = AvailableWidth(obj, typeface, hScale);
+        if (TryShapeEdit(obj, newText, state, hScale, available, obstacles) is { } shapedEdit)
+            return shapedEdit;
+        if (declaredWidth.HasValue && obstacles is PageEditObstacles pageSpace)
+            available = pageSpace.AllowLineGrowth(obj, available, measured);
 
-        var confidence = fontInstalled ? 1.0 : FallbackConfidence;
-        if (encoding.kind == TextEncodingKind.Literal && !encoding.isWinAnsi)
+        var confidence = fontInstalled || declaredWidth.HasValue ? 1.0 : FallbackConfidence;
+        if (encoding.kind == TextEncodingKind.Literal && !encoding.isWinAnsi && obj.Font?.SimpleCharacterCodes is null)
         {
             confidence = Math.Min(confidence, UnverifiedEncodingConfidence);
         }
 
         // --- Encoding e glifos faltando --------------------------------------
 
-        var (encodedBytes, missing) = Encode(newText, encoding, obj.Font);
+        var (encodedBytes, missing) = Encode(newText.ReplaceLineEndings(""), encoding, obj.Font);
 
         if (missing.Count > 0)
         {
+            if (TryExtendOriginalEncoding(obj, newText, null, obstacles) is { } exact) return exact;
             // S14: tenta resolver uma fonte que cubra os glifos que faltam.
             // Nunca se digita com glifo faltando — o resultado seria .notdef
             // (o quadrado vazio) e o usuario so descobriria depois de salvar.
-            var substitution = _fontResolver.Resolve(obj.Font, newText);
+            var substitution = _fontResolver.Resolve(obj.Font, newText.ReplaceLineEndings(""));
             var baseReason = $"Glifo(s) ausente(s) no encoding {encoding.name}: {DescribeMissing(missing)}";
 
             if (substitution is null)
@@ -229,7 +237,7 @@ public sealed class TextEngine : ITextEngine
 
             var embedded = TryBuildEmbeddedPlan(
                 obj, newText, state, encoding, dropKerning, substitution,
-                baseReason, available, confidence, out var blockReason);
+                baseReason, available, confidence, obstacles, out var blockReason);
 
             if (embedded is not null)
             {
@@ -246,7 +254,7 @@ public sealed class TextEngine : ITextEngine
         var overflow = measured - available;
         var relative = available > 0 ? overflow / available : 1.0;
 
-        if (relative > FitTolerance)
+        if (relative > FitTolerance || newText.AsSpan().ContainsAny('\r', '\n'))
         {
             // S13: nao cabe numa linha. Tenta recompor o bloco (quebrar em
             // linhas, reduzir a fonte se necessario) antes de desistir.
@@ -261,7 +269,7 @@ public sealed class TextEngine : ITextEngine
         {
             warnings.Add($"apertada: excede {overflow:0.##} pt mas dentro da tolerancia");
         }
-        if (!fontInstalled)
+        if (!fontInstalled && !declaredWidth.HasValue)
         {
             warnings.Add($"fonte '{state.FontBaseFont}' nao instalada; medida aproximada");
         }
@@ -277,6 +285,86 @@ public sealed class TextEngine : ITextEngine
         return new TextEditPlan(
             TextEditLevel.Native, true, newText, state, [], warning, confidence,
             encodedBytes, encoding.kind, measured, available, dropKerning);
+    }
+
+    private TextEditPlan? TryShapeEdit(TextObject obj, string newText, TextEditState state, double hScale,
+        double available, IReadOnlyList<ModelBounds>? obstacles, TextStyleRequest? style = null,
+        bool changedFamily = false, double sizeScale = 1)
+    {
+        var composite = new EncodingInfo(TextEncodingKind.HexString, "Identity-H", false);
+        if (_complexLayout is null || newText.Length == 0 ||
+            (UnsupportedCompositeCharacters(newText, composite).Length == 0 &&
+             UnsupportedCompositeCharacters(obj.OriginalText, composite).Length == 0)) return null;
+        var family = changedFamily ? style!.FontFamily! : FamilyOf(obj);
+        var original = changedFamily ? null : _originalFace?.Invoke(obj);
+        var file = changedFamily ? style!.FontFilePath : original ?? (_fontCatalog is WindowsFontCatalog
+            ? WindowsFontCatalog.Find(family, state.FontWeight, state.FontIsItalic) : _fontCatalog.Find(family))?.GetEmbeddingPath();
+        if (file is null || obj.ResourceName is null || !FontEmbeddingPolicy.Evaluate(file).Allowed)
+            return Reject(TextEditLevel.FontReconstruction, obj, newText, state, composite, false,
+                "A fonte necessária para compor esta linha não está disponível para incorporação.");
+        try
+        {
+            var request = new TextInsertionRequest(obj.PageIndex, 0, 0, 1_000_000, newText.Normalize(),
+                family, state.RawFontSize * sizeScale, state.FillColor, TextAlignment.Left, 0);
+            var lines = _complexLayout.Shape(request, file);
+            double width = lines.Max(l => l.WidthPt) * hScale / state.RawFontSize;
+            if (obstacles is PageEditObstacles space) available = space.AllowLineGrowth(obj, available, width);
+            if (lines.Count != 1 || width > available * (1 + FitTolerance))
+                return Reject(TextEditLevel.Reflow, obj, newText, state, composite, false,
+                    "O texto composto excede o espaço da linha.");
+            var embedded = new EmbeddedFontPlan(family, file, obj.ResourceName) { UsesUnicodeFont = true };
+            return new TextEditPlan(TextEditLevel.FontReconstruction, true, request.Text, state, [],
+                null, 1, [], TextEncodingKind.HexString, width, available, false, EmbeddedFont: embedded,
+                Style: style is null ? null : BuildStylePlan(obj, state, style, sizeScale, embedded))
+                { ShapedLine = lines[0], PreservesShapedFace = original is not null };
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or InvalidOperationException)
+        {
+            return Reject(TextEditLevel.FontReconstruction, obj, newText, state, composite, false, ex.Message);
+        }
+    }
+
+    private static TextEditPlan PlanVerticalText(TextObject obj, string value, TextEditState state, EncodingInfo encoding,
+        double sizeScale = 1)
+    {
+        TextEditPlan Refuse(string reason) => Reject(TextEditLevel.Reconstruction, obj, value, state, encoding, false,
+            $"Escrita Vertical. {reason}");
+        if (obj.Encoding != "Identity-V")
+            return Refuse($"A codificação {obj.Encoding ?? "desconhecida"} não oferece o mapeamento Identity-V usado para editar esta coluna.");
+        if (obj.Font is not { HasCidTextMapping: true, UnicodeToCid: not null,
+            VerticalMetricsReadable: true } font || obj.ShowOperator is not ("Tj" or "TJ" or "'" or "\"") ||
+            obj.RawFontSize <= 0 || !obj.TransformMatrix.TryInvert(out _))
+            return Refuse("A fonte ou a posição dos caracteres não pôde ser verificada.");
+
+        var source = obj.SourceOperandBytes;
+        if (source.Length % 2 != 0 || obj.SpacingAdjustments.Any(a => a.Offset < 0 || a.Offset > source.Length || a.Offset % 2 != 0))
+            return Refuse("Os códigos originais da coluna estão incompletos.");
+        var (bytes, missing) = EncodeIdentityH(value, font);
+        if (missing.Count != 0) return Refuse("A fonte vertical original não contém todos os caracteres digitados.");
+
+        var original = Advance(source, 1) - obj.SpacingAdjustments.Sum(a => a.Amount);
+        var spacing = obj.SpacingAdjustments.Where(a => a.Offset <= bytes.Length).ToList();
+        var edited = Advance(bytes, sizeScale) - spacing.Sum(a => a.Amount) * sizeScale;
+        if (edited < original - 0.001 || edited > 0.001)
+            return Refuse("O texto ultrapassa o espaço disponível na coluna.");
+        // TJ também posiciona o operador seguinte no mesmo BT. Conserve esse ponto após encurtar o texto.
+        if (Math.Abs(edited - original) > 0.001)
+            spacing.Add(new TextSpacingAdjustment(bytes.Length, (edited - original) / sizeScale));
+        var m = obj.TransformMatrix;
+        var scale = Math.Sqrt(m.C * m.C + m.D * m.D) / 1000;
+        return new TextEditPlan(TextEditLevel.Native, true, value, state, [], null, 1, bytes,
+            TextEncodingKind.HexString, -edited * scale, -original * scale, false) { EncodedSpacing = spacing };
+
+        double Advance(byte[] codes, double scale)
+        {
+            var total = 0d;
+            for (var i = 0; i < codes.Length; i += 2)
+            {
+                var cid = (ushort)((codes[i] << 8) | codes[i + 1]);
+                total += font.VerticalAdvances?.GetValueOrDefault(cid, font.DefaultVerticalAdvance) ?? font.DefaultVerticalAdvance;
+            }
+            return total * scale + codes.Length / 2 * obj.LetterSpacing * 1000 / obj.RawFontSize;
+        }
     }
 
     // ================================================== S11b: estilo ----
@@ -313,6 +401,21 @@ public sealed class TextEngine : ITextEngine
         string newText,
         TextStyleRequest? style,
         IReadOnlyList<ModelBounds>? obstacles)
+        => obj is { IsInserted: true }
+            ? PlanInsertion(EditPlanBuilder.InsertionRequestOf(obj, style) with { Text = newText })
+            : PlanStyledEdit(obj, newText, style, obstacles, false);
+
+    private TextEditPlan? TryExtendOriginalEncoding(TextObject obj, string value, TextStyleRequest? style,
+        IReadOnlyList<ModelBounds>? obstacles)
+    {
+        if (obj.Encoding != "Identity-H" || _originalFace?.Invoke(obj) is not { } file) return null;
+        var sameFace = (style ?? new TextStyleRequest()) with { FontFamily = FamilyOf(obj), FontFilePath = file };
+        var plan = PlanStyledEdit(obj, value, sameFace, obstacles, true);
+        return plan.CanApply ? plan : null;
+    }
+
+    private TextEditPlan PlanStyledEdit(TextObject obj, string newText, TextStyleRequest? style,
+        IReadOnlyList<ModelBounds>? obstacles, bool extendOriginal)
     {
         ArgumentNullException.ThrowIfNull(obj);
         newText ??= string.Empty;
@@ -323,8 +426,8 @@ public sealed class TextEngine : ITextEngine
         }
 
         var state = CaptureState(obj);
-        var encoding = ResolveEncoding(obj.Encoding);
-        var dropKerning = StartsWithTjArray(obj.SourceOperandBytes);
+        var encoding = ResolveEncoding(obj.Encoding, obj.Font);
+        var dropKerning = obj.ShowOperator is null && StartsWithTjArray(obj.SourceOperandBytes);
 
         // --- Recusas que nao dependem de medida (mesmas da edicao comum) ----
 
@@ -352,14 +455,7 @@ public sealed class TextEngine : ITextEngine
                 ": trocar o estilo alteraria o que a pagina inteira mostra.");
         }
 
-        if (obj.WritingMode != WritingMode.Horizontal)
-        {
-            return Reject(
-                TextEditLevel.Reconstruction, obj, newText, state, encoding, dropKerning,
-                $"Escrita {obj.WritingMode}: a S11b so edita texto horizontal.");
-        }
-
-        if (style.FontSizePt is { } requestedSize && requestedSize <= 0)
+        if (style.FontSizePt is { } requestedSize && (!double.IsFinite(requestedSize) || requestedSize <= 0))
         {
             return Reject(
                 TextEditLevel.Reconstruction, obj, newText, state, encoding, dropKerning,
@@ -392,14 +488,24 @@ public sealed class TextEngine : ITextEngine
 
         // --- Troca de familia -------------------------------------------------
 
-        var fontChanging = !string.IsNullOrEmpty(style.FontFamily) &&
+        var fontChanging = extendOriginal || !string.IsNullOrEmpty(style.FontFamily) &&
             !string.Equals(FamilyOf(obj), style.FontFamily, StringComparison.OrdinalIgnoreCase);
+
+        if (obj.WritingMode == WritingMode.Vertical)
+        {
+            if (fontChanging)
+                return Reject(TextEditLevel.FontReconstruction, obj, newText, state, encoding, false,
+                    "A troca de família requer uma fonte vertical com métricas para esta coluna.");
+            var plan = PlanVerticalText(obj, newText, state, encoding, sizeScale);
+            if (!plan.CanApply) return plan;
+            return plan with { Style = BuildStylePlan(obj, state, style, sizeScale, null) };
+        }
 
         // Quando a familia NAO muda, o encoding do arquivo continua valendo e as
         // checagens dele valem igual a edicao comum.
         if (!fontChanging)
         {
-            if (encoding.kind == TextEncodingKind.HexString && obj.Font?.HasToUnicode != true)
+            if (encoding.kind == TextEncodingKind.HexString && obj.Font?.HasCidTextMapping != true)
             {
                 return Reject(
                     TextEditLevel.FontReconstruction, obj, newText, state, encoding, dropKerning,
@@ -424,6 +530,9 @@ public sealed class TextEngine : ITextEngine
                 TextEditLevel.Reconstruction, obj, newText, state, encoding, dropKerning,
                 "Matriz de texto degenerada: sem escala nao ha como medir.");
         }
+
+        if (TryShapeEdit(obj, newText, state, hScale, AvailableWidth(obj, ResolveTypeface(obj, out _), hScale),
+                obstacles, style, fontChanging, sizeScale) is { } composed) return composed;
 
         EmbeddedFontPlan? embedded = null;
         string measurementText = newText;
@@ -486,25 +595,12 @@ public sealed class TextEngine : ITextEngine
 
             measurementText = newText.Normalize(NormalizationForm.FormC);
 
-            var unmappable = measurementText
-                .Where(c => !WinAnsiEncoding.TryToByte(c, out _))
-                .Distinct()
-                .Select(c => (int)c)
-                .ToArray();
-            if (unmappable.Length > 0)
-            {
-                return Reject(
-                    TextEditLevel.FontReconstruction, obj, newText, state, encoding, dropKerning,
-                    $"A fonte nova e embutida com /WinAnsiEncoding, que nao tem byte para " +
-                    $"{DescribeMissing(unmappable)}.",
-                    unmappable);
-            }
+            effectiveEncoding = EmbeddedEncoding(measurementText, program);
+            if (UnsupportedCompositeCharacters(measurementText, effectiveEncoding) is { Length: > 0 } unsupported)
+                return Reject(TextEditLevel.FontReconstruction, obj, newText, state, encoding, dropKerning,
+                    $"O texto requer composição de glifos para {DescribeMissing(unsupported)}.", unsupported);
 
-            var uncovered = measurementText
-                .Where(c => !char.IsWhiteSpace(c) && program.GetGlyphId(c) == 0)
-                .Distinct()
-                .Select(c => (int)c)
-                .ToArray();
+            var uncovered = MissingGlyphs(program, measurementText);
             if (uncovered.Length > 0)
             {
                 return Reject(
@@ -514,7 +610,7 @@ public sealed class TextEngine : ITextEngine
                     uncovered);
             }
 
-            var (bytes, stillMissing) = EncodeLiteral(measurementText, font: null);
+            var (bytes, stillMissing) = Encode(measurementText.ReplaceLineEndings(""), effectiveEncoding, null);
             if (stillMissing.Count > 0)
             {
                 return Reject(
@@ -524,20 +620,20 @@ public sealed class TextEngine : ITextEngine
             }
 
             encodedBytes = bytes;
-            effectiveEncoding = new EncodingInfo(TextEncodingKind.Literal, "WinAnsiEncoding", true);
-            embedded = new EmbeddedFontPlan(family, path, obj.ResourceName!);
+            embedded = PlanEmbeddedFont(family, path, obj, program, measurementText);
             typeface = LoadTypefaceFromFile(path);
             fontInstalled = true;
         }
         else
         {
-            var (bytes, missing) = Encode(newText, encoding, obj.Font);
+            var (bytes, missing) = Encode(newText.ReplaceLineEndings(""), encoding, obj.Font);
             encodedBytes = bytes;
             missingGlyphs = missing;
             typeface = ResolveTypeface(obj, out fontInstalled);
 
             if (missing.Count > 0)
             {
+                if (TryExtendOriginalEncoding(obj, newText, style, obstacles) is { } exact) return exact;
                 return Reject(
                     TextEditLevel.FontReconstruction, obj, newText, state, encoding, dropKerning,
                     $"Glifo(s) ausente(s) no encoding {encoding.name}: {DescribeMissing(missing)}. " +
@@ -551,12 +647,15 @@ public sealed class TextEngine : ITextEngine
         var hScaleEff = hScale * sizeScale;
         var vScaleEff = vScale * sizeScale;
 
-        var measured =
+        var declaredWidth = embedded is null ? DeclaredWidth(obj, measurementText, hScaleEff) : null;
+        var measured = declaredWidth ?? (
             (MeasureEmAdvance(typeface, measurementText) * hScaleEff) +
-            (SpacingAdvance(obj, measurementText) * sizeScale);
+            (SpacingAdvance(obj, measurementText) * sizeScale));
 
         var available = StyleAvailableWidth(obj, typeface, hScaleEff, sizeScale);
-        var confidence = fontInstalled ? 1.0 : FallbackConfidence;
+        if (obstacles is PageEditObstacles pageSpace)
+            available = pageSpace.AllowLineGrowth(obj, available, measured);
+        var confidence = fontInstalled || declaredWidth.HasValue ? 1.0 : FallbackConfidence;
 
         var stylePlan = BuildStylePlan(obj, state, style, sizeScale, embedded);
 
@@ -565,7 +664,8 @@ public sealed class TextEngine : ITextEngine
         var overflow = measured - available;
         var relative = available > 0 ? overflow / available : 1.0;
 
-        if (relative > FitTolerance || CollidesWithNeighbour(obj, measurementText, hScaleEff, vScaleEff, obstacles))
+        if (relative > FitTolerance || measurementText.AsSpan().ContainsAny('\r', '\n') ||
+            CollidesWithNeighbour(obj, measured, vScaleEff, obstacles))
         {
             return BuildStyledReflowPlan(
                 obj, newText, state, encoding, dropKerning, obstacles, stylePlan, embedded,
@@ -578,7 +678,7 @@ public sealed class TextEngine : ITextEngine
             warnings.Add($"apertada: excede {overflow:0.##} pt mas dentro da tolerancia");
         }
 
-        if (embedded is not null)
+        if (embedded is not null && !extendOriginal)
         {
             warnings.Add(
                 $"fonte trocada para '{embedded.Family}' e embutida como recurso novo " +
@@ -602,7 +702,7 @@ public sealed class TextEngine : ITextEngine
             true, measurementText, state, missingGlyphs,
             warnings.Count > 0 ? string.Join("; ", warnings) : null,
             confidence, encodedBytes, effectiveEncoding.kind, measured, available, dropKerning,
-            null, null, embedded, stylePlan);
+            null, null, embedded, stylePlan) { PreservesShapedFace = extendOriginal && !dropKerning };
     }
 
     /// <summary>
@@ -650,8 +750,9 @@ public sealed class TextEngine : ITextEngine
                 ? obj.Font
                 : new FontInfo { ResourceName = obj.ResourceName ?? "F0", BaseFont = embedded.Family });
 
-        var result = LayoutEngine.Reflow(
-            measurement, measurementText, obstacles, new SkiaGlyphMeasurer(measurement));
+        using var privateFont = embedded is null ? null : new SkiaFileGlyphMeasurer(embedded.FontFilePath);
+        var result = LayoutEngine.Reflow(measurement, measurementText, obstacles,
+            (IGlyphMeasurer?)privateFont ?? new SkiaGlyphMeasurer(measurement), available);
 
         if (!result.CanApply || result.Layout is null)
         {
@@ -724,27 +825,12 @@ public sealed class TextEngine : ITextEngine
 
         if (style.FillColor is { } color)
         {
-            colorOperator = ColorOperator(color);
-            restoreColor = obj.FillColorOperator ?? ColorOperator(obj.FillColor);
+            colorOperator = color.FillOperator(style.ColorSpace);
+            restoreColor = obj.FillColorOperator ?? obj.FillColor.FillOperator();
         }
 
         return new TextStylePlan(
             rawSize, resource, restoreResource, colorOperator, restoreColor);
-    }
-
-    /// <summary>
-    /// Operador de cor de preenchimento para um RGB. Cinza quando os tres canais
-    /// sao iguais, porque <c>0.5 g</c> e mais curto e mais legivel que
-    /// <c>0.5 0.5 0.5 rg</c> — e o leitor desenha o mesmo.
-    /// </summary>
-    private static string ColorOperator(ModelColor color)
-    {
-        static string N(byte b) =>
-            (b / 255.0).ToString("0.####", CultureInfo.InvariantCulture);
-
-        return color.IsGray
-            ? $"{N(color.R)} g"
-            : $"{N(color.R)} {N(color.G)} {N(color.B)} rg";
     }
 
     /// <summary>
@@ -787,19 +873,21 @@ public sealed class TextEngine : ITextEngine
     /// </remarks>
     private static bool CollidesWithNeighbour(
         TextObject obj,
-        string text,
-        double hScaleEff,
+        double width,
         double vScaleEff,
         IReadOnlyList<ModelBounds>? obstacles)
     {
-        if (obstacles is null || obstacles.Count == 0)
+        if (obstacles is null)
         {
             return false;
         }
 
-        var width = (MeasureEmAdvance(ResolveTypeface(obj, out _), text) * hScaleEff) +
-                    SpacingAdvance(obj, text);
-        var block = BlockBounds(obj, width, vScaleEff);
+        var block = LayoutEngine.BlockBounds(obj, width, 0, 1, vScaleEff);
+        if (obstacles is PageEditObstacles pageSpace)
+        {
+            block = pageSpace.DisplayBounds(block, obj.MoveOffset);
+            if (pageSpace.ExtendsBeyondPage(block)) return true;
+        }
 
         foreach (var other in obstacles)
         {
@@ -822,29 +910,6 @@ public sealed class TextEngine : ITextEngine
         }
 
         return false;
-    }
-
-    private static ModelBounds BlockBounds(TextObject obj, double width, double vScaleEff)
-    {
-        var m = obj.TransformMatrix;
-        var hScale = Math.Sqrt((m.A * m.A) + (m.B * m.B));
-        var vScale = Math.Sqrt((m.C * m.C) + (m.D * m.D));
-
-        var ux = hScale > 0 ? m.A / hScale : 1;
-        var uy = hScale > 0 ? m.B / hScale : 0;
-        var vx = vScale > 0 ? m.C / vScale : 0;
-        var vy = vScale > 0 ? m.D / vScale : 1;
-
-        var ascent = vScaleEff * LayoutEngine.AscentFactor;
-        var descent = vScaleEff * LayoutEngine.DescentFactor;
-
-        return ModelBounds.FromPoints(
-        [
-            (m.E, m.F - descent),
-            (m.E + (ux * width), m.F + (uy * width) - descent),
-            (m.E + (ux * width) + (vx * ascent), m.F + (uy * width) + (vy * ascent)),
-            (m.E + (vx * ascent), m.F + (vy * ascent)),
-        ]);
     }
 
     private static bool SameBox(ModelBounds a, ModelBounds b) =>
@@ -889,6 +954,16 @@ public sealed class TextEngine : ITextEngine
     /// </remarks>
     public TextEditPlan PlanInsertion(TextInsertionRequest request, IGlyphMeasurer? measurer = null)
     {
+        var plan = ComposeInsertion(request, measurer);
+        if (plan.CanApply && request.AvailablePageHeightPt is double available && plan.Insertion is { } block &&
+            block.BlockHeightPt > available + .00001)
+            return plan with { CanApply = false, Insertion = null, Confidence = 0,
+                Warning = $"O texto precisa de {block.BlockHeightPt:0.##} pt de altura e há {available:0.##} pt até a borda inferior da página. Alargue a caixa, reduza o texto ou posicione o bloco mais acima." };
+        return plan;
+    }
+
+    private TextEditPlan ComposeInsertion(TextInsertionRequest request, IGlyphMeasurer? measurer)
+    {
         ArgumentNullException.ThrowIfNull(request);
 
         var state = new TextEditState(
@@ -908,7 +983,6 @@ public sealed class TextEngine : ITextEngine
             FillColorUnresolved: false,
             RawFontSize: request.FontSizePt);
 
-        var literal = new EncodingInfo(TextEncodingKind.Literal, "WinAnsiEncoding", true);
 
         TextEditPlan Refuse(string reason, IReadOnlyList<int>? missing = null) =>
             new(TextEditLevel.FontReconstruction, false, request.Text, state, missing ?? [], reason,
@@ -925,8 +999,12 @@ public sealed class TextEngine : ITextEngine
             return Refuse("Escolha uma fonte para o texto novo.");
         }
 
-        var choice = _fontCatalog.Find(request.Family);
-        if (choice is null || !choice.CanEmbed)
+        if (InsertionLayout.GeometryProblem(request) is { } problem) return Refuse(problem);
+
+        var path = request.FontFilePath;
+        if (path is null && _fontCatalog.Find(request.Family) is { CanEmbed: true } choice)
+            path = choice.GetEmbeddingPath();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             return Refuse(
                 $"A familia '{request.Family}' nao esta instalada com arquivo localizavel: " +
@@ -934,7 +1012,6 @@ public sealed class TextEngine : ITextEngine
                 "em outro computador.");
         }
 
-        var path = choice.FilePath!;
         var verdict = FontEmbeddingPolicy.Evaluate(path);
         if (!verdict.Allowed)
         {
@@ -968,27 +1045,32 @@ public sealed class TextEngine : ITextEngine
         // a uma logo abaixo. Incluir '\n' aqui recusaria todo bloco de duas
         // linhas, que e justamente o caso que a tarefa 3 da S11b existe para
         // atender. Os demais caracteres de controle continuam recusados.
-        var encodable = normalized
-            .Where(c => c is not ('\r' or '\n'))
-            .ToArray();
-
-        var unmappable = encodable
-            .Where(c => !WinAnsiEncoding.TryToByte(c, out _))
-            .Distinct()
-            .Select(c => (int)c)
-            .ToArray();
-        if (unmappable.Length > 0)
+        var encoding = EmbeddedEncoding(normalized, program);
+        if (UnsupportedCompositeCharacters(normalized, encoding) is { Length: > 0 } unsupported)
         {
-            return Refuse(
-                $"O bloco novo e gravado com /WinAnsiEncoding, que nao tem byte para " +
-                $"{DescribeMissing(unmappable)}.", unmappable);
+            if (_complexLayout is not null && !normalized.Any(c => char.IsControl(c) && c is not ('\r' or '\n')))
+            {
+                try
+                {
+                    var shaped = _complexLayout.Shape(request with { Text = normalized }, path);
+                    double step = request.LineSpacingPt > 0 ? request.LineSpacingPt :
+                        request.FontSizePt * InsertionLayout.DefaultLineHeightFactor;
+                    var block = new TextInsertionPlan(request.PageIndex, request.BaselineX, request.BaselineY,
+                        request.FontSizePt, request.Family, path, request.FillColor, request.Alignment, step,
+                        shaped, false) { UsesUnicodeFont = true, ColorSpace = request.ColorSpace };
+                    return new TextEditPlan(TextEditLevel.FontReconstruction, true, normalized, state, [],
+                        null, 1, [], TextEncodingKind.HexString, shaped.Max(l => l.WidthPt), request.BoxWidthPt,
+                        false, null, null, null, null, block);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or InvalidOperationException)
+                {
+                    return Refuse($"Não foi possível compor o texto em '{request.Family}'. {ex.Message}");
+                }
+            }
+            return Refuse($"O texto requer composição de glifos para {DescribeMissing(unsupported)}.", unsupported);
         }
 
-        var uncovered = encodable
-            .Where(c => !char.IsWhiteSpace(c) && program.GetGlyphId(c) == 0)
-            .Distinct()
-            .Select(c => (int)c)
-            .ToArray();
+        var uncovered = MissingGlyphs(program, normalized);
         if (uncovered.Length > 0)
         {
             return Refuse(
@@ -1013,7 +1095,7 @@ public sealed class TextEngine : ITextEngine
         var lines = new List<TextInsertionLine>(layout.Lines.Count);
         foreach (var line in layout.Lines)
         {
-            var (bytes, missing) = EncodeLiteral(line.Text, font: null);
+            var (bytes, missing) = Encode(line.Text, encoding, null);
             if (missing.Count > 0)
             {
                 return Refuse(
@@ -1035,7 +1117,7 @@ public sealed class TextEngine : ITextEngine
             request.Alignment,
             layout.LineStepPt,
             lines,
-            layout.JustificationFellBack);
+            layout.JustificationFellBack) { UsesUnicodeFont = encoding.kind == TextEncodingKind.HexString, ColorSpace = request.ColorSpace };
 
         var warnings = new List<string>
         {
@@ -1052,7 +1134,7 @@ public sealed class TextEngine : ITextEngine
 
         return new TextEditPlan(
             TextEditLevel.FontReconstruction, true, normalized, state, [], string.Join("; ", warnings),
-            1.0, [], TextEncodingKind.Literal, layout.BlockWidthPt, request.BoxWidthPt, false,
+            1.0, [], encoding.kind, layout.BlockWidthPt, request.BoxWidthPt, false,
             null, null, null, null, insertion);
     }
 
@@ -1092,6 +1174,7 @@ public sealed class TextEngine : ITextEngine
         string baseReason,
         double available,
         double confidence,
+        IReadOnlyList<ModelBounds>? obstacles,
         out string blockReason)
     {
         blockReason = string.Empty;
@@ -1156,23 +1239,14 @@ public sealed class TextEngine : ITextEngine
         // caractere tem de caber num byte.
         var normalized = newText.Normalize(NormalizationForm.FormC);
 
-        var unmappable = normalized
-            .Where(c => !WinAnsiEncoding.TryToByte(c, out _))
-            .Distinct()
-            .Select(c => (int)c)
-            .ToArray();
-        if (unmappable.Length > 0)
+        var replacementEncoding = EmbeddedEncoding(normalized, program);
+        if (UnsupportedCompositeCharacters(normalized, replacementEncoding) is { Length: > 0 } unsupported)
         {
-            blockReason = $"A fonte nova seria embutida com /WinAnsiEncoding, que nao tem " +
-                          $"byte para {DescribeMissing(unmappable)}.";
+            blockReason = $"O texto requer composição de glifos para {DescribeMissing(unsupported)}.";
             return null;
         }
 
-        var uncovered = normalized
-            .Where(c => !char.IsWhiteSpace(c) && program.GetGlyphId(c) == 0)
-            .Distinct()
-            .Select(c => (int)c)
-            .ToArray();
+        var uncovered = MissingGlyphs(program, normalized);
         if (uncovered.Length > 0)
         {
             blockReason = $"A fonte '{substitution.UsedFamily}' tambem nao tem glifo para " +
@@ -1181,7 +1255,7 @@ public sealed class TextEngine : ITextEngine
         }
 
         // Daqui para baixo o texto esta garantidamente escrevivel e desenhavel.
-        var (encoded, stillMissing) = EncodeLiteral(normalized, font: null);
+        var (encoded, stillMissing) = Encode(normalized.ReplaceLineEndings(""), replacementEncoding, null);
         if (stillMissing.Count > 0)
         {
             // Nao deveria acontecer (as duas checagens acima cobrem); se
@@ -1194,6 +1268,11 @@ public sealed class TextEngine : ITextEngine
         var m = obj.TransformMatrix;
         var hScale = Math.Sqrt((m.A * m.A) + (m.B * m.B));
         var measured = MeasureWithFontFile(path, normalized, hScale) + SpacingAdvance(obj, normalized);
+        var fontPlan = PlanEmbeddedFont(substitution.UsedFamily, path, obj, program, normalized);
+        if (normalized.AsSpan().ContainsAny('\r', '\n'))
+            return BuildStyledReflowPlan(obj, newText, state, encoding, dropKerning, obstacles,
+                new TextStylePlan(null, null, null, null, null), fontPlan, normalized, replacementEncoding,
+                1, measured, available, confidence) with { Substitution = substitution };
 
         var kb = fontBytes.Length / 1024.0;
         var warning =
@@ -1203,9 +1282,9 @@ public sealed class TextEngine : ITextEngine
 
         return new TextEditPlan(
             TextEditLevel.FontReconstruction, true, normalized, state, [], warning, confidence,
-            encoded, TextEncodingKind.Literal, measured, available, dropKerning,
+            encoded, replacementEncoding.kind, measured, available, dropKerning,
             null, substitution,
-            new EmbeddedFontPlan(substitution.UsedFamily, path, obj.ResourceName!));
+            fontPlan);
     }
 
     /// <summary>
@@ -1259,7 +1338,8 @@ public sealed class TextEngine : ITextEngine
         double available,
         double confidence)
     {
-        var result = LayoutEngine.Reflow(obj, newText, obstacles, new SkiaGlyphMeasurer(obj));
+        // The ink box omits side bearings. A line break after the existing word must still fit that word.
+        var result = LayoutEngine.Reflow(obj, newText, obstacles, new SkiaGlyphMeasurer(obj), available);
 
         if (!result.CanApply || result.Layout is null)
         {
@@ -1272,19 +1352,15 @@ public sealed class TextEngine : ITextEngine
 
         var layout = result.Layout;
 
-        // Reduzir a fonte exige reemitir o operador Tf com o tamanho ORIGINAL
-        // (para restaura-lo depois que o bloco acaba), e o modelo nao carrega
-        // esse valor: TextObject.FontSize ja vem com a matriz aplicada. Sem o
-        // tamanho original, gravar o reduzido deixaria o resto do bloco com
-        // corpo errado. Recusa com mensagem em vez de gravar texto fora de escala.
-        if (layout.FontScale < 1.0)
+        TextStylePlan? scaledFont = null;
+        if (layout.FontScale < 1)
         {
-            return Reject(
-                TextEditLevel.Reflow, obj, newText, state, encoding, dropKerning,
-                $"O reflow so cabe reduzindo a fonte a {layout.FontScale * 100:0.#}% " +
-                "do original, e gravar a reducao exige o tamanho original de Tf " +
-                "(ausente no modelo — S14). Edite manualmente.",
-                [], singleLineBytes, measured, available, confidence);
+            if (state.RawFontSize <= 0 || string.IsNullOrWhiteSpace(obj.ResourceName) ||
+                obj.WordSpacing != 0 || obj.LetterSpacing != 0)
+                return Reject(TextEditLevel.Reflow, obj, newText, state, encoding, dropKerning,
+                    "Falta espaço no trecho. Aumente a caixa para preservar o corpo e o espaçamento da fonte.",
+                    [], singleLineBytes, measured, available, confidence);
+            scaledFont = new(state.RawFontSize * layout.FontScale, obj.ResourceName, obj.ResourceName, null, null);
         }
 
         var lines = new List<ReflowLineBytes>(layout.Lines.Count);
@@ -1313,7 +1389,7 @@ public sealed class TextEngine : ITextEngine
         return new TextEditPlan(
             TextEditLevel.Reflow, true, newText, state, [], warning, confidence,
             [], encoding.kind, layout.BlockWidthPt, available, dropKerning,
-            new ReflowPlan(lines, layout.FontScale, layout.LineStepTextUnits, layout.BlockHeightPt));
+            new ReflowPlan(lines, layout.FontScale, layout.LineStepTextUnits, layout.BlockHeightPt), Style: scaledFont);
     }
 
     /// <summary>
@@ -1332,6 +1408,16 @@ public sealed class TextEngine : ITextEngine
     }
 
     // ------------------------------------------------------------- estado --
+
+    public static TextEditPlan ClearInvisibleScanText(TextObject obj)
+    {
+        if (obj.TextRenderMode != TextRenderMode.Invisible || !obj.OperatorRange.IsValid ||
+            obj.ShowOperator is not ("Tj" or "TJ" or "'" or "\""))
+            throw new InvalidOperationException("A camada pesquisável usa recorte ou um operador de texto não reconhecido.");
+        return new(TextEditLevel.Native, true, "", CaptureState(obj), [], null, 1, [], TextEncodingKind.Literal,
+            0, 0, true) { OriginalShowOperator = obj.ShowOperator, OriginalWordSpacing = obj.WordSpacing,
+                OriginalLetterSpacing = obj.LetterSpacing };
+    }
 
     private static TextEditState CaptureState(TextObject obj)
     {
@@ -1359,7 +1445,7 @@ public sealed class TextEngine : ITextEngine
             FillColorUnresolved: obj.FillColorUnresolved,
             // O Tf cru, nao o efetivo: e este numero que volta ao arquivo quando
             // a edicao troca de fonte (S14) ou reduz o corpo (S13).
-            RawFontSize: obj.RawFontSize);
+            RawFontSize: obj.RawFontSize) { FormPath = obj.FormPath, RecoveredFont = obj.Font?.RecoveredCidText is null ? null : obj.Font };
     }
 
     /// <summary>
@@ -1392,6 +1478,20 @@ public sealed class TextEngine : ITextEngine
     /// sobra a aresta do quadrilatero, que e o unico dado disponivel.
     /// </para>
     /// </remarks>
+    internal static double? DeclaredWidth(TextObject text, string value, double scale)
+    {
+        if (text.RawFontSize <= 0 || text.Font?.HorizontalWidths is not { } widths) return null;
+        var encoding = ResolveEncoding(text.Encoding, text.Font);
+        if (encoding.kind == TextEncodingKind.Unsupported) return null;
+        bool original = value == text.OriginalText && text.SourceOperandBytes.Length > 0;
+        var (bytes, missing) = original ? (text.SourceOperandBytes, (IReadOnlyList<int>)Array.Empty<int>()) : Encode(value, encoding, text.Font);
+        if (missing.Count != 0) return null;
+        bool cid = encoding.kind == TextEncodingKind.HexString;
+        var distance = PdfTextAdvances.Measure(text, bytes, !original && !cid, cid, text.RawFontSize, widths, text.Font.DefaultHorizontalWidth);
+        if (original) distance -= text.SpacingAdjustments.Sum(a => a.Amount);
+        return distance * scale / 1000;
+    }
+
     private static double AvailableWidth(TextObject obj, SKTypeface? typeface, double hScale)
     {
         var pelaGeometria = AvailableWidthAlongAdvance(obj);
@@ -1402,7 +1502,7 @@ public sealed class TextEngine : ITextEngine
         }
 
         var emOriginal = MeasureEmAdvance(typeface, obj.OriginalText);
-        var avancoOriginal = (emOriginal * hScale) + SpacingAdvance(obj, obj.OriginalText);
+        var avancoOriginal = DeclaredWidth(obj, obj.OriginalText, hScale) ?? (emOriginal * hScale + SpacingAdvance(obj, obj.OriginalText));
 
         return Math.Max(avancoOriginal, pelaGeometria);
     }
@@ -1554,7 +1654,7 @@ public sealed class TextEngine : ITextEngine
         // Tc vale entre glifos: n caracteres tem n-1 intervalos.
         if (obj.LetterSpacing != 0 && text.Length > 1)
         {
-            advance += obj.LetterSpacing * (text.Length - 1);
+            advance += obj.LetterSpacing * (text.EnumerateRunes().Count() - 1);
         }
 
         // Tw vale para cada codigo 32 (espaco).
@@ -1657,6 +1757,7 @@ public sealed class TextEngine : ITextEngine
     /// </remarks>
     private static string MapToInstalledFamily(string name)
     {
+        if (WindowsFontCatalog.FamilyForName(name) is { } exact) return exact;
         foreach (var candidate in new[]
                  {
                      "Arial", "TimesNewRoman", "Times", "CourierNew", "Courier",
@@ -1685,9 +1786,9 @@ public sealed class TextEngine : ITextEngine
     private readonly record struct EncodingInfo(
         TextEncodingKind kind,
         string name,
-        bool isWinAnsi);
+        bool isWinAnsi, TrueTypeFontProgram? Program = null);
 
-    private static EncodingInfo ResolveEncoding(string encoding)
+    private static EncodingInfo ResolveEncoding(string encoding, FontInfo? font)
     {
         if (encoding.StartsWith("Identity-", StringComparison.OrdinalIgnoreCase))
         {
@@ -1699,7 +1800,7 @@ public sealed class TextEngine : ITextEngine
             return new EncodingInfo(TextEncodingKind.Literal, encoding, true);
         }
 
-        if (encoding.Equals("StandardEncoding", StringComparison.OrdinalIgnoreCase))
+        if (font?.SimpleCharacterCodes is not null || encoding.Equals("StandardEncoding", StringComparison.OrdinalIgnoreCase))
         {
             return new EncodingInfo(TextEncodingKind.Literal, encoding, false);
         }
@@ -1714,7 +1815,7 @@ public sealed class TextEngine : ITextEngine
     {
         return encoding.kind switch
         {
-            TextEncodingKind.HexString => EncodeIdentityH(text, font),
+            TextEncodingKind.HexString => EncodeIdentityH(text, font, encoding.Program),
             _ => EncodeLiteral(text, font),
         };
     }
@@ -1757,34 +1858,66 @@ public sealed class TextEngine : ITextEngine
 
         foreach (var ch in text)
         {
-            // Escapes obrigatorios do PDF (ISO 32000-1 §7.3.4.2).
-            if (ch is '(' or ')' or '\\')
+            if (font?.SimpleCharacterCodes is null && ch is '\b' or '\t' or '\n' or '\f' or '\r')
             {
-                bytes.Add((byte)'\\');
-                bytes.Add((byte)ch);
+                AddEscape(bytes, ch switch { '\b' => 'b', '\t' => 't', '\n' => 'n', '\f' => 'f', _ => 'r' });
                 continue;
             }
-
-            // Escapes nomeados de controle (ISO 32000-1 Tabela 3).
-            switch (ch)
-            {
-                case '\b': AddEscape(bytes, 'b'); continue;
-                case '\t': AddEscape(bytes, 't'); continue;
-                case '\n': AddEscape(bytes, 'n'); continue;
-                case '\f': AddEscape(bytes, 'f'); continue;
-                case '\r': AddEscape(bytes, 'r'); continue;
-            }
-
-            if (!TryMapWinAnsi(ch, out var b) || font?.IsGlyphAbsentFor(b) == true)
+            byte b;
+            var mapped = font?.SimpleCharacterCodes is { } codes ? codes.TryGetValue(ch, out b) : TryMapWinAnsi(ch, out b);
+            if (!mapped || font?.IsGlyphAbsentFor(b) == true)
             {
                 missing.Add(ch);
                 continue;
             }
-
+            // Escape the encoded byte: a /Differences font can put any glyph at a delimiter.
+            switch (b)
+            {
+                case (byte)'(': case (byte)')': case (byte)'\\': bytes.Add((byte)'\\'); break;
+                case 8: AddEscape(bytes, 'b'); continue;
+                case 9: AddEscape(bytes, 't'); continue;
+                case 10: AddEscape(bytes, 'n'); continue;
+                case 12: AddEscape(bytes, 'f'); continue;
+                case 13: AddEscape(bytes, 'r'); continue;
+            }
             bytes.Add(b);
         }
 
         return (bytes.ToArray(), missing);
+    }
+
+    private static int[] MissingGlyphs(TrueTypeFontProgram program, string text) => text.EnumerateRunes()
+        .Where(r => !Rune.IsWhiteSpace(r) && program.GetGlyphId(r.Value) == 0).Select(r => r.Value).Distinct().ToArray();
+
+    private static EncodingInfo EmbeddedEncoding(string text, TrueTypeFontProgram program) =>
+        text.Any(ch => ch is not ('\r' or '\n') && !WinAnsiEncoding.TryToByte(ch, out _))
+            ? new(TextEncodingKind.HexString, "Identity-H", true, program)
+            : new(TextEncodingKind.Literal, "WinAnsiEncoding", true);
+
+    // These ranges use a horizontal nominal glyph per scalar. Scripts that require
+    // bidi, contextual shaping or variation selection must go through a shaping engine.
+    private static int[] UnsupportedCompositeCharacters(string text, EncodingInfo encoding) =>
+        encoding.kind != TextEncodingKind.HexString ? [] : text.EnumerateRunes()
+            .Where(r => r.Value is not (10 or 13 or >= 32 and <= 0x02ff or >= 0x0370 and <= 0x052f
+                or >= 0x1e00 and <= 0x1fff or >= 0x2010 and <= 0x2064 or >= 0x2100 and <= 0x27ff
+                or >= 0x3041 and <= 0x3096 or >= 0x30a1 and <= 0x30ff or >= 0x3400 and <= 0x9fff
+                or >= 0xac00 and <= 0xd7a3 or >= 0xf900 and <= 0xfaff or >= 0x1d400 and <= 0x1d7ff
+                or >= 0x1f600 and <= 0x1f64f or >= 0x20000 and <= 0x2fa1f))
+            .Select(r => r.Value).Distinct().ToArray();
+
+    private static EmbeddedFontPlan PlanEmbeddedFont(string family, string path, TextObject obj,
+        TrueTypeFontProgram program, string text)
+    {
+        bool unicode = EmbeddedEncoding(text, program).kind == TextEncodingKind.HexString;
+        var plan = new EmbeddedFontPlan(family, path, obj.ResourceName!) { UsesUnicodeFont = unicode };
+        if (!obj.NextShowUsesAdvance) return plan;
+        var widths = new Dictionary<int, double>();
+        foreach (var rune in text.EnumerateRunes().Distinct())
+            if (unicode && program.PdfCid(rune.Value) is ushort cid)
+                widths[cid] = SimpleFontEmbedder.PdfWidth(program, program.GetGlyphId(rune.Value));
+            else if (rune.IsBmp && WinAnsiEncoding.TryToByte((char)rune.Value, out var code))
+                widths[code] = SimpleFontEmbedder.PdfWidth(program, program.GetGlyphId(rune.Value));
+        return plan with { HorizontalWidths = widths };
     }
 
     private static void AddEscape(List<byte> bytes, char name)
@@ -1811,7 +1944,7 @@ public sealed class TextEngine : ITextEngine
     /// subset e acusa como ausente qualquer caractere fora do CMap (acionando o
     /// Nivel 3 em vez de gravar glifo trocado ou <c>.notdef</c>).
     /// </summary>
-    private static (byte[], IReadOnlyList<int>) EncodeIdentityH(string text, FontInfo? font)
+    private static (byte[], IReadOnlyList<int>) EncodeIdentityH(string text, FontInfo? font, TrueTypeFontProgram? program = null)
     {
         var bytes = new List<byte>(text.Length * 2);
         var missing = new List<int>();
@@ -1832,14 +1965,15 @@ public sealed class TextEngine : ITextEngine
                 continue;
             }
 
-            if (rune.Value > 0xFFFF)
+            ushort? assigned = program is null ? (rune.IsBmp ? (ushort)rune.Value : null) : program.PdfCid(rune.Value);
+            if (assigned is not ushort code)
             {
                 missing.Add(rune.Value);
                 continue;
             }
 
-            bytes.Add((byte)((rune.Value >> 8) & 0xFF));
-            bytes.Add((byte)(rune.Value & 0xFF));
+            bytes.Add((byte)(code >> 8));
+            bytes.Add((byte)code);
         }
 
         return (bytes.ToArray(), missing);

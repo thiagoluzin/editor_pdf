@@ -24,22 +24,25 @@ public sealed class TextRecognizer : IDisposable
     private readonly OrtModel _modelo;
     private readonly OcrEngineOptions _opcoes;
     private readonly string[] _chaves;
+    private readonly bool _arabic;
 
     public TextRecognizer(OcrModelSet models, OcrEngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(models);
         ArgumentNullException.ThrowIfNull(options);
         _opcoes = options;
-        _chaves = CtcDecoder.LoadKeys(models.RecognitionKeysPath);
-        if (_chaves.Length != OcrModelSet.ExpectedRecognitionClasses)
-        {
-            throw new InvalidDataException(
-                $"O dicionario \"{models.RecognitionKeysPath}\" produziu {_chaves.Length} chaves, " +
-                $"mas o modelo tem {OcrModelSet.ExpectedRecognitionClasses} classes. " +
-                "Dicionario e modelo nao casam: o texto sairia deslocado.");
-        }
-
+        _arabic = models.Profile?.Id == "arabic";
         _modelo = new OrtModel(models.RecognitionPath, options);
+        try
+        {
+            _chaves = models.Profile is null ? CtcDecoder.LoadKeys(models.RecognitionKeysPath) :
+                _modelo.CharacterDictionary is { } dictionary
+                    ? ["blank", .. dictionary.TrimEnd('\n', '\r').ReplaceLineEndings("\n").Split('\n'), " "]
+                    : throw new InvalidDataException("O modelo de reconhecimento não inclui seu alfabeto.");
+            if (_chaves.Length != _modelo.OutputClasses)
+                throw new InvalidDataException($"O dicionário contém {_chaves.Length} classes e o modelo requer {_modelo.OutputClasses}.");
+        }
+        catch { _modelo.Dispose(); throw; }
     }
 
     /// <summary>Quantas classes o modelo emite (igual ao tamanho do dicionario).</summary>
@@ -90,22 +93,22 @@ public sealed class TextRecognizer : IDisposable
                 maxRazao = Math.Max(maxRazao, recorte.Cols / (double)Math.Max(1, recorte.Rows));
             }
 
-            var larguraAlvo = (int)(_opcoes.RecognitionImageHeight * maxRazao);
-            var entrada = new float[quantos * 3 * _opcoes.RecognitionImageHeight * larguraAlvo];
+            var larguraDoLote = (int)(_opcoes.RecognitionImageHeight * maxRazao);
             for (var k = 0; k < quantos; k++)
             {
-                using var normalizado = Normalizar(crops[ordem[inicio + k]], larguraAlvo);
-                CopiarCanais(normalizado, entrada, k * 3 * _opcoes.RecognitionImageHeight * larguraAlvo, larguraAlvo);
-            }
-
-            var saida = _modelo.Predict(entrada, [quantos, 3, _opcoes.RecognitionImageHeight, larguraAlvo]);
-            var tempos = saida.Dimensions.Length == 3 ? saida.Dimensions[1] : larguraAlvo / 4;
-            var classes = saida.Dimensions[^1];
-
-            for (var k = 0; k < quantos; k++)
-            {
-                var fatia = new ReadOnlySpan<float>(saida.Data, k * tempos * classes, tempos * classes);
-                resultados[ordem[inicio + k]] = CtcDecoder.Decode(fatia, tempos, classes, _chaves);
+                var crop = crops[ordem[inicio + k]];
+                var altura = _opcoes.RecognitionImageHeight;
+                // Keep a line-height of right context for final punctuation. Long runs of
+                // empty padding from a different line need no inference on the CPU.
+                int inkWidth = (int)Math.Ceiling((double)crop.Cols * altura / crop.Rows);
+                int larguraAlvo = Math.Min(larguraDoLote, Math.Max(_opcoes.RecognitionImageWidth, inkWidth + altura));
+                var entrada = new float[3 * altura * larguraAlvo];
+                using var normalizado = Normalizar(crop, larguraAlvo);
+                CopiarCanais(normalizado, entrada, 0, larguraAlvo);
+                var saida = _modelo.Predict(entrada, [1, 3, _opcoes.RecognitionImageHeight, larguraAlvo]);
+                var tempos = saida.Dimensions.Length == 3 ? saida.Dimensions[1] : larguraAlvo / 4;
+                var (text, confidence) = CtcDecoder.Decode(saida.Data, tempos, saida.Dimensions[^1], _chaves);
+                resultados[ordem[inicio + k]] = (_arabic ? CtcDecoder.ArabicReadingOrder(text) : text, confidence);
             }
         }
 

@@ -4,7 +4,7 @@
         xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
         Title="Pré-processamento da página — PDF Studio Local"
         Width="780" Height="560"
-        MinWidth="560" MinHeight="420"
+        MinWidth="280" MinHeight="230"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource ShellBackgroundBrush}">
 
@@ -15,9 +15,10 @@
         da pagina (uma amarracao so — nao existe um segundo caminho).
     -->
     <DockPanel>
-        <TextBlock DockPanel.Dock="Bottom" Margin="8,4,8,8" TextWrapping="Wrap"
-                   Foreground="Gray"
-                   Text="Escolha um perfil, aplique para pre-visualizar e feche a janela: o perfil selecionado entra no OCR da pagina (Original = sem pre-processamento). Atencao: deskew e perspectiva endireitam a imagem e deslocam as caixas do OCR; se elas deixarem de bater com a imagem gravada, a pagina sera recusada em vez de sair com texto no lugar errado." />
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="6">
+            <Button x:Name="ApplyButton" Content="Usar perfil no OCR da página" IsEnabled="{Binding CanUsePreview}" IsDefault="True" Click="Accept" Padding="8,3" />
+            <Button Content="Cancelar" IsCancel="True" Margin="4,0,0,0" Padding="8,3" />
+        </WrapPanel>
         <viewing:ImagePreprocessPanel />
     </DockPanel>
 </Window>

@@ -1,0 +1,18 @@
+<Window x:Class="PDFStudio.App.ShortcutListWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Atalhos de teclado" WindowStartupLocation="CenterOwner"
+        Width="635" Height="495" MinWidth="300" MinHeight="240" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Label Content="_Pesquisar por comando ou tecla" Target="{Binding ElementName=Filter}"/>
+            <TextBox x:Name="Filter" TextChanged="FilterRows" Padding="5"/>
+        </StackPanel>
+        <Button DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0" IsCancel="True" Padding="12,4" Content="Fechar"/>
+        <ListView x:Name="Shortcuts" AutomationProperties.Name="Atalhos de teclado">
+            <ListView.View><GridView>
+                <GridViewColumn Header="Teclas" DisplayMemberBinding="{Binding Keys}"/>
+                <GridViewColumn Header="Comando" DisplayMemberBinding="{Binding Action}"/>
+                <GridViewColumn Header="Área" DisplayMemberBinding="{Binding Section}"/>
+            </GridView></ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

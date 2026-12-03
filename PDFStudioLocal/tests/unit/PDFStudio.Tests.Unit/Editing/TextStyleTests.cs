@@ -282,20 +282,15 @@ public sealed class TextStyleTests
     }
 
     [Fact]
-    public void FamiliaDiferente_SemGlifoNaFonteNova_Recusa()
+    public void FamiliaDiferente_GravaCirilicoComFonteUnicode()
     {
         var path = LocateOrSkip("Times New Roman");
-
-        // A cedilha existe em Times New Roman; o que nao existe e o glifo para
-        // um caractere fora do WinAnsi — o caminho de recusa por byte.
         var obj = MakeObject("Total", advancePt: 40);
-        var plan = new TextEngine().EditWithStyle(
-            obj, "Total \u0416\u0418",   // cirilico: fora do WinAnsi
-            new TextStyleRequest("Times New Roman", path, null, null),
-            obstacles: null);
-
-        Assert.False(plan.CanApply);
-        Assert.Contains("WinAnsiEncoding", plan.Warning);
+        var plan = new TextEngine().EditWithStyle(obj, "ЖИ",
+            new TextStyleRequest("Times New Roman", path, null, null), obstacles: null);
+        Assert.True(plan.CanApply, plan.Warning);
+        Assert.True(plan.EmbeddedFont!.UsesUnicodeFont);
+        Assert.Equal("04160418", Convert.ToHexString(plan.EncodedBytes));
     }
 
     [Fact]
@@ -336,14 +331,15 @@ public sealed class TextStyleTests
     }
 
     [Fact]
-    public void EscritaVertical_Recusa()
+    public void EscritaVerticalComWinAnsi_IdentificaCodificacaoIncompativel()
     {
         var obj = MakeObject("Total", advancePt: 40, writingMode: WritingMode.Vertical);
         var plan = new TextEngine().EditWithStyle(
             obj, "Total", new TextStyleRequest(FillColor: Red), obstacles: null);
 
         Assert.False(plan.CanApply);
-        Assert.Contains("horizontal", plan.Warning);
+        Assert.Contains("WinAnsiEncoding", plan.Warning);
+        Assert.Contains("Identity-V", plan.Warning);
     }
 
     [Fact]

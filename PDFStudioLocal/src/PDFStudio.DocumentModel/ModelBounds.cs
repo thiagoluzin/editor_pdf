@@ -23,6 +23,7 @@ namespace PDFStudio.DocumentModel;
 /// </remarks>
 public readonly record struct ModelBounds(double Left, double Bottom, double Width, double Height)
 {
+    public ModelBounds WithHeightFromTop(double height) => this with { Bottom = Top - height, Height = height };
     /// <summary>Retangulo degenerado (sem area).</summary>
     public static ModelBounds Empty => new(0, 0, 0, 0);
 
@@ -88,6 +89,15 @@ public readonly record struct ModelBounds(double Left, double Bottom, double Wid
     }
 
     public ModelBounds Offset(double dx, double dy) => new(Left + dx, Bottom + dy, Width, Height);
+
+    public ModelBounds VisibleCrop(ModelBounds? crop)
+    {
+        if (crop is not { IsEmpty: false } box) return this;
+        if (IsEmpty) return box;
+        double left = Math.Max(Left, box.Left), bottom = Math.Max(Bottom, box.Bottom);
+        double right = Math.Min(Right, box.Right), top = Math.Min(Top, box.Top);
+        return left < right && bottom < top ? FromEdges(left, bottom, right, top) : this;
+    }
 
     public ModelBounds Scale(double factor) => new(Left * factor, Bottom * factor, Width * factor, Height * factor);
 

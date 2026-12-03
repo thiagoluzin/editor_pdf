@@ -3,43 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
              Background="{DynamicResource ShellCanvasBrush}">
-
     <UserControl.Resources>
-        <!--
-            (S11) A caixa de edicao no lugar.
-
-            O DataContext aqui e o proprio InlineTextEdit, entao as propriedades
-            sao ligadas direto — sem caminho e sem conversao. A rotacao usa o
-            angulo ja negado: no WPF o Y cresce para baixo, entao o angulo do
-            PDF (sentido anti-horario com Y para cima) tem o sinal trocado.
-        -->
-        <DataTemplate DataType="{x:Type viewing:InlineTextEdit}">
-            <TextBox Width="{Binding Width}"
-                     Height="{Binding Height}"
-                     Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
-                     FontFamily="{Binding FontFamily}"
-                     FontSize="{Binding FontSizePx}"
-                     FontWeight="{Binding Weight}"
-                     FontStyle="{Binding Style}"
-                     Foreground="{Binding ForegroundBrush}"
-                     Background="White"
-                     BorderBrush="#2A6DB0"
-                     BorderThickness="1"
-                     Padding="0"
-                     AcceptsReturn="True"
-                     TextWrapping="Wrap"
-                     SnapsToDevicePixels="True"
-                     Loaded="OnInlineEditorLoaded"
-                     LostFocus="OnInlineEditorLostFocus"
-                     PreviewKeyDown="OnInlineEditorKeyDown">
-                <TextBox.RenderTransform>
-                    <RotateTransform Angle="{Binding WpfRotationAngle}"
-                                     CenterX="0"
-                                     CenterY="0" />
-                </TextBox.RenderTransform>
-            </TextBox>
-        </DataTemplate>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
     </UserControl.Resources>
+
 
     <!--
         Lista de paginas virtualizada.
@@ -53,12 +20,63 @@
         O ListBoxItem perde o template de selecao: aqui a pagina nao e "selecionada",
         ela e exibida.
     -->
+    <DockPanel>
+    <StackPanel DockPanel.Dock="Top" x:Name="AnnotationBar" Visibility="Collapsed" PreviewKeyDown="AnnotationBarKey" Background="{DynamicResource ShellBackgroundBrush}">
+      <WrapPanel>
+        <ComboBox x:Name="AnnotationTool" SelectedValuePath="Tag" AutomationProperties.Name="Ferramenta de anotação" Margin="4" MinWidth="112" SelectionChanged="ChooseAnnotationTool">
+            <ComboBoxItem Content="Selecionar" IsSelected="True"/><ComboBoxItem Content="Destacar" Tag="Highlight"/>
+            <ComboBoxItem Content="Sublinhar" Tag="Underline"/><ComboBoxItem Content="Tachar" Tag="StrikeOut"/>
+            <ComboBoxItem Content="Nota" Tag="StickyNote"/><ComboBoxItem Content="Caixa de texto" Tag="FreeText"/>
+            <ComboBoxItem Content="Retângulo" Tag="Rectangle"/><ComboBoxItem Content="Desenho livre" Tag="FreehandInk"/>
+            <ComboBoxItem Content="Carimbo" Tag="Stamp"/>
+        </ComboBox>
+        <Button x:Name="StyleButton" Content="Aparência…" Click="OpenCommentStyle" IsEnabled="False" Margin="4" Padding="8,2"/>
+        <Popup x:Name="CommentStylePopup" PlacementTarget="{Binding ElementName=StyleButton}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+            <Border Padding="10" BorderThickness="1" BorderBrush="{DynamicResource ShellBorderBrush}"
+                    Background="{DynamicResource ShellSurfaceBrush}" PreviewKeyDown="CommentStyleKey">
+                <StackPanel>
+                    <viewing:TextColorPalette x:Name="StyleColors" HorizontalAlignment="Left" SwatchSelected="CommentSwatchSelected"/>
+                    <WrapPanel VerticalAlignment="Center">
+                        <Label Target="{Binding ElementName=StyleHex}" Content="Cor RGB"/>
+                        <TextBox x:Name="StyleHex" Width="86" VerticalContentAlignment="Center" MaxLength="7"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,4">
+                        <Label Target="{Binding ElementName=StyleOpacity}" Content="Opacidade (%)"/>
+                        <TextBox x:Name="StyleOpacity" Width="55" VerticalContentAlignment="Center"/>
+                    </WrapPanel>
+                    <WrapPanel x:Name="StyleSizeRow">
+                        <Label x:Name="StyleSizeLabel" Target="{Binding ElementName=StyleSize}"/>
+                        <TextBox x:Name="StyleSize" Width="60" VerticalContentAlignment="Center"/>
+                    </WrapPanel>
+                    <WrapPanel x:Name="StyleFillRow" Visibility="Collapsed">
+                        <Label Target="{Binding ElementName=StyleFill}" Content="Preenchimento"/>
+                        <TextBox x:Name="StyleFill" Width="86" ToolTip="#RRGGBB ou Sem cor"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="StyleError" TextWrapping="Wrap" MaxWidth="280" AutomationProperties.LiveSetting="Polite"/>
+                    <WrapPanel Margin="0,6,0,0">
+                        <Button x:Name="ApplyStyleButton" Content="Aplicar" Click="ApplyCommentStyle" Margin="0,0,4,0" Padding="6,3"/>
+                        <Button x:Name="RememberStyleButton" Content="Usar como padrão" Click="ApplyCommentStyle" Padding="6,3"/>
+                    </WrapPanel>
+                    <Button x:Name="ResetStyleButton" Content="Restaurar padrão original" Click="RestoreCommentStyle" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="6,3"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+        <CheckBox Content="Manter ferramenta" Margin="6,4" VerticalAlignment="Center"
+                  IsChecked="{Binding KeepCommentTool, RelativeSource={RelativeSource AncestorType={x:Type viewing:PdfViewerControl}}, Mode=TwoWay}"
+                  ToolTip="Continuar com a ferramenta após cada anotação"/>
+        <Button Content="Concluir" Margin="4" Padding="8,2" Click="CloseAnnotationBar"/>
+      </WrapPanel>
+      <TextBox x:Name="AnnotationText" Visibility="Collapsed" Margin="4,0,4,4" Padding="6,4"
+               VerticalScrollBarVisibility="Auto" FontSize="15" AutomationProperties.Name="Texto da anotação"/>
+    </StackPanel>
+    <Grid ClipToBounds="True">
     <ListBox x:Name="PageList"
-             ItemsSource="{Binding Pages}"
+             AutomationProperties.Name="Páginas do documento"
+             AutomationProperties.HelpText="Ctrl+Shift+Y abre a leitura de texto e voz. Com o cursor de seleção ativado em Exibir, use as setas para percorrer o texto e Shift com as setas para selecionar. No modo Editar PDF, Tab seleciona um trecho, Enter edita e as setas movem. F6 sai da página."
              VirtualizingPanel.IsVirtualizing="True"
              VirtualizingPanel.VirtualizationMode="Recycling"
              VirtualizingPanel.ScrollUnit="Pixel"
-             ScrollViewer.CanContentScroll="True"
              ScrollViewer.HorizontalScrollBarVisibility="Auto"
              ScrollViewer.VerticalScrollBarVisibility="Auto"
              ScrollViewer.ScrollChanged="OnScrollChanged"
@@ -67,14 +85,38 @@
              Background="Transparent"
              BorderThickness="0"
              Focusable="True"
-             FocusVisualStyle="{x:Null}"
              PreviewMouseWheel="OnPreviewMouseWheel"
              PreviewMouseLeftButtonDown="OnPreviewMouseLeftButtonDown"
+             PreviewMouseRightButtonUp="OnPageCommentMenu"
              PreviewMouseMove="OnPreviewMouseMove"
              PreviewMouseLeftButtonUp="OnPreviewMouseLeftButtonUp"
              PreviewKeyDown="OnPreviewKeyDown">
+        <ListBox.Style>
+            <Style TargetType="ListBox">
+                <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+                <Setter Property="ItemsSource" Value="{Binding DisplayedPages}"/>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding UseHandTool}" Value="True">
+                        <Setter Property="Cursor" Value="Hand"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding DisplayMode}" Value="FacingContinuous">
+                        <Setter Property="ItemsSource" Value="{Binding DisplayedSpreads}"/>
+                        <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate>
+                            <viewing:PageSpreadPanel DocumentLayout="{Binding Layout}"/>
+                        </ItemsPanelTemplate></Setter.Value></Setter>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding DisplayMode}" Value="Facing">
+                        <Setter Property="ScrollViewer.CanContentScroll" Value="False"/>
+                        <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"/>
+                        </ItemsPanelTemplate></Setter.Value></Setter>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ListBox.Style>
         <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
+                <Setter Property="AutomationProperties.Name" Value="{Binding PageNumber, StringFormat='Página {0}'}"/>
                 <Setter Property="Focusable" Value="False" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                 <!--
@@ -95,7 +137,7 @@
             </Style>
         </ListBox.ItemContainerStyle>
 
-        <ListBox.ItemTemplate>
+        <ListBox.Resources>
             <DataTemplate DataType="{x:Type viewing:PdfPageViewModel}">
                 <!-- A margem inferior tem que ser a mesma do PageLayout.DefaultPageMargin,
                      senao os offsets calculados divergem do que a tela mostra. -->
@@ -104,10 +146,11 @@
                         HorizontalAlignment="Center"
                         VerticalAlignment="Top"
                         Background="White"
-                        BorderBrush="#404040"
-                        BorderThickness="1"
                         SnapsToDevicePixels="True">
                     <Grid>
+                    <viewing:PageEdgeShadow Margin="0,0,-2,-3" IsHitTestVisible="False" Visibility="{Binding DataContext.ShowPageGaps, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    <Grid>
+                        <Grid.LayoutTransform><RotateTransform Angle="{Binding ViewRotation}"/></Grid.LayoutTransform>
                         <!--
                             O bitmap da pagina. O ponto do mouse e medido nele:
                             o Image tem exatamente Width x Height (o tamanho da
@@ -120,11 +163,34 @@
                                Height="{Binding Height}"
                                Stretch="Fill"
                                RenderOptions.BitmapScalingMode="HighQuality"
-                               Cursor="IBeam"
                                ToolTipService.InitialShowDelay="400"
                                ToolTipService.ShowDuration="20000"
                                ToolTip="{Binding DataContext.HoverTooltip,
-                                                 RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                                                 RelativeSource={RelativeSource AncestorType=ListBox}}">
+                            <Image.Style>
+                                <Style TargetType="Image">
+                                    <Setter Property="Cursor" Value="IBeam"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DataContext.UseHandTool, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                            <Setter Property="Cursor" Value="Hand"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Image.Style>
+                        </Image>
+                        <viewing:PdfDetailLayer Width="{Binding Width}" Height="{Binding Height}" IsHitTestVisible="False"
+                                                ClipToBounds="True" />
+                        <viewing:PrintBoxOverlay Width="{Binding Width}" Height="{Binding Height}"
+                            Viewer="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            Revision="{Binding DataContext.SourceSha256, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            Visibility="{Binding DataContext.ShowPrintBoxes, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        <viewing:PageMeasurementLayer IsHitTestVisible="False" ClipToBounds="True"
+                            GridSettings="{Binding DataContext.GridSettings, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            Guides="{Binding DataContext.Guides, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            ShowGuides="{Binding DataContext.ShowGuides, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            Scale="{Binding DataContext.Zoom, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            GridVisible="{Binding DataContext.ShowGrid, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            RulersVisible="{Binding DataContext.ShowRulers, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
 
                         <!--
                             (S06) Selecao e ocorrencias de busca, desenhadas
@@ -148,17 +214,47 @@
                             </ItemsControl.ItemContainerStyle>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type viewing:HighlightBox}">
+                                    <Grid>
                                     <Rectangle Width="{Binding Width}"
                                                Height="{Binding Height}"
                                                Fill="{Binding Fill}"
+                                               Stroke="{Binding Stroke}" StrokeThickness="2"
                                                Opacity="{Binding Opacity}"
                                                RadiusX="1"
                                                RadiusY="1"
                                                SnapsToDevicePixels="True" />
+                                    <Border x:Name="RequiredOutline" BorderBrush="#B42335" BorderThickness="1" Margin="2"
+                                            Visibility="Collapsed" SnapsToDevicePixels="True" />
+                                    <TextBlock x:Name="NumberBadge" Text="{Binding TabNumber}" VerticalAlignment="Top"
+                                               HorizontalAlignment="Left" Padding="3,0" FontSize="12" FontWeight="Bold"
+                                               Background="#17488D" Foreground="White" />
+                                    <TextBlock x:Name="RequiredBadge" Text="*" VerticalAlignment="Top" HorizontalAlignment="Right"
+                                               Background="#922637" Foreground="White" FontWeight="Bold" FontSize="12" Padding="2,0"
+                                               Visibility="Collapsed" AutomationProperties.Name="Campo obrigatório" />
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsRequiredField}" Value="True">
+                                            <Setter TargetName="RequiredBadge" Property="Visibility" Value="Visible"/>
+                                            <Setter TargetName="RequiredOutline" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TabNumber}" Value="{x:Null}">
+                                            <Setter TargetName="NumberBadge" Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <ContentPresenter Content="{Binding KeyboardCaret}" IsHitTestVisible="False">
+                            <ContentPresenter.Resources>
+                                <DataTemplate DataType="{x:Type viewing:PageTextCursor}">
+                                    <Canvas>
+                                        <Line X1="{Binding X1}" Y1="{Binding Y1}" X2="{Binding X2}" Y2="{Binding Y2}" Stroke="White" StrokeThickness="4"/>
+                                        <Line X1="{Binding X1}" Y1="{Binding Y1}" X2="{Binding X2}" Y2="{Binding Y2}" Stroke="Black" StrokeThickness="2"/>
+                                    </Canvas>
+                                </DataTemplate>
+                            </ContentPresenter.Resources>
+                        </ContentPresenter>
                         <!--
                             (S09) Quadrilateros dos objetos de texto, no modo
                             "Editar PDF".
@@ -229,20 +325,7 @@
                                 </Rectangle.Style>
                             </Rectangle>
 
-                            <ContentControl Content="{Binding InlineEdit}"
-                                            Canvas.Left="{Binding InlineEdit.X}"
-                                            Canvas.Top="{Binding InlineEdit.Y}">
-                                <ContentControl.Style>
-                                    <Style TargetType="ContentControl">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding InlineEdit}" Value="{x:Null}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ContentControl.Style>
-                            </ContentControl>
+
                         </Canvas>
 
                         <!--
@@ -309,6 +392,14 @@
                             entao o teste de unidade passa e so a captura mostra.
                             Por isso o posicionamento vai no `ItemContainerStyle`.
                         -->
+                        <Canvas IsHitTestVisible="False" ClipToBounds="True">
+                            <Path Data="{Binding ErasingStrokes}" Stroke="#CCEB4239" StrokeThickness="4"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            <Image Source="{Binding CommentGestureArt}" Width="{Binding Width}" Height="{Binding Height}" Stretch="Fill"/>
+                            <Image x:Name="TextTransferImage" DataContext="{Binding TransferPreview}"
+                                   Source="{Binding Artwork}" Width="{Binding Artwork.Width}" Height="{Binding Artwork.Height}"
+                                   RenderTransform="{Binding Placement}" Opacity="0.85" Stretch="Fill"/>
+                        </Canvas>
                         <ItemsControl ItemsSource="{Binding ImageHandles}"
                                       IsHitTestVisible="False">
                             <ItemsControl.ItemsPanel>
@@ -333,9 +424,150 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <ItemsControl x:Name="CommentPopupLayer" ItemsSource="{Binding CommentPopups}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type viewing:CommentPopupOverlay}">
+                                    <Canvas>
+                                        <Line X1="{Binding LineX1}" Y1="{Binding LineY1}"
+                                              X2="{Binding LineX2}" Y2="{Binding LineY2}"
+                                              Stroke="{Binding AccentBrush}"
+                                              StrokeThickness="1.5"
+                                              StrokeDashArray="4 2"
+                                              IsHitTestVisible="False"
+                                              Visibility="{Binding ShowConnector, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <Border Canvas.Left="{Binding PopupX}"
+                                                Canvas.Top="{Binding PopupY}"
+                                                Width="{Binding PopupWidth}"
+                                                MinHeight="{Binding PopupHeight}"
+                                                Background="{DynamicResource ShellSurfaceBrush}"
+                                                BorderBrush="{Binding AccentBrush}"
+                                                BorderThickness="1.5"
+                                                CornerRadius="4"
+                                                SnapsToDevicePixels="True">
+                                            <Border.Effect>
+                                                <DropShadowEffect BlurRadius="8" ShadowDepth="2" Opacity="0.22" />
+                                            </Border.Effect>
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Top" Background="{Binding HeaderBackground}" Padding="6,3">
+                                                    <DockPanel>
+                                                        <Button DockPanel.Dock="Right" Content="✕" Click="CloseCommentPopupClick"
+                                                                Padding="4,0" Background="Transparent" BorderThickness="0"
+                                                                Foreground="{DynamicResource ShellForegroundBrush}"
+                                                                ToolTip="Fechar janela do comentário"
+                                                                AutomationProperties.Name="Fechar janela do comentário" />
+                                                        <Grid>
+                                                            <TextBlock Text="{Binding HeaderText}" FontWeight="SemiBold" FontSize="11"
+                                                                       Foreground="{DynamicResource ShellForegroundBrush}"
+                                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                                       IsHitTestVisible="False" />
+                                                            <Thumb Cursor="SizeAll"
+                                                                   DragStarted="StartCommentPopupDrag"
+                                                                   DragDelta="DragCommentPopupDelta"
+                                                                   DragCompleted="FinishCommentPopupDrag"
+                                                                   ToolTip="Arraste para mover a janela do comentário"
+                                                                   AutomationProperties.Name="Mover janela do comentário">
+                                                                <Thumb.Template>
+                                                                    <ControlTemplate TargetType="Thumb">
+                                                                        <Border Background="Transparent" />
+                                                                    </ControlTemplate>
+                                                                </Thumb.Template>
+                                                            </Thumb>
+                                                        </Grid>
+                                                    </DockPanel>
+                                                </Border>
+                                                <TextBlock Text="{Binding BodyText}" TextWrapping="Wrap" Margin="6,4"
+                                                           FontSize="11.5" Foreground="{DynamicResource ShellForegroundBrush}" />
+                                            </DockPanel>
+                                        </Border>
+                                    </Canvas>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Canvas>
+                            <ContentPresenter Content="{Binding TextBoxFrame}" Canvas.Left="{Binding TextBoxFrame.X}" Canvas.Top="{Binding TextBoxFrame.Y}">
+                                <ContentPresenter.Resources>
+                                    <DataTemplate DataType="{x:Type viewing:InsertBox}">
+                                        <Grid Width="{Binding Width}" Height="{Binding Height}">
+                                            <Grid.LayoutTransform><RotateTransform Angle="{Binding Angle}"/></Grid.LayoutTransform>
+                                            <Rectangle Stroke="{DynamicResource ShellSecondaryTextBrush}" StrokeDashArray="3,3" IsHitTestVisible="False"/>
+                                            <Thumb x:Name="TextWidthGrip" Width="12" Height="18" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                   Background="White" BorderBrush="#215DAE" BorderThickness="2" Focusable="False"
+                                                   ToolTip="Arraste para mudar a largura e redistribuir o texto" AutomationProperties.Name="Ajustar largura da caixa de texto"
+                                                   QueryCursor="TextWidthGripCursor" DragStarted="StartTextBoxResize"
+                                                   DragDelta="DragTextBoxWidth" DragCompleted="FinishTextBoxResize"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </Canvas>
+                        <Border BorderBrush="#404040" BorderThickness="1" IsHitTestVisible="False"
+                                Visibility="{Binding DataContext.ShowPageGaps, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    </Grid>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="280"
+                                Background="{DynamicResource ShellSurfaceBrush}"
+                                Visibility="{Binding RenderFailed, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Margin="10,7" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                   Text="{Binding PageNumber, StringFormat='Não foi possível exibir a página {0}.'}"/>
+                        <Button Content="Tentar novamente" Click="RetryFailedPage" Margin="10,0,10,7"/>
+                    </StackPanel>
                     </Grid>
                 </Border>
             </DataTemplate>
-        </ListBox.ItemTemplate>
+            <DataTemplate DataType="{x:Type viewing:PdfPageSpread}">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                    <Border Width="{Binding ActualWidth, ElementName=RightPage}">
+                        <Border.Style><Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers><DataTrigger Binding="{Binding Left}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                        </Style></Border.Style>
+                    </Border>
+                    <ContentPresenter x:Name="LeftPage" Content="{Binding Left}" VerticalAlignment="Top"/>
+                    <ContentPresenter x:Name="RightPage" Content="{Binding Right}" VerticalAlignment="Top"/>
+                    <Border Width="{Binding ActualWidth, ElementName=LeftPage}" Visibility="{Binding PadRight, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                </StackPanel>
+            </DataTemplate>
+        </ListBox.Resources>
     </ListBox>
+        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" Padding="8,3" CornerRadius="3"
+                Background="{DynamicResource ShellSurfaceBrush}" BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1"
+                IsHitTestVisible="False" Visibility="{Binding IsAutoScrolling, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock x:Name="ReadingScrollLabel" TextWrapping="Wrap"/>
+        </Border>
+        <Border Name="TransferHint" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top"
+                IsHitTestVisible="False" Background="{DynamicResource ShellSurfaceBrush}" BorderBrush="{DynamicResource ShellBorderBrush}"
+                BorderThickness="1" CornerRadius="4" Margin="8" Padding="9,4">
+            <TextBlock Name="TransferMessage" AutomationProperties.LiveSetting="Polite"/>
+        </Border>
+        <Border Name="InkEraserHint" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top"
+                IsHitTestVisible="False" Background="{DynamicResource ShellSurfaceBrush}" Padding="8,4" Margin="8">
+            <TextBlock Text="Borracha · Passe sobre os traços e solte para apagar. Esc para sair." TextWrapping="Wrap"/>
+        </Border>
+    <Grid IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="5"
+          Visibility="{Binding ShowPointerCoordinates, Converter={StaticResource BooleanToVisibilityConverter}}">
+        <Border x:Name="CoordinateBadge" Background="#E32A2A2A" CornerRadius="3" Padding="6,3" Visibility="Collapsed">
+            <TextBlock x:Name="CoordinateText" Foreground="White"/>
+        </Border>
+    </Grid>
+    <Canvas x:Name="DraftLayer">
+        <Border x:Name="DraftHost" Visibility="Collapsed" CornerRadius="4" BorderThickness="1"
+                BorderBrush="{DynamicResource ShellAccentBrush}" Background="{DynamicResource ShellSurfaceBrush}">
+            <Border.Effect><DropShadowEffect BlurRadius="9" ShadowDepth="2" Opacity="0.22"/></Border.Effect>
+        </Border>
+    </Canvas>
+    <Canvas IsHitTestVisible="False" ClipToBounds="True">
+        <Rectangle x:Name="AreaZoomOutline" Visibility="Collapsed" StrokeThickness="2" Stroke="{DynamicResource ShellAccentBrush}" Fill="#2268A3ED" StrokeDashArray="4,2"/>
+        <Border x:Name="LoupeFrame" Visibility="Collapsed" BorderThickness="2" BorderBrush="{DynamicResource ShellAccentBrush}"
+                Background="White" Width="164" Height="164" ClipToBounds="True" AutomationProperties.Name="Ampliação de três vezes">
+            <Image x:Name="LoupeImage" Stretch="Uniform">
+                <Image.LayoutTransform><RotateTransform Angle="{Binding ViewRotation}"/></Image.LayoutTransform>
+            </Image>
+        </Border>
+    </Canvas>
+    </Grid>
+    </DockPanel>
 </UserControl>

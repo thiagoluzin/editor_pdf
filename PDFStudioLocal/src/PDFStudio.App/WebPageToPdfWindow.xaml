@@ -1,0 +1,32 @@
+<Window x:Class="PDFStudio.App.WebPageToPdfWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Página da web para PDF"
+        Width="560" Height="320" MinWidth="480" MinHeight="280"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" MinWidth="88" Padding="12,5" Click="CloseClick"/>
+            <Button x:Name="ConvertButton" DockPanel.Dock="Right" Content="Gerar PDF…" Padding="12,5" Margin="0,0,8,0" Click="ConvertClick"/>
+        </DockPanel>
+
+        <StackPanel>
+            <TextBlock Text="Endereço URL (http/https/file) ou arquivo HTML local" Margin="0,0,0,4"/>
+            <DockPanel Margin="0,0,0,10">
+                <Button x:Name="BrowseHtmlButton" DockPanel.Dock="Right" Content="Arquivo HTML…" Padding="8,3" Margin="6,0,0,0" Click="BrowseHtmlClick"/>
+                <TextBox x:Name="UrlBox" Padding="5,4"/>
+            </DockPanel>
+
+            <StackPanel x:Name="InsertPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                <TextBlock Text="Inserir páginas na posição (1 = antes da primeira página)" Margin="0,0,0,3"/>
+                <TextBox x:Name="InsertPageBox" Text="1" HorizontalAlignment="Left" MinWidth="72" Padding="5,3"/>
+            </StackPanel>
+
+            <CheckBox x:Name="IncludeHeaderFooterCheck" Content="Incluir título e endereço no cabeçalho/rodapé das páginas" IsChecked="True" Margin="0,0,0,12"/>
+
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="SemiBold"/>
+        </StackPanel>
+    </DockPanel>
+</Window>

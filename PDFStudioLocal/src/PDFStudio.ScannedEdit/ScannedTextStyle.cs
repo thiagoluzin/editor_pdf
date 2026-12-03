@@ -6,9 +6,8 @@ namespace PDFStudio.ScannedEdit;
 /// Estilo estimado do texto original (S20), no vocabulário da S19.
 /// </summary>
 /// <param name="Family">
-/// Grupo, nunca nome de fonte: <c>"serif"</c>, <c>"sans-serif"</c> ou
-/// <c>"monospace"</c>. É o que dá para inferir de uma imagem — dizer "Arial"
-/// seria chute.
+/// O OCR estima o grupo da fonte pela imagem. Quando o usuário escolhe uma
+/// fonte instalada ao editar a linha, as próximas edições usam essa família.
 /// </param>
 /// <param name="Bold">Traço grosso para a altura da caixa.</param>
 /// <param name="FontSizePx">Corpo em pixels do bitmap.</param>
@@ -44,6 +43,7 @@ public sealed record ScannedTextStyle(
         ArgumentNullException.ThrowIfNull(text);
 
         var estimativa = text.FontEstimate ?? string.Empty;
+        var name = estimativa.EndsWith(" bold", StringComparison.OrdinalIgnoreCase) ? estimativa[..^5] : estimativa;
         var familia = estimativa.Contains("monospace", StringComparison.OrdinalIgnoreCase)
             ? "monospace"
             : estimativa.Contains("serif", StringComparison.OrdinalIgnoreCase)
@@ -52,7 +52,7 @@ public sealed record ScannedTextStyle(
                 : "sans-serif";
 
         return new ScannedTextStyle(
-            familia,
+            name is not ("" or "sans-serif" or "serif" or "monospace") && PDFStudio.Core.Editing.TextEngine.IsFamilyInstalled(name) ? name : familia,
             estimativa.Contains("bold", StringComparison.OrdinalIgnoreCase),
             Math.Max(MinimumFontSize, text.FontSizeEstimate),
             text.Color,

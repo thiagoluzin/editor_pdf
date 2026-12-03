@@ -25,6 +25,165 @@ public sealed class IncrementalPatchWriterTests
 {
     private static readonly Encoding Latin1 = Encoding.Latin1;
 
+    [Fact]
+    public void ResourceLookupIgnoresValuesAndReadsEscapedNames()
+    {
+        const string dict = "<< /Type /XObject /Labels [/Pic (a)] /Custom << /Pic 19 0 R >> /P#69c\f8 2 R >>";
+        int keyEnd = PdfDictionaryText.FindTopLevelKey(dict, "Pic");
+        Assert.Equal((8, 2), PdfDictionaryText.ReadReference(dict, keyEnd));
+        Assert.Equal(-1, PdfDictionaryText.FindTopLevelKey(dict, "XObject"));
+        Assert.Equal("<< /Type /XObject /Labels [/Pic (a)] /Custom << /Pic 19 0 R >>  >>", PdfDictionaryText.RemoveEntry(dict, "Pic"));
+    }
+
+    [Fact]
+    public void BulkTextReplacementsInOneStreamPreserveEveryUntouchedRun()
+    {
+        const int count = 1800;
+        var content = new StringBuilder("BT /F1 10 Tf\n");
+        var expected = new StringBuilder();
+        var changes = new List<TextEditPlan>();
+        for (int index = 0; index < count; index++)
+        {
+            content.Append("1 0 0 1 40 60 Tm ");
+            var start = content.Length;
+            content.Append("(a) Tj\n");
+            var value = index % 2 == 0 ? "ab" : "c";
+            changes.Add(MakeLiteralPlan("p0/c0", start, content.Length, value));
+            content.Append("(x) Tj\n");
+            expected.Append(value).Append('x');
+        }
+        content.Append("ET");
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-textos-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, "pagina.pdf");
+            File.WriteAllBytes(file, BuildMinimalPdf(content.ToString()));
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            new IncrementalPatchWriter().Apply(file, file, changes);
+            var delta = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            Assert.True(delta < 64L * 1024 * 1024, $"Foram alocados {delta} bytes para um stream de {content.Length} bytes.");
+            using var pdf = PdfDocument.Open(file);
+            Assert.Equal(expected.ToString(), pdf.GetPage(1).Text);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void SharedContentStreamsKeepEachEditedOccurrenceIndependent(bool editBothPages)
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-conteudo-compartilhado-");
+        try
+        {
+            const string content = "BT /F1 12 Tf 32 70 Td (Origem) Tj ET";
+            var source = Support.SyntheticPdf.Write([
+                (1, Latin1.GetBytes("<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, Latin1.GetBytes("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 120] /Resources << /Font << /F1 6 0 R >> >> >>")),
+                (3, Latin1.GetBytes("<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>")),
+                (4, Latin1.GetBytes("<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>")),
+                (5, Latin1.GetBytes($"<< /Length {content.Length} >>\nstream\n{content}\nendstream")),
+                (6, Latin1.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")),
+                (7, Latin1.GetBytes("% Conteúdos da página\n[5 0 R % ] 99 0 R\n5 0 R]"))]);
+            var path = Path.Combine(folder.FullName, "duas-paginas.pdf");
+            File.WriteAllBytes(path, source);
+            TextEditPlan Edit(string id, string text) => MakeLiteralPlan(id, content.IndexOf('('),
+                content.IndexOf("Tj", StringComparison.Ordinal) + 2, text);
+            var plans = new List<TextEditPlan> { Edit("p1/c1", "Segundo") };
+            if (editBothPages) plans.Add(Edit("p0/c0", "Primeiro"));
+            new IncrementalPatchWriter().Apply(path, path, plans);
+            var result = File.ReadAllBytes(path);
+            Assert.True(result.AsSpan(0, source.Length).SequenceEqual(source));
+            using var doc = PdfDocument.Open(result);
+            Assert.Equal(editBothPages ? "Primeiro" : "Origem", doc.GetPage(1).Text);
+            Assert.Equal("OrigemSegundo", doc.GetPage(2).Text);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void MarkersInsideAnAttachmentDoNotPreventEditingTheOuterDocument()
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-anexo-");
+        try
+        {
+            string original = Path.Combine(folder.FullName, "original.pdf");
+            string output = Path.Combine(folder.FullName, "editado.pdf");
+            const string embedded = "%PDF-1.7 /Encrypt /Type /XRef /ByteRange /Linearized /Type /ObjStm";
+            Support.SyntheticPdf.WriteWithAttachment(original, embedded.Length);
+            byte[] input = File.ReadAllBytes(original);
+            int start = Array.IndexOf(input, (byte)0);
+            Assert.True(start > 0);
+            Latin1.GetBytes(embedded).CopyTo(input, start);
+            File.WriteAllBytes(original, input);
+            Assert.True(SuporteDeGravacao.AvaliarArquivo(original).PodeGravar);
+            const string content = "BT /F1 12 Tf 40 70 Td (Contrato) Tj ET";
+            var plan = MakeLiteralPlan("p0/c0", content.IndexOf('('), content.IndexOf("Tj", StringComparison.Ordinal) + 2, "Contato");
+            new IncrementalPatchWriter().Apply(original, output, [plan]);
+            Assert.Contains("Contato", ExtractText(output));
+            Assert.Equal(input, File.ReadAllBytes(output)[..input.Length]);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void SavingAnEditedPageKeepsObjectsFreedByAnEarlierRevisionFree()
+    {
+        var dir = Directory.CreateTempSubdirectory("pdfstudio-xref-");
+        try
+        {
+            const string content = "BT /F1 12 Tf (Hello) Tj ET";
+            string source = Path.Combine(dir.FullName, "origem.pdf");
+            string output = Path.Combine(dir.FullName, "salvo.pdf");
+            var document = new StringBuilder(Latin1.GetString(BuildMinimalPdf(content)));
+            long previous = long.Parse(document.ToString().Split("startxref")[1].Trim().Split('\n')[0].Trim());
+            int objectAt = document.Length;
+            document.Append("6 0 obj\n(estado anterior)\nendobj\n");
+            int xref = document.Length;
+            document.Append($"xref\n6 1\n{objectAt:D10} 00000 n \ntrailer\n<< /Size 7 /Root 1 0 R /Prev {previous} >>\nstartxref\n{xref}\n%%EOF\n");
+            int free = document.Length;
+            document.Append($"xref\n6 1\n0000000000 00001 f \ntrailer\n<< /Size 7 /Root 1 0 R % /Prev 0\r/Prev {xref} >>\nstartxref\n{free}\n%%EOF\n");
+            File.WriteAllBytes(source, Latin1.GetBytes(document.ToString()));
+            var plan = MakeLiteralPlan("p0/c0", content.IndexOf('('), content.IndexOf("Tj", StringComparison.Ordinal) + 2, "Novo");
+            new IncrementalPatchWriter().Apply(source, output, [plan]);
+            Assert.Contains("Novo", ExtractText(output));
+            string result = File.ReadAllText(output, Latin1);
+            var lastTable = result[(result.LastIndexOf("\nxref\n", StringComparison.Ordinal) + 1)..].Split('\n');
+            Assert.Equal("0 7", lastTable[1]);
+            Assert.EndsWith(" f", lastTable[8].TrimEnd());
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void NestedHexStringsAndLineCommentsPreserveTheWholeObjectDictionary()
+    {
+        const string dictionary = "<< /Metadata << /ID <FEFF0041>>> % >> /Contents 99 0 R\r/Contents [5 0 R % ]\r 6 0 R] >>";
+        Assert.Equal(dictionary, PdfDictionaryText.ReadBalancedDictionary(dictionary + "\nendobj", 0));
+        int contents = PdfDictionaryText.FindTopLevelKey(dictionary, "Contents");
+        int value = PdfDictionaryText.SkipWhitespace(dictionary, contents);
+        Assert.Equal("[5 0 R % ]\r 6 0 R]", dictionary[value..PdfDictionaryText.SkipValue(dictionary, value)]);
+    }
+
+    [Fact]
+    public void SavingKeepsAnUnrelatedFileWithTheSameNameAndTmpExtension()
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-publicar-");
+        try
+        {
+            string pdf = Path.Combine(folder.FullName, "contrato.pdf");
+            string other = pdf + ".tmp";
+            const string content = "BT /F1 12 Tf (Hello) Tj ET";
+            File.WriteAllBytes(pdf, BuildMinimalPdf(content));
+            File.WriteAllText(other, "rascunho independente");
+            var plan = MakeLiteralPlan("p0/c0", content.IndexOf('('), content.IndexOf("Tj", StringComparison.Ordinal) + 2, "Novo");
+            new IncrementalPatchWriter().Apply(pdf, pdf, [plan]);
+            Assert.Contains("Novo", ExtractText(pdf));
+            Assert.Equal("rascunho independente", File.ReadAllText(other));
+            Assert.Equal(2, folder.GetFiles().Length);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     // ----------------------------------------------------------- sintetico --
 
     private static byte[] BuildMinimalPdf(string contentData, string? extraCatalog = null)
@@ -217,7 +376,7 @@ public sealed class IncrementalPatchWriterTests
 
     [Theory]
     [InlineData("/Encrypt 6 0 R", "criptografado")]
-    [InlineData("/Type /Sig", "assinado")]
+    [InlineData("/Perms << /DocMDP << /Type /Sig /ByteRange [0 1 2 3] /Contents <00> >> >>", "assinado")]
     [InlineData("/Linearized", "lineariz")]
     [InlineData("/Type /ObjStm", "ObjStm")]
     [InlineData("/Type /XRef", "xref stream")]

@@ -1,0 +1,119 @@
+<Window x:Class="PDFStudio.App.PrepressAndStandardsExtrasWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ferramentas avançadas de conformidade, pré-impressão e organização"
+        Width="760" Height="560" MinWidth="640" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" MinWidth="88" Padding="12,5" Click="CloseClick"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+        </DockPanel>
+
+        <TabControl x:Name="SectionTabs">
+            <TabItem Header="NF-e / Factur-X e Auditoria">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10">
+                        <TextBlock Text="Incorporar fatura eletrônica XML (Factur-X / ZUGFeRD) em PDF/A-3b" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <TextBlock Text="Arquivo XML da fatura" Margin="0,0,0,3"/>
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Selecionar XML…" Padding="8,3" Margin="6,0,0,0" Click="BrowseXmlClick"/>
+                            <TextBox x:Name="EInvoiceXmlBox" Padding="5,3"/>
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <TextBlock Text="Nível Factur-X:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="EInvoiceLevelChoice" SelectedValuePath="Tag" MinWidth="140">
+                                <ComboBoxItem Tag="MINIMUM" Content="MINIMUM"/>
+                                <ComboBoxItem Tag="BASIC WL" Content="BASIC WL"/>
+                                <ComboBoxItem Tag="BASIC" Content="BASIC"/>
+                                <ComboBoxItem Tag="EN 16931" Content="EN 16931"/>
+                                <ComboBoxItem Tag="EXTENDED" Content="EXTENDED"/>
+                            </ComboBox>
+                            <Button x:Name="ExportEInvoiceButton" Content="Exportar PDF/A-3 com XML…" Padding="10,4" Margin="12,0,0,0" Click="ExportEInvoiceClick"/>
+                        </StackPanel>
+
+                        <Separator Margin="0,8,0,12"/>
+
+                        <TextBlock Text="Trilha de auditoria de preflight incorporada" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <ComboBox x:Name="AuditProfileChoice" MinWidth="180" Margin="0,0,8,0"/>
+                            <Button x:Name="EmbedAuditButton" Content="Executar e incorporar auditoria…" Padding="10,4" Click="EmbedAuditClick"/>
+                        </StackPanel>
+                        <TextBlock x:Name="AuditStatusText" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Modelos de página e Curvas">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10">
+                        <TextBlock Text="Modelos de página (/Names /Templates)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <ListBox x:Name="TemplatesList" MaxHeight="120" Margin="0,0,0,8">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock>
+                                        <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold"/>
+                                        <Run Text=" · Página "/>
+                                        <Run Text="{Binding PageNumber1Based, Mode=OneWay}"/>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <WrapPanel Margin="0,0,0,12">
+                            <TextBlock Text="Nome:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TemplateNameBox" Width="160" Text="ModeloPadrao" Padding="5,3" Margin="0,0,10,0"/>
+                            <TextBlock Text="Página:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TemplatePageBox" Width="48" Text="1" Padding="5,3" Margin="0,0,10,0"/>
+                            <Button x:Name="DefineTemplateButton" Content="Definir modelo em cópia…" Padding="8,4" Margin="0,0,8,0" Click="DefineTemplateClick"/>
+                            <Button x:Name="SpawnTemplateButton" Content="Instanciar modelo no fim…" Padding="8,4" Click="SpawnTemplateClick"/>
+                        </WrapPanel>
+
+                        <Separator Margin="0,4,0,12"/>
+
+                        <TextBlock Text="Converter polilinhas suaves em curvas de Bézier" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel>
+                            <TextBlock Text="Tensão (0.1 a 1.0):" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="CurveTensionBox" Width="60" Text="0.5" Padding="5,3" Margin="0,0,10,0"/>
+                            <Button x:Name="LinesToCurvesButton" Content="Converter polilinhas em cópia…" Padding="10,4" Click="LinesToCurvesClick"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="JobOptions, Trapping e JDF">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10">
+                        <TextBlock Text="Predefinições Distiller (.joboptions)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel Margin="0,0,0,10">
+                            <ComboBox x:Name="JobOptionsChoice" DisplayMemberPath="Name" MinWidth="240" Margin="0,0,8,0"/>
+                            <Button x:Name="ApplyJobOptionsButton" Content="Aplicar em cópia…" Padding="10,4" Click="ApplyJobOptionsClick"/>
+                        </WrapPanel>
+
+                        <Separator Margin="0,6,0,10"/>
+
+                        <TextBlock Text="Predefinições de trapping" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel Margin="0,0,0,10">
+                            <ComboBox x:Name="TrapPresetChoice" DisplayMemberPath="Name" MinWidth="240" Margin="0,0,8,0"/>
+                            <Button x:Name="EmbedTrapPresetButton" Content="Incorporar em cópia…" Padding="10,4" Click="EmbedTrapPresetClick"/>
+                        </WrapPanel>
+
+                        <Separator Margin="0,6,0,10"/>
+
+                        <TextBlock Text="Definição de trabalho JDF (CIP4 XML somente leitura)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <Button x:Name="OpenJdfButton" Content="Abrir arquivo .jdf…" HorizontalAlignment="Left" Padding="10,4" Margin="0,0,0,6" Click="OpenJdfClick"/>
+                        <TextBox x:Name="JdfDetailsBox" IsReadOnly="True" AcceptsReturn="True" Height="110" VerticalScrollBarVisibility="Auto" Padding="6,4"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Direitos de Uso (UR3)">
+                <StackPanel Margin="10">
+                    <TextBlock Text="Inspeção de assinatura Reader-extended (/Perms /UR3)" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="UsageRightsText" TextWrapping="Wrap"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

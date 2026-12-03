@@ -7,6 +7,8 @@ public interface IFontFileLocator
 {
     /// <summary>Caminho do arquivo da família, ou nulo se não encontrado.</summary>
     string? Locate(string family);
+
+    string? Locate(string family, int weight, bool italic) => Locate(family);
 }
 
 /// <summary>
@@ -21,62 +23,10 @@ public interface IFontFileLocator
 /// </remarks>
 public sealed class WindowsFontFileLocator : IFontFileLocator
 {
-    private static readonly Lazy<Dictionary<string, string>> Map =
-        new(Build, System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+    public string? Locate(string family) => Locate(family, 400, false);
 
-    public string? Locate(string family)
-    {
-        if (string.IsNullOrWhiteSpace(family))
-        {
-            return null;
-        }
-
-        return Map.Value.TryGetValue(family, out var path) ? path : null;
-    }
-
-    private static Dictionary<string, string> Build()
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        try
-        {
-            var dir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-            {
-                return map;
-            }
-
-            foreach (var file in Directory.EnumerateFiles(dir))
-            {
-                var ext = Path.GetExtension(file);
-                if (ext is not (".ttf" or ".otf"))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    using var typeface = SkiaSharp.SKTypeface.FromFile(file);
-                    var name = typeface?.FamilyName;
-                    if (!string.IsNullOrEmpty(name) && !map.ContainsKey(name))
-                    {
-                        map[name] = file;
-                    }
-                }
-                catch (Exception)
-                {
-                    // Fonte ilegível ou protegida: simplesmente não entra no mapa.
-                }
-            }
-        }
-        catch (Exception)
-        {
-            // Sem acesso à pasta de fontes: o mapa fica vazio e a política
-            // recusa por não conseguir verificar a licença.
-        }
-
-        return map;
-    }
+    public string? Locate(string family, int weight, bool italic) =>
+        WindowsFontCatalog.Find(family, weight, italic)?.GetEmbeddingPath();
 }
 
 /// <summary>Resultado da verificação de licença de uma fonte.</summary>

@@ -1,0 +1,53 @@
+<Window x:Class="PDFStudio.App.AccessibilityAssistantWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Assistente de configuração de acessibilidade"
+        Width="700" Height="460" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock x:Name="StepHeaderText" FontSize="15" FontWeight="SemiBold"/>
+            <TextBlock x:Name="StepDescriptionText" Margin="0,4,0,0" Opacity="0.85" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="PrevStepButton" Content="Anterior" Click="PrevStepClick" Padding="10,4" Margin="0,0,8,0"/>
+                <Button x:Name="NextStepButton" Content="Próximo" Click="NextStepClick" Padding="10,4" Margin="0,0,8,0"/>
+                <Button x:Name="ApplyButton" Content="Aplicar e salvar cópia acessível…" Click="ApplyClick" Padding="10,4" Margin="0,0,8,0"/>
+                <Button Content="Fechar" IsCancel="True" Padding="10,4"/>
+            </StackPanel>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+
+        <Grid>
+            <StackPanel x:Name="Step1Panel" Visibility="Visible">
+                <Label Content="Idioma principal do documento:" Target="{Binding ElementName=LanguageBox}" Padding="0,0,0,4"/>
+                <ComboBox x:Name="LanguageBox" IsEditable="True" Width="220" HorizontalAlignment="Left" Margin="0,0,0,12"
+                          AutomationProperties.Name="Idioma principal do documento"/>
+                <Label Content="Título acessível do documento:" Target="{Binding ElementName=TitleBox}" Padding="0,0,0,4"/>
+                <TextBox x:Name="TitleBox" Margin="0,0,0,12" Padding="6,4"
+                         AutomationProperties.Name="Título acessível do documento"/>
+                <CheckBox x:Name="KeepReadingOrderCheck" Content="Ativar preferências de leitura acessível ao abrir o painel de leitura" IsChecked="True"/>
+            </StackPanel>
+
+            <StackPanel x:Name="Step2Panel" Visibility="Collapsed">
+                <CheckBox x:Name="AutoTagCheck" IsChecked="True" Margin="0,0,0,10"
+                          Content="Gerar tags de estrutura automaticamente para textos, imagens e campos sem marcação"/>
+                <CheckBox x:Name="TabOrderCheck" IsChecked="True" Margin="0,0,0,10"
+                          Content="Configurar ordem de tabulação seguindo a estrutura lógica do documento"/>
+                <TextBlock Text="Essas etapas criam ou atualizam a árvore de estrutura (/StructTreeRoot), vinculam campos de formulário e ajustam /Tabs /S em cada página sem sobrescrever o arquivo aberto."
+                           TextWrapping="Wrap" Opacity="0.85" Margin="0,4,0,0"/>
+            </StackPanel>
+
+            <DockPanel x:Name="Step3Panel" Visibility="Collapsed">
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Button x:Name="CheckNowButton" Content="Executar diagnóstico atual" Click="CheckNowClick" Padding="10,4"/>
+                </WrapPanel>
+                <TextBox x:Name="DiagnosticText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                         AcceptsReturn="True" AutomationProperties.Name="Resultado do diagnóstico de acessibilidade"/>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

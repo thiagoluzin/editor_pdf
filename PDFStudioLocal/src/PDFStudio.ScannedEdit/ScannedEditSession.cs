@@ -90,6 +90,20 @@ public sealed class ScannedEditSession : IDisposable
     /// camada pesquisável leva.</summary>
     private sealed record Decisao(ScannedEditDecision Escolha, OCRObject LinhaNova);
 
+    private static ScannedEditRegion CurrentRegion(ScannedEditRegion original, List<Decisao> history)
+    {
+        var text = history.FindLast(d => d.LinhaNova.Id == original.Text.Id)?.LinhaNova;
+        if (text == null) return original;
+        var polygon = ScannedEditPlanner.Polygon(text, original.Image.WidthInSamples, original.Image.HeightInSamples);
+        return original with { Text = text, Polygon = polygon, Bounds = OpenCvSharp.Cv2.BoundingRect(polygon) };
+    }
+
+    public ScannedPagePlan CurrentPlan()
+    {
+        lock (_gate)
+            return Plano with { Regions = Plano.Regions.Select(r => CurrentRegion(r, _decisoes)).Where(r => r.CurrentText.Length > 0).ToArray() };
+    }
+
     private readonly SKBitmap _paginaOriginal;
     private readonly List<Decisao> _decisoes = [];
     private SKBitmap _bitmapCorrente;
@@ -288,7 +302,7 @@ public sealed class ScannedEditSession : IDisposable
             // com o bump da época) — um Prever sincrono tem de ser visto pela
             // adoção de um PreverAsync em voo tanto quanto um Aplicar.
             var resultado = ScannedRegionEditor.Edit(
-                _bitmapCorrente, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default);
+                _bitmapCorrente, CurrentRegion(regiao, _decisoes), novoTexto, opcoes ?? ScannedEditOptions.Default);
             AdotarCandidato(regiao, novoTexto, opcoes, resultado);
             return new ScannedEditPreview(
                 resultado.PreviewBefore,
@@ -334,6 +348,7 @@ public sealed class ScannedEditSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(regiao);
         SKBitmap copia;
+        ScannedEditRegion current;
         int epocaDeOrigem;
         Action? costura;
         Action? antesAdocao;
@@ -342,6 +357,7 @@ public sealed class ScannedEditSession : IDisposable
             RecusarSeDisposta();
             DescartarCandidato();
             copia = Copiar(_bitmapCorrente);
+            current = CurrentRegion(regiao, _decisoes);
             epocaDeOrigem = _epoca;
             costura = PosCopiaParaTeste;
             PosCopiaParaTeste = null;
@@ -353,7 +369,7 @@ public sealed class ScannedEditSession : IDisposable
         {
             costura?.Invoke();
             resultado = await Task.Run(
-                () => ScannedRegionEditor.Edit(copia, regiao, novoTexto, opcoes ?? ScannedEditOptions.Default, ct),
+                () => ScannedRegionEditor.Edit(copia, current, novoTexto, opcoes ?? ScannedEditOptions.Default, ct),
                 ct).ConfigureAwait(false);
         }
         finally
@@ -506,7 +522,7 @@ public sealed class ScannedEditSession : IDisposable
             // Edit devolve bitmap NOVO (nunca altera a entrada): o anterior é
             // descartado assim que o próximo passo consome o novo.
             var escolha = decisao.Escolha;
-            var resultado = ScannedRegionEditor.Edit(atual, escolha.Region, escolha.NewText, escolha.Options);
+            var resultado = ScannedRegionEditor.Edit(atual, CurrentRegion(escolha.Region, reconstruidas), escolha.NewText, escolha.Options);
             atual.Dispose();
             atual = resultado.Image;
             resultado.PreviewBefore.Dispose();

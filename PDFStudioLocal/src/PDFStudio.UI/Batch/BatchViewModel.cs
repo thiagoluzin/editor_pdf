@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFStudio.Batch;
 using PDFStudio.Compression;
+using PDFStudio.Core.Pdf;
 
 namespace PDFStudio.UI.Batch;
 
@@ -14,6 +15,9 @@ public sealed record BatchFileItem(string Path)
     /// procura quando confere a lista.
     /// </summary>
     public string FileName => System.IO.Path.GetFileName(Path);
+    public string PageRange { get; set; } = string.Empty;
+    public bool IsPdf => string.Equals(System.IO.Path.GetExtension(Path), ".pdf", StringComparison.OrdinalIgnoreCase)
+        && !System.IO.Directory.Exists(Path);
 }
 
 /// <summary>Escolha de arquivos, de pasta e da pasta de saída.</summary>
@@ -25,6 +29,7 @@ public sealed record BatchFileItem(string Path)
 /// </remarks>
 public interface IBatchFileDialog
 {
+    PdfOptimizationOptions? ChooseOptimization(PdfOptimizationOptions current);
     IReadOnlyList<string>? SelectPdfs();
 
     string? SelectFolder();
@@ -77,7 +82,24 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
     private string? _pastaSaida;
     private bool _avisoDeDegradacaoAceito;
     private string _senha = string.Empty;
-    private int _paralelismo = new BatchOptions().Efetivo;
+    private string _textoParaTarjar = string.Empty;
+    public string TextoParaTarjar
+    {
+        get => _textoParaTarjar;
+        set { if (SetProperty(ref _textoParaTarjar, value)) AtualizarBloqueios(); }
+    }
+    public bool ExigeTexto => OperacaoEscolhida.Operacao == BatchOperation.TarjarTexto;
+    public bool Otimizando => OperacaoEscolhida.Operacao == BatchOperation.Otimizar;
+    public bool IncluirSubpastas { get; set; }
+    private PdfOptimizationOptions _otimizacao = new(false, false, false);
+    public bool ExigeFormatoOffice => OperacaoEscolhida.Operacao == BatchOperation.Converter;
+    public bool ExigeIdioma => OperacaoEscolhida.Operacao == BatchOperation.Ocr;
+    public bool Mesclando => OperacaoEscolhida.Operacao == BatchOperation.Mesclar;
+    public IReadOnlyList<PDFStudio.OCR.OcrRecognitionProfile> Idiomas => PDFStudio.OCR.OcrRecognitionProfile.All;
+    public PDFStudio.OCR.OcrRecognitionProfile IdiomaOcr { get; set; } = PDFStudio.OCR.OcrRecognitionProfile.Default;
+    public IReadOnlyList<PDFStudio.Office.OfficeExportFormat> FormatosOffice { get; } = Enum.GetValues<PDFStudio.Office.OfficeExportFormat>();
+    public PDFStudio.Office.OfficeExportFormat FormatoOffice { get; set; } = PDFStudio.Office.OfficeExportFormat.Word;
+    private int _paralelismo;
     private bool _isBusy;
     private bool _pausado;
     private int _current;
@@ -99,13 +121,17 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
         _operacoes = operacoes;
         _dialog = dialog;
         _opcoes = opcoes;
+        _paralelismo = (opcoes ?? new BatchOptions()).Efetivo;
 
         Arquivos = [];
 
         AddFilesCommand = new AsyncRelayCommand(AddFilesAsync);
         AddFolderCommand = new AsyncRelayCommand(AddFolderAsync);
         RemoveCommand = new RelayCommand<BatchFileItem>(Remove);
+        MoveUpCommand = new RelayCommand<BatchFileItem>(item => Move(item, -1));
+        MoveDownCommand = new RelayCommand<BatchFileItem>(item => Move(item, 1));
         ClearCommand = new RelayCommand(Clear);
+        OptimizationCommand = new RelayCommand(() => _otimizacao = _dialog.ChooseOptimization(_otimizacao) ?? _otimizacao);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         RunCommand = new AsyncRelayCommand(RunAsync, PodeExecutar);
         CancelCommand = new RelayCommand(Cancelar, () => IsBusy);
@@ -119,7 +145,10 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand AddFilesCommand { get; }
     public IAsyncRelayCommand AddFolderCommand { get; }
     public IRelayCommand RemoveCommand { get; }
+    public IRelayCommand MoveUpCommand { get; }
+    public IRelayCommand MoveDownCommand { get; }
     public IRelayCommand ClearCommand { get; }
+    public IRelayCommand OptimizationCommand { get; }
     public IRelayCommand BrowseOutputCommand { get; }
     public IAsyncRelayCommand RunCommand { get; }
     public IRelayCommand CancelCommand { get; }
@@ -145,6 +174,11 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
             }
 
             OnPropertyChanged(nameof(ExigeSenha));
+            OnPropertyChanged(nameof(ExigeTexto));
+            OnPropertyChanged(nameof(Otimizando));
+            OnPropertyChanged(nameof(ExigeFormatoOffice));
+            OnPropertyChanged(nameof(ExigeIdioma));
+            OnPropertyChanged(nameof(Mesclando));
             OnPropertyChanged(nameof(ExigePerfil));
             OnPropertyChanged(nameof(ExigeAvisoDeDegradacao));
             AtualizarBloqueios();
@@ -364,6 +398,15 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
         StatusText = $"{Arquivos.Count} item(ns) na lista.";
     }
 
+    private void Move(BatchFileItem? item, int offset)
+    {
+        if (item is null || IsBusy || !Mesclando) return;
+        var index = Arquivos.IndexOf(item);
+        if (index < 0 || index + offset < 0 || index + offset >= Arquivos.Count) return;
+        Arquivos.Move(index, index + offset);
+        LimparResultado();
+    }
+
     private void Remove(BatchFileItem? item)
     {
         if (item is null)
@@ -433,15 +476,8 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var plano = BatchPlanner.Plan(pedido.Arquivos, pedido.Operacao, pedido.PastaSaida);
-        if (plano.Items.Count == 0)
-        {
-            Report = plano.ToDisplayText();
-            StatusText = "Nenhum arquivo entrou no lote.";
-            return;
-        }
-
         _cancellation = new CancellationTokenSource();
+        var run = _cancellation;
 
         // Um lote novo nunca começa pausado, mesmo que o anterior tenha ficado.
         _pausa.Retomar();
@@ -451,10 +487,20 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
 
         try
         {
+            StatusText = "Preparando a lista de arquivos...";
+            var plano = await Task.Run(() => BatchPlanner.Plan(pedido.Arquivos, pedido.Operacao,
+                pedido.PastaSaida, pedido.FormatoOffice, run.Token, pedido.IncluirSubpastas), run.Token);
+            if (plano.Items.Count == 0)
+            {
+                Report = plano.ToDisplayText();
+                StatusText = "Nenhum arquivo entrou no lote.";
+                return;
+            }
             var executar = ComPausa(_operacoes.Criar(pedido));
 
             var progresso = new Progress<BatchProgress>(p =>
             {
+                if (_cancellation != run || !IsBusy || Pausado || run.IsCancellationRequested) return;
                 Current = p.Concluidas;
                 Total = p.Total;
                 StatusText = p.Atual is null
@@ -463,7 +509,7 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
             });
 
             var relatorio = await BatchRunner.RunAsync(
-                plano.Items, executar, _opcoes, progresso, _cancellation.Token);
+                plano.Items, executar, Paralelismo > 0 ? new BatchOptions(Paralelismo) : _opcoes, progresso, _cancellation.Token);
 
             Report = Juntar(plano.ToDisplayText(), relatorio.ToDisplayText());
             StatusText = relatorio.Cancelado
@@ -479,7 +525,7 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             StatusText = $"Falhou: {ex.Message}";
-            Report = ex.ToString();
+            Report = ex.Message;
         }
         finally
         {
@@ -497,7 +543,14 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
         UsarPastaDeSaida ? PastaSaida : null,
         Perfil,
         Senha,
-        AvisoDeDegradacaoAceito);
+        AvisoDeDegradacaoAceito,
+        TextoParaTarjar,
+        FormatoOffice,
+        IdiomaOcr,
+        Mesclando ? Arquivos.Where(a => !string.IsNullOrWhiteSpace(a.PageRange))
+            .GroupBy(a => System.IO.Path.GetFullPath(a.Path), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().PageRange, StringComparer.OrdinalIgnoreCase) : null)
+        { Otimizacao = _otimizacao, IncluirSubpastas = Otimizando && IncluirSubpastas };
 
     private bool PodeExecutar() => !IsBusy && _bloqueios.Count == 0;
 
@@ -554,7 +607,5 @@ public sealed class BatchViewModel : ObservableObject, IDisposable
         _disposed = true;
         _cancellation?.Cancel();
         _pausa.Retomar();
-        _cancellation?.Dispose();
-        _cancellation = null;
     }
 }

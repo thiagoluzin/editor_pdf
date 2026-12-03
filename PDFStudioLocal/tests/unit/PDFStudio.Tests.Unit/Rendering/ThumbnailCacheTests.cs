@@ -30,6 +30,37 @@ public sealed class ThumbnailCacheTests
     }
 
     [Fact]
+    public void DoisLeitoresDoMesmoArquivoAcompanhamMiniaturasERecuperamRegistroIncompleto()
+    {
+        var folder = Directory.CreateTempSubdirectory("pdfstudio-thumb-readers-");
+        try
+        {
+            const string key = "teste";
+            var path = Path.Combine(folder.FullName, key + ".pack");
+            using var bitmap = Sample();
+            using (var first = new ThumbnailDiskCache(folder.FullName))
+            using (var second = new ThumbnailDiskCache(folder.FullName))
+            {
+                Assert.True(first.TryPut(key, 0, bitmap));
+                Assert.Equal(first.TryGet(key, 0), second.TryGet(key, 0));
+                Assert.True(first.TryPut(key, 1, bitmap));
+                Assert.Equal(first.TryGet(key, 1), second.TryGet(key, 1));
+            }
+            var size = new FileInfo(path).Length;
+            using (var append = File.Open(path, FileMode.Append)) append.Write("PST"u8);
+            using (var repaired = new ThumbnailDiskCache(folder.FullName))
+            {
+                Assert.NotNull(repaired.TryGet(key, 1));
+                Assert.Equal(size, new FileInfo(path).Length);
+                Assert.True(repaired.TryPut(key, 2, bitmap));
+            }
+            using var reopened = new ThumbnailDiskCache(folder.FullName);
+            Assert.NotNull(reopened.TryGet(key, 2));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void DocumentoIgual_DeveGerarMesmaChave()
     {
         var path = LargePdfFactory.Create(10);

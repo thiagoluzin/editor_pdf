@@ -56,21 +56,27 @@ public static class ScannedEditOptionsParser
     /// <param name="cor">Hex "#RRGGBB"; vazio = estimada.</param>
     /// <param name="deslocamentoX">Offset horizontal em pixels ("0", "-3.5").</param>
     /// <param name="deslocamentoY">Offset vertical em pixels.</param>
+    /// <param name="fontFamily">Família instalada escolhida para reescrever a linha.</param>
     public static ScannedEditParseResult Parse(
         string? tamanhoFonte,
         string? cor,
         string? deslocamentoX,
-        string? deslocamentoY)
+        string? deslocamentoY,
+        string? fontFamily = null)
     {
         var erros = new List<string>();
         double? tamanho = ParseNumero(tamanhoFonte, "tamanho da fonte", positivo: true, erros);
         double offsetX = ParseNumero(deslocamentoX, "deslocamento X", positivo: false, erros) ?? 0;
         double offsetY = ParseNumero(deslocamentoY, "deslocamento Y", positivo: false, erros) ?? 0;
         var corModelo = ParseCor(cor, erros);
+        var family = string.IsNullOrWhiteSpace(fontFamily) ? null : fontFamily.Trim();
+        if (family != null && !PDFStudio.Core.Editing.TextEngine.IsFamilyInstalled(family))
+            erros.Add($"A fonte {family} não está instalada neste computador.");
 
         var opcoes = ScannedEditOptions.Default with
         {
             FontSize = tamanho,
+            FontFamily = family,
             Color = corModelo,
             OffsetX = offsetX,
             OffsetY = offsetY,
@@ -83,7 +89,7 @@ public static class ScannedEditOptionsParser
     /// edição de estilo (texto repetido mas reposicionado/recolorido) de uma
     /// edição identidade sem efeito.</summary>
     public static bool TemAjustes(ScannedEditOptions opcoes) =>
-        opcoes.FontSize is not null
+        opcoes.FontSize is not null || opcoes.FontFamily is not null
         || opcoes.Color is not null
         || opcoes.OffsetX != 0
         || opcoes.OffsetY != 0;

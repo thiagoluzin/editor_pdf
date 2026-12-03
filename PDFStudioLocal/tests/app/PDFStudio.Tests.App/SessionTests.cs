@@ -22,10 +22,184 @@ using PDFStudio.UI.Viewing;
 using UglyToad.PdfPig;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
+[assembly: TestFramework("PDFStudio.Tests.Support.IsolatedTestFramework", "PDFStudio.Tests.App")]
 namespace PDFStudio.Tests.App;
 
 public sealed partial class SessionTests
 {
+    [Fact]
+    public Task SavingARevisionWithOneUnwritableEditKeepsEveryChangeAndThePreviousFiles() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        await f.Open();
+        var viewer = f.Vm.Viewer!;
+        var page = viewer.ObjectProvider!.GetPageModel(0)!;
+        var targets = page.TextObjects.Where(t => t.CanMove && t.OriginalText.Length > 2).Take(2).ToArray();
+        Assert.Equal(2, targets.Length);
+        var good = targets[0].OriginalText[..2];
+        viewer.Stack!.Push(new PDFStudio.Core.Editing.Commands.EditTextCommand(targets[0], good));
+        // A restored command can reach save after a required font or the available space changed.
+        viewer.Stack.Push(new PDFStudio.Core.Editing.Commands.EditTextCommand(targets[1], "\u0378"));
+        var previous = await File.ReadAllBytesAsync(f.Source);
+        var destination = await File.ReadAllBytesAsync(f.Other);
+        f.Dialogs.Destination = f.Other;
+        await f.Vm.SaveAsCommand.ExecuteAsync(null);
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        Assert.Contains("edições continuam abertas", f.Vm.StatusText);
+        Assert.True(f.Vm.HasUnsavedEdits);
+        Assert.Equal(previous, await File.ReadAllBytesAsync(f.Source));
+        Assert.Equal(destination, await File.ReadAllBytesAsync(f.Other));
+        Assert.Equal(good, targets[0].CurrentText);
+        Assert.Equal("\u0378", targets[1].CurrentText);
+        f.Vm.UndoCommand.Execute(null);
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        Assert.False(f.Vm.HasUnsavedEdits, f.Vm.StatusText);
+        var saved = new PdfAnalyzer().Analyze(f.Source).Pages[0].TextObjects;
+        Assert.Contains(saved, t => t.CurrentText == good);
+        Assert.Contains(saved, t => t.CurrentText == targets[1].OriginalText);
+    });
+
+    [Fact]
+    public Task KeyboardSelectsEditsAndPositionsTextInPagePoints() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        await f.Open();
+        var viewer = f.Vm.Viewer!;
+        viewer.IsEditMode = true;
+        var panel = new PdfViewerControl { DataContext = viewer };
+        var host = new Window { Content = panel, Left = -20000, ShowActivated = false, ShowInTaskbar = false, Width = 590, Height = 430 };
+        host.Show();
+        try
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            viewer.SetZoom(2);
+            var list = Assert.IsType<ListBox>(panel.FindName("PageList"));
+            var accessibleList = UIElementAutomationPeer.CreatePeerForElement(list)!;
+            Assert.Equal("Páginas do documento", accessibleList.GetName());
+            Assert.Contains("F6", accessibleList.GetHelpText());
+            void Press(Key key)
+            {
+                var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(list)!, 0, key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                list.RaiseEvent(e);
+                Assert.True(e.Handled);
+            }
+            Press(Key.Tab);
+            var text = viewer.SelectedObject!;
+            var initialStatus = accessibleList.GetItemStatus();
+            Assert.Contains($"Página {text.PageIndex + 1}", initialStatus);
+            var previous = text.BoundingBox;
+            Press(Key.Right);
+            Press(Key.Down);
+            Assert.NotEqual(initialStatus, accessibleList.GetItemStatus());
+            Assert.Contains($"em {previous.Left + 1:0.#}, {previous.Bottom - 1:0.#} pontos", accessibleList.GetItemStatus());
+            Assert.Equal(1d, text.MoveOffset.X);
+            Assert.Equal(-1d, text.MoveOffset.Y);
+            Press(Key.Enter);
+            Assert.Equal(text.CurrentText, viewer.TextDraft!.Text);
+            viewer.CancelInlineEdit();
+            await f.Vm.SaveCommand.ExecuteAsync(null);
+            Assert.False(f.Vm.HasUnsavedEdits, f.Vm.StatusText);
+            var result = Assert.Single(new PdfAnalyzer().Analyze(f.Source).Pages[text.PageIndex].TextObjects,
+                t => t.CurrentText == text.CurrentText && Math.Abs(t.BoundingBox.Left - previous.Left - 1) < 0.01);
+            Assert.Equal(previous.Left + 1, result.BoundingBox.Left, 2);
+            Assert.Equal(previous.Bottom - 1, result.BoundingBox.Bottom, 2);
+            Assert.Equal(text.Font?.BaseFont, result.Font?.BaseFont);
+        }
+        finally { host.Close(); }
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ReturningFromExpandedEditorKeepsTypingAndSelectionUntilSaved(bool closeWithWindowButton) => Sta(async () =>
+    {
+        using var f = new Fixture();
+        await f.Open();
+        var viewer = f.Vm.Viewer!;
+        viewer.IsEditMode = true;
+        var control = new PdfViewerControl { DataContext = viewer };
+        var host = new Window { Content = control, Left = -20000, ShowActivated = false, ShowInTaskbar = false, Width = 720, Height = 500 };
+        host.Show();
+        try
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            viewer.SelectAdjacentObject(1);
+            var original = viewer.SelectedObject!;
+            viewer.EditSelectedTextCommand.Execute(null);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var holder = Assert.IsType<Border>(control.FindName("DraftHost"));
+            var panel = Assert.IsType<TextDraftPanel>(holder.Child);
+            var editor = Assert.IsType<TextBox>(panel.FindName("DraftEditor"));
+            var expand = Assert.IsType<Button>(panel.FindName("ExpandButton"));
+            var draft = viewer.TextDraft;
+            var interaction = Dispatcher.CurrentDispatcher.InvokeAsync(() =>
+            {
+                var dialog = Assert.Single(host.OwnedWindows.OfType<TextDraftWindow>());
+                try
+                {
+                    Assert.True(dialog.ActualWidth > holder.Width && dialog.ActualHeight > holder.Height);
+                    Assert.Equal("Texto do PDF", UIElementAutomationPeer.CreatePeerForElement(editor)!.GetName());
+                    editor.Text = "SOL";
+                    editor.Select(1, 2);
+                    if (!closeWithWindowButton) expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                finally { if (dialog.IsVisible) dialog.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await interaction.Task;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Same(panel, holder.Child);
+            Assert.Same(draft, viewer.TextDraft);
+            Assert.Equal("SOL", viewer.TextDraft!.Text);
+            Assert.Equal("OL", editor.SelectedText);
+            Assert.Equal("Ampliar", expand.Content);
+            Assert.True(viewer.CommitInlineEdit(), viewer.EditMessage);
+            await f.Vm.SaveCommand.ExecuteAsync(null);
+            var saved = new PdfAnalyzer().Analyze(f.Source).Pages[original.PageIndex].TextObjects.Single(t => t.OriginalText == "SOL");
+            Assert.Equal(original.Font?.BaseFont, saved.Font?.BaseFont);
+            Assert.Equal(original.TransformMatrix, saved.TransformMatrix);
+        }
+        finally { host.Close(); }
+    });
+
+    [Fact]
+    public Task DragMovesTheSelectedTextAcrossZoomAndSave() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        await f.Open();
+        var viewer = f.Vm.Viewer!;
+        viewer.IsEditMode = true;
+        viewer.SetZoom(1.5);
+        var page = viewer.ObjectProvider!.GetPageModel(0)!;
+        var target = page.TextObjects.First(t => t.CanMove);
+        var corners = TextObjectHitTester.DeviceCorners(TextObjectHitTester.DisplayGeometry(page, viewer.Zoom), target.Quad);
+        viewer.SelectObjectAt(0, corners.Average(p => p.X), corners.Average(p => p.Y));
+        Assert.Same(target, viewer.SelectedObject);
+        var outline = viewer.Pages[0].ObjectOverlays.Single(o => o.ObjectId == target.Id);
+        var start = outline.Points[0];
+        var previous = target.BoundingBox;
+        viewer.PreviewTextMove(18, 27);
+        Assert.Equal(start + new Vector(18, 27), outline.Points[0]);
+        viewer.FinishTextMove(false);
+        Assert.Equal(start, outline.Points[0]);
+        Assert.Equal(previous, target.BoundingBox);
+        viewer.PreviewTextMove(18, 27);
+        viewer.FinishTextMove(true);
+        Assert.Equal(12, target.MoveOffset.X);
+        Assert.Equal(-18, target.MoveOffset.Y);
+        Assert.Equal(start + new Vector(18, 27), outline.Points[0]);
+        f.Vm.UndoCommand.Execute(null);
+        Assert.Equal(start, outline.Points[0]);
+        f.Vm.RedoCommand.Execute(null);
+        Assert.Equal(start + new Vector(18, 27), outline.Points[0]);
+        await f.Vm.SaveCommand.ExecuteAsync(null);
+        var saved = new PdfAnalyzer().Analyze(f.Source).Pages[0].TextObjects;
+        Assert.Contains(saved, t => t.CurrentText == target.CurrentText &&
+            Math.Abs(t.BoundingBox.Left - previous.Left - 12) < .01 &&
+            Math.Abs(t.BoundingBox.Bottom - previous.Bottom + 18) < .01);
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -243,6 +417,73 @@ public sealed partial class SessionTests
     });
 
     [Fact]
+    public Task ExportWithoutSavingIncludesThePendingRotationAndLeavesTheOriginalOpen() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        await f.Open();
+        var original = File.ReadAllBytes(f.Source);
+        using var before = PdfDocument.Open(original);
+        f.Vm.Thumbnails!.RotateClockwiseCommand.Execute(null);
+        f.Dialogs.Answer = MessageBoxResult.No;
+        await f.Vm.ExportWordCommand.ExecuteAsync(null);
+        Assert.Equal(1, f.Dialogs.Exports);
+        using var exported = PdfDocument.Open(f.Dialogs.ExportedRevision!);
+        Assert.Equal((before.GetPage(1).Rotation.Value + 90) % 360, exported.GetPage(1).Rotation.Value);
+        Assert.Equal(original, File.ReadAllBytes(f.Source));
+        Assert.True(f.Vm.HasUnsavedEdits);
+    });
+
+    [Fact]
+    public Task ReducingAnAlreadySmallPdfLeavesAnExistingDestinationIntact() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        byte[] Bytes(string value) => System.Text.Encoding.ASCII.GetBytes(value);
+        var original = PDFStudio.Tests.Unit.Support.SyntheticPdf.Write([
+            (1, Bytes("<< /Type /Catalog /Pages 2 0 R >>")),
+            (2, Bytes("<< /Type /Pages /Count 1 /Kids [3 0 R] >>")),
+            (3, Bytes("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>"))
+        ]);
+        File.WriteAllBytes(f.Source, original);
+        await f.Open();
+        f.Dialogs.Destination = Path.Combine(f.Folder, "cópia.pdf");
+        var previous = File.ReadAllBytes(f.Other);
+        File.WriteAllBytes(f.Dialogs.Destination, previous);
+        await f.Vm.ReduceFileSizeCommand.ExecuteAsync(null);
+        Assert.Contains("não reduziu", f.Vm.StatusText);
+        Assert.Equal(previous, File.ReadAllBytes(f.Dialogs.Destination));
+        Assert.Equal(original, File.ReadAllBytes(f.Source));
+        Assert.Empty(Directory.GetFiles(f.Folder, ".pdfstudio-compress-*"));
+    });
+
+    [Fact]
+    public Task ReducingFileSizeWritesASmallerCopyWithPendingRotationAndSearchableText() => Sta(async () =>
+    {
+        using var f = new Fixture();
+        var encoding = System.Text.Encoding.Latin1;
+        var input = File.ReadAllText(f.Source, encoding);
+        int trailer = input.LastIndexOf("startxref", StringComparison.Ordinal);
+        Assert.True(trailer > 0);
+        File.WriteAllText(f.Source, input.Insert(trailer, "%" + new string('x', 220_000) + "\n"), encoding);
+        var original = File.ReadAllBytes(f.Source);
+        await f.Open();
+        f.Vm.Thumbnails!.RotateClockwiseCommand.Execute(null);
+        f.Dialogs.Destination = f.Source;
+        await f.Vm.ReduceFileSizeCommand.ExecuteAsync(null);
+        Assert.Equal(original, File.ReadAllBytes(f.Source));
+        f.Dialogs.Destination = Path.Combine(f.Folder, "copia-menor.pdf");
+        await f.Vm.ReduceFileSizeCommand.ExecuteAsync(null);
+        Assert.True(File.Exists(f.Dialogs.Destination), f.Dialogs.LastMessage ?? f.Vm.StatusText);
+        Assert.True(new FileInfo(f.Dialogs.Destination).Length < original.Length / 2);
+        Assert.True(f.Vm.HasUnsavedEdits);
+        Assert.Equal(original, File.ReadAllBytes(f.Source));
+        using var saved = PdfDocument.Open(f.Dialogs.Destination);
+        using var source = PdfDocument.Open(original);
+        Assert.Equal(source.NumberOfPages, saved.NumberOfPages);
+        Assert.Equal((source.GetPage(1).Rotation.Value + 90) % 360, saved.GetPage(1).Rotation.Value);
+        for (int p = 1; p <= saved.NumberOfPages; p++) Assert.Equal(source.GetPage(p).Text, saved.GetPage(p).Text);
+    });
+
+    [Fact]
     public Task CompressionRespectsCancelWithPendingChanges() => Sta(async () =>
     {
         using var f = new Fixture(); await f.Open();
@@ -289,7 +530,9 @@ public sealed partial class SessionTests
         return ready.Task.GetAwaiter().GetResult();
     });
 
-    internal static async Task Sta(Func<Task> action)
+    internal static Task Sta(Func<Task> action) => Sta(action, TimeSpan.FromSeconds(90));
+
+    private static async Task Sta(Func<Task> action, TimeSpan timeout)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = TestDispatcher.Value.BeginInvoke(new Action(async () =>
@@ -297,7 +540,7 @@ public sealed partial class SessionTests
             try { await action(); done.TrySetResult(); }
             catch (Exception ex) { done.TrySetException(ex); }
         }));
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(90));
+        await done.Task.WaitAsync(timeout);
     }
 
     [Theory]
@@ -385,7 +628,7 @@ public sealed partial class SessionTests
         if (saveAs) Assert.Equal(original, File.ReadAllBytes(f.Source));
     });
 
-    private sealed class Fixture : IDisposable
+    private sealed class Fixture : IDisposable, IAsyncDisposable
     {
         public string Folder { get; } = Directory.CreateTempSubdirectory("pdfstudio-session-").FullName;
         public string Source => Path.Combine(Folder, "source.pdf");
@@ -393,7 +636,7 @@ public sealed partial class SessionTests
         public Dialogs Dialogs { get; } = new();
         public MainViewModel Vm { get; }
         public FailingSnapshotService Service { get; } = new();
-        public Fixture()
+        public Fixture(DocumentHistory? history = null, PageClipboardStore? clipboard = null, IPdfPrintService? printer = null)
         {
             var root = new DirectoryInfo(AppContext.BaseDirectory);
             while (root is not null && !File.Exists(Path.Combine(root.FullName, "PDFStudioLocal.slnx"))) root = root.Parent;
@@ -401,16 +644,29 @@ public sealed partial class SessionTests
             File.Copy(Path.Combine(root.FullName, "tests/corpus/pdf/sample-02-texto-3paginas.pdf"), Source);
             File.Copy(Path.Combine(root.FullName, "tests/corpus/pdf/sample-01-texto-1pagina.pdf"), Other);
             Vm = new MainViewModel(Service, Dialogs, Dialogs, Dialogs, Dialogs,
-                new EditableCopyPreparer(new QpdfTool()), dialogs: Dialogs);
+                new EditableCopyPreparer(new QpdfTool()), dialogs: Dialogs, history: history, clipboard: clipboard, printService: printer);
         }
         public async Task Open()
         {
             await Vm.OpenFileAsync(Source);
+            await WaitForAnalysis();
+        }
+        public async Task WaitForAnalysis()
+        {
             var until = DateTime.UtcNow.AddSeconds(20);
             while ((Vm.IsClassifying || Vm.IsIndexing) && DateTime.UtcNow < until) await Task.Delay(25);
             Assert.NotNull(Vm.Viewer); Assert.False(Vm.IsClassifying); Assert.False(Vm.IsIndexing);
         }
-        public void Dispose() => Vm.Dispose();
+        public void Dispose()
+        {
+            Vm.Dispose();
+            Directory.Delete(Folder, recursive: true);
+        }
+        public async ValueTask DisposeAsync()
+        {
+            await Vm.DisposeAsync();
+            Directory.Delete(Folder, recursive: true);
+        }
     }
 
     private sealed class FailingSnapshotService : IPdfDocumentService
@@ -418,6 +674,12 @@ public sealed partial class SessionTests
         private readonly PdfiumDocumentService _real = new();
         public bool FailSnapshots { get; set; }
         public IPdfDocument Open(string path, string? password = null) => _real.Open(path, password);
+        public void Validate(string path) => _real.Validate(path);
+        public IPdfDocument OpenImmutableRevision(string destination, string revisionPath)
+        {
+            if (FailSnapshots) throw new IOException("Falha de reabertura simulada.");
+            return _real.OpenImmutableRevision(destination, revisionPath);
+        }
         public IPdfDocument OpenSnapshot(string path, string? password = null)
         {
             if (FailSnapshots) throw new IOException("injected reopen failure after publication");
@@ -529,24 +791,40 @@ public sealed partial class SessionTests
         }
     }
 
-    private sealed class Dialogs : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs, IOfficeExportPipeline
+    private sealed class Dialogs : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs, IOfficeExportPipeline
     {
         public MessageBoxResult Answer { get; set; } = MessageBoxResult.Cancel;
+        public Queue<MessageBoxResult> Answers { get; } = new();
         public string? Destination { get; set; }
         public int Exports { get; private set; }
+        public byte[]? ExportedRevision { get; private set; }
+        public string? LastMessage { get; private set; }
         public string? OpenPdf() => null;
-        public string? SavePdfAs(string? initialPath) => Destination;
-        public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => "unused.docx";
-        public string? OpenImage() => null;
+        public string? SuggestedPdfPath { get; private set; }
+        public string? SavePdfAs(string? initialPath)
+        {
+            SuggestedPdfPath = initialPath;
+            return Destination;
+        }
+        public string? OfficeDestination { get; set; }
+        public string? SaveOfficeAs(OfficeExportFormat format, string? sourcePath) => OfficeDestination ?? "unused.docx";
+        public string? ImageToOpen { get; set; }
+        public string? OpenImage() => ImageToOpen;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public string? ProtectedPath { get; private set; }
+        public bool OpenProtectedDocument(string path) { ProtectedPath = path; return true; }
         public MessageBoxResult Show(string text, string caption, MessageBoxButton buttons = MessageBoxButton.OK,
             MessageBoxImage icon = MessageBoxImage.None, MessageBoxResult defaultResult = MessageBoxResult.None)
-            => buttons == MessageBoxButton.OK ? MessageBoxResult.OK : Answer;
+        {
+            LastMessage = text;
+            return buttons == MessageBoxButton.OK ? MessageBoxResult.OK : Answers.TryDequeue(out var next) ? next : Answer;
+        }
         public OfficeExportResult Export(string pdfPath, OfficeExportFormat format, string outputPath,
             ExportMode? mode = null, CancellationToken cancellationToken = default)
         {
-            Exports++; return new(format, true, outputPath, null, null, [], 0, 0, 0, 0);
+            Exports++;
+            ExportedRevision = File.ReadAllBytes(pdfPath);
+            return new(format, true, outputPath, null, null, [], 0, 0, 0, 0);
         }
     }
 }

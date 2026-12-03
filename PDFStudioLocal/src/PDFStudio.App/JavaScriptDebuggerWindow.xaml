@@ -1,0 +1,56 @@
+<Window x:Class="PDFStudio.App.JavaScriptDebuggerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Depurador e console JavaScript"
+        Width="860" Height="580" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10" VerticalAlignment="Center">
+            <Label Content="Linha do breakpoint:" Target="{Binding ElementName=BreakpointLineBox}" Padding="0,4,6,4"/>
+            <TextBox x:Name="BreakpointLineBox" Width="64" Padding="4,3" Margin="0,0,12,0"
+                     AutomationProperties.Name="Linha de breakpoint JavaScript"/>
+            <Button x:Name="RunButton" Content="Executar script" Click="RunClick" Padding="10,4" Margin="0,0,8,0"/>
+            <Button x:Name="StepContinueButton" Content="Continuar do breakpoint" Click="ContinueClick" Padding="10,4" Margin="0,0,8,0" IsEnabled="False"/>
+            <Button x:Name="ClearConsoleButton" Content="Limpar console" Click="ClearConsoleClick" Padding="10,4"/>
+        </WrapPanel>
+
+        <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Margin="0,8,0,0" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite"/>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="3*"/>
+                <RowDefinition Height="10"/>
+                <RowDefinition Height="2*"/>
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" Grid.Column="0">
+                <TextBlock DockPanel.Dock="Top" Text="Script para execução/depuração" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBox x:Name="ScriptEditor" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas" FontSize="13"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         AutomationProperties.Name="Editor do console JavaScript"/>
+            </DockPanel>
+
+            <DockPanel Grid.Row="2" Grid.Column="0">
+                <TextBlock DockPanel.Dock="Top" Text="Saída do console e alertas" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBox x:Name="ConsoleOutput" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas"
+                         VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Console JavaScript"/>
+            </DockPanel>
+
+            <DockPanel Grid.Row="0" Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" Text="Campos em memória" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ListBox x:Name="FieldsList" AutomationProperties.Name="Valores atuais dos campos"/>
+            </DockPanel>
+
+            <DockPanel Grid.Row="2" Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" Text="Histórico de passos (trace)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ListBox x:Name="TraceList" AutomationProperties.Name="Trace de execução JavaScript"/>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

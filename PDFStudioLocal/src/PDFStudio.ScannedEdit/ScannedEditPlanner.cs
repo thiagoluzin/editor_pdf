@@ -269,7 +269,7 @@ public static class ScannedEditPlanner
     /// outra fonte que não a S19 — um OCR externo que só preencheu a caixa — e
     /// recusar a região seria pior que usar a informação que existe.
     /// </remarks>
-    private static Point[] Polygon(OCRObject objeto, int largura, int altura)
+    internal static Point[] Polygon(OCRObject objeto, int largura, int altura)
     {
         var quad = objeto.Quad;
         var cantos = new[]

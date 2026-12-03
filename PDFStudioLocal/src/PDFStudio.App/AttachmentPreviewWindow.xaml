@@ -1,0 +1,28 @@
+<Window x:Class="PDFStudio.App.AttachmentPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Prévia do anexo" Width="740" Height="640" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel>
+        <Expander x:Name="ReportPanel" DockPanel.Dock="Top" Visibility="Collapsed" Margin="8,4"
+                  Header="Elementos interativos e ocultos" IsExpanded="True">
+            <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                <TextBlock Name="ReportText" TextWrapping="Wrap" Margin="8,4" AutomationProperties.LiveSetting="Polite"/>
+            </ScrollViewer>
+        </Expander>
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Center" Margin="6">
+            <Button x:Name="Previous" Content="Anterior" Click="GoBack" Padding="10,4" IsEnabled="False"/>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0"/>
+            <Button x:Name="Next" Content="Próxima" Click="GoForward" Padding="10,4" IsEnabled="False"/>
+            <ComboBox Name="PreviewZoom" Visibility="Collapsed" Margin="8,0,0,0" MinWidth="88"
+                      AutomationProperties.Name="Zoom da prévia" SelectedIndex="0" SelectionChanged="ZoomChanged">
+                <ComboBoxItem Content="Ajustar"/><ComboBoxItem Content="100%"/>
+                <ComboBoxItem Content="200%"/><ComboBoxItem Content="400%"/>
+            </ComboBox>
+        </WrapPanel>
+        <Border Background="#505050" Padding="8">
+            <ScrollViewer Name="Viewport" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+                <Image x:Name="PageImage" Stretch="Uniform" AutomationProperties.Name="Página da prévia"/>
+            </ScrollViewer>
+        </Border>
+    </DockPanel>
+</Window>

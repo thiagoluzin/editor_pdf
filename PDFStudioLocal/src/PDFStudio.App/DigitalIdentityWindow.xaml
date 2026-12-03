@@ -1,0 +1,37 @@
+<Window x:Class="PDFStudio.App.DigitalIdentityWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Identidade digital" Width="570" SizeToContent="Height" MinWidth="340"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="18">
+            <ComboBox x:Name="Mode" SelectedIndex="0" SelectionChanged="ModeChanged"
+                      AutomationProperties.Name="Operação com identidade digital">
+                <ComboBoxItem Content="Criar identidade digital autoassinada"/>
+                <ComboBoxItem Content="Exportar certificado público de um PFX"/>
+            </ComboBox>
+            <StackPanel x:Name="NewIdentity">
+                <Label Target="{Binding ElementName=Holder}" Content="Nome do titular" Padding="0" Margin="0,14,0,4"/>
+                <TextBox x:Name="Holder" Padding="5"/>
+            </StackPanel>
+            <StackPanel x:Name="ExistingIdentity" Visibility="Collapsed">
+                <Label Target="{Binding ElementName=SourceFile}" Content="Arquivo de identidade (.pfx ou .p12)" Padding="0" Margin="0,14,0,4"/>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Escolher…" Click="Browse" Padding="8,4" Margin="6,0,0,0"/>
+                    <TextBox x:Name="SourceFile" VerticalContentAlignment="Center"/>
+                </DockPanel>
+            </StackPanel>
+            <Label Target="{Binding ElementName=Secret}" Content="Senha da identidade" Padding="0" Margin="0,12,0,4"/>
+            <PasswordBox x:Name="Secret" Padding="5"/>
+            <StackPanel x:Name="ConfirmPanel">
+                <Label Target="{Binding ElementName=ConfirmSecret}" Content="Confirmar senha" Padding="0" Margin="0,10,0,4"/>
+                <PasswordBox x:Name="ConfirmSecret" Padding="5"/>
+            </StackPanel>
+            <TextBlock x:Name="Feedback" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right" Margin="0,14,0,0">
+                <Button x:Name="Save" Content="Criar PFX…" IsDefault="True" Click="SaveFile" Padding="12,6"/>
+                <Button Content="Fechar" IsCancel="True" Margin="6,0,0,0" Padding="12,6"/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

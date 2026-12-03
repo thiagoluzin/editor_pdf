@@ -1,4 +1,10 @@
 using System.Text;
+using PDFStudio.Security;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.CrossReference;
+using UglyToad.PdfPig.Exceptions;
+using UglyToad.PdfPig.Tokens;
 
 namespace PDFStudio.Core.Editing;
 
@@ -43,12 +49,8 @@ public enum RecusaDeGravacao
 /// possivel: a tela promete gravacao, o <c>Ctrl+S</c> recusa.
 /// </para>
 /// <para>
-/// <b>Varredura de bytes, e isso e uma limitacao conhecida.</b> O marcador e
-/// procurado no arquivo inteiro (Latin1), como sempre foi: um stream que
-/// contivesse o <i>texto</i> <c>/ObjStm</c> daria falso positivo. A defesa nao
-/// e adivinhar melhor — e o <see cref="EditableCopyPreparer"/>, que
-/// <b>reconfere</b> o resultado e desiste em vez de entregar uma copia que
-/// ainda nao grava.
+/// A leitura estrutural examina o catálogo, o trailer e a tabela de referências.
+/// Em arquivos danificados, a varredura de bytes fornece um diagnóstico conservador.
 /// </para>
 /// </remarks>
 /// <param name="Recusa">O motivo, ou <see cref="RecusaDeGravacao.Nenhuma"/>.</param>
@@ -122,8 +124,14 @@ public sealed record SuporteDeGravacao(
     public static SuporteDeGravacao Avaliar(byte[] bytes, bool permitirPerdaDeAssinatura = false)
     {
         ArgumentNullException.ThrowIfNull(bytes);
+        using var stream = new MemoryStream(bytes, writable: false);
+        return Avaliar(stream, permitirPerdaDeAssinatura);
+    }
 
-        if (Contem(bytes, "/Encrypt"))
+    internal static SuporteDeGravacao Avaliar(Stream stream, bool permitirPerdaDeAssinatura)
+    {
+        var features = ReadDocumentFeatures(stream) ?? Scan(stream);
+        if (features.HasFlag(Features.Encrypted))
         {
             return new(
                 RecusaDeGravacao.Criptografado,
@@ -133,7 +141,16 @@ public sealed record SuporteDeGravacao(
                 string.Empty);
         }
 
-        if (Contem(bytes, "/Type/ObjStm") || Contem(bytes, "/Type /ObjStm"))
+        if (!permitirPerdaDeAssinatura && (features & (Features.Signature | Features.Packed | Features.XrefStream)) != 0)
+        {
+            stream.Position = 0;
+            var count = SignatureDetector.CountCurrentSignatures(stream);
+            if (count > 0 || (count is null && features.HasFlag(Features.Signature)))
+                return new(RecusaDeGravacao.Assinado, "assinado",
+                    "Este PDF está assinado. Confirme antes de salvar alterações que possam invalidar a assinatura.", string.Empty);
+        }
+
+        if (features.HasFlag(Features.Packed))
         {
             return new(
                 RecusaDeGravacao.ObjetosComprimidos,
@@ -146,7 +163,7 @@ public sealed record SuporteDeGravacao(
                 "salva esse formato — a recusa so apareceria no Ctrl+S, com o trabalho ja feito");
         }
 
-        if (Contem(bytes, "/Type/XRef") || Contem(bytes, "/Type /XRef"))
+        if (features.HasFlag(Features.XrefStream))
         {
             return new(
                 RecusaDeGravacao.XRefStream,
@@ -158,17 +175,7 @@ public sealed record SuporteDeGravacao(
                 "xref tradicional — a recusa so apareceria no Ctrl+S, com o trabalho ja feito");
         }
 
-        if (!permitirPerdaDeAssinatura && (Contem(bytes, "/Type/Sig") || Contem(bytes, "/Type /Sig")))
-        {
-            return new(
-                RecusaDeGravacao.Assinado,
-                "assinado (/Sig)",
-                "PDF assinado (/Sig): a edicao invalida a assinatura. Remova a assinatura " +
-                "antes de editar (S15) ou confirme a perda explicitamente.",
-                string.Empty);
-        }
-
-        if (Contem(bytes, "/Linearized"))
+        if (features.HasFlag(Features.Linearized))
         {
             return new(
                 RecusaDeGravacao.Linearizado,
@@ -183,37 +190,100 @@ public sealed record SuporteDeGravacao(
         return Gravavel;
     }
 
-    /// <summary>Mede um PDF no disco. O arquivo inteiro passa pela varredura.</summary>
+    /// <summary>Inspeciona o catálogo, o trailer e as referências cruzadas antes da gravação.</summary>
     /// <exception cref="IOException">O arquivo nao pode ser lido.</exception>
     public static SuporteDeGravacao AvaliarArquivo(string pdfPath, bool permitirPerdaDeAssinatura = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pdfPath);
-        return Avaliar(File.ReadAllBytes(pdfPath), permitirPerdaDeAssinatura);
+        using var stream = File.OpenRead(pdfPath);
+        return Avaliar(stream, permitirPerdaDeAssinatura);
     }
 
+    [Flags] private enum Features { None = 0, Encrypted = 1, Packed = 2, XrefStream = 4, Signature = 8, Linearized = 16 }
+    private static readonly (Features Feature, byte[] Bytes)[] Markers =
+    [
+        (Features.Encrypted, "/Encrypt"u8.ToArray()),
+        (Features.Packed, "/Type/ObjStm"u8.ToArray()), (Features.Packed, "/Type /ObjStm"u8.ToArray()),
+        (Features.XrefStream, "/Type/XRef"u8.ToArray()), (Features.XrefStream, "/Type /XRef"u8.ToArray()),
+        (Features.Signature, "/Sig"u8.ToArray()), (Features.Signature, "/ByteRange"u8.ToArray()),
+        (Features.Linearized, "/Linearized"u8.ToArray())
+    ];
+    private static readonly int Overlap = Markers.Max(m => m.Bytes.Length) - 1;
+
+    private static Features? ReadDocumentFeatures(Stream stream)
+    {
+        try
+        {
+            Span<byte> tail = stackalloc byte[(int)Math.Min(1024, stream.Length)];
+            stream.Seek(-tail.Length, SeekOrigin.End);
+            stream.ReadExactly(tail);
+            if (!Encoding.Latin1.GetString(tail).TrimEnd().EndsWith("%%EOF", StringComparison.Ordinal)) return null;
+
+            stream.Position = 0;
+            byte[] prefix = new byte[(int)Math.Min(4096, stream.Length)];
+            stream.ReadExactly(prefix);
+            var header = Encoding.Latin1.GetString(prefix);
+            int at = PdfDictionaryText.SkipWhitespace(header, 0);
+            for (int number = 0; number < 2 && at < header.Length && char.IsAsciiDigit(header[at]); number++)
+            {
+                while (at < header.Length && char.IsAsciiDigit(header[at])) at++;
+                at = PdfDictionaryText.SkipWhitespace(header, at);
+            }
+            string first = "";
+            if (header.AsSpan(at).StartsWith("obj", StringComparison.Ordinal))
+            {
+                int dict = PdfDictionaryText.SkipWhitespace(header, at + 3);
+                if (header.AsSpan(dict).StartsWith("<<", StringComparison.Ordinal))
+                    first = PdfDictionaryText.ReadBalancedDictionary(header, dict) ?? "";
+            }
+            stream.Position = 0;
+            using var pdf = PdfDocument.Open(stream, PdfReadOptions.Create());
+            var xref = pdf.Structure.CrossReferenceTable;
+            var catalog = pdf.Structure.Catalog.CatalogDictionary;
+            var flags = Features.None;
+            if (pdf.IsEncrypted || pdf.Structure.Trailer.EncryptionToken is not null ||
+                catalog.Data.ContainsKey("Encrypt")) flags |= Features.Encrypted;
+            if (xref.ObjectOffsets.Values.Any(offset => offset.Type == XrefEntryType.ObjectStream)) flags |= Features.Packed;
+            if (xref.Parts.Any(part => part.Type == CrossReferenceType.Stream)) flags |= Features.XrefStream;
+            if (catalog.Data.ContainsKey("AcroForm") || catalog.Data.ContainsKey("Perms")) flags |= Features.Signature;
+            if (PdfDictionaryText.FindTopLevelKey(first, "Linearized") >= 0) flags |= Features.Linearized;
+            // If the alleged catalog is actually a stream descriptor, retain the repair diagnosis.
+            if (catalog.Data.TryGetValue("Type", out var type) && type is NameToken name)
+            {
+                if (name.Data == "ObjStm") flags |= Features.Packed;
+                if (name.Data == "XRef") flags |= Features.XrefStream;
+            }
+            return flags;
+        }
+        catch (PdfDocumentEncryptedException) { return Features.Encrypted; }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException or IOException)) { return null; }
+        finally { stream.Position = 0; }
+    }
+
+    private static Features Scan(Stream stream)
+    {
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(65536 + Overlap);
+        try
+        {
+            var features = Features.None;
+            int retained = 0, read;
+            while ((read = stream.Read(buffer, retained, 65536)) > 0)
+            {
+                var data = buffer.AsSpan(0, read + retained);
+                foreach (var (flag, bytes) in Markers)
+                    if ((features & flag) == 0 && data.IndexOf(bytes) >= 0) features |= flag;
+                if (features.HasFlag(Features.Encrypted)) break;
+                retained = Math.Min(data.Length, Overlap);
+                data[^retained..].CopyTo(buffer);
+            }
+            return features;
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+    }
     /// <summary>
     /// O marcador aparece no arquivo? Latin1: um PDF nao e texto, mas os
     /// marcadores desta varredura sao ASCII e nao podem "casar" por acidente de
     /// encoding.
     /// </summary>
-    internal static bool Contem(byte[] bytes, string token)
-    {
-        var needle = Encoding.Latin1.GetBytes(token);
-        var last = bytes.Length - needle.Length;
-        for (var i = 0; i <= last; i++)
-        {
-            var match = true;
-            for (var j = 0; j < needle.Length; j++)
-            {
-                if (bytes[i + j] != needle[j]) { match = false; break; }
-            }
-
-            if (match)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool Contem(byte[] bytes, string token) => bytes.AsSpan().IndexOf(Encoding.Latin1.GetBytes(token)) >= 0;
 }

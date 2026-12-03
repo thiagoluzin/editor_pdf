@@ -17,8 +17,7 @@
         <!-- Rotacao da pagina (S15). O angulo vem do PageEntry; o giro e em
              torno do centro para a miniatura nao sair do lugar. -->
         <Style x:Key="Miniatura" TargetType="Image">
-            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
-            <Setter Property="RenderTransform">
+            <Setter Property="LayoutTransform">
                 <Setter.Value>
                     <RotateTransform Angle="{Binding Rotation}" />
                 </Setter.Value>
@@ -26,7 +25,7 @@
         </Style>
     </UserControl.Resources>
 
-    <ListBox x:Name="ThumbList"
+    <viewing:ThumbnailSelectionList x:Name="ThumbList"
              ItemsSource="{Binding Items}"
              SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
              SelectionMode="Extended"
@@ -45,6 +44,15 @@
              Background="Transparent"
              BorderThickness="0"
              Padding="4">
+        <ListBox.Style>
+            <Style TargetType="ListBox">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsGrid, RelativeSource={RelativeSource AncestorType=viewing:ThumbnailsPanel}}" Value="True">
+                        <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><viewing:ThumbnailGridPanel/></ItemsPanelTemplate></Setter.Value></Setter>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ListBox.Style>
 
         <!--
             A selecao vive no ITEM, nao no ListBox (armadilha 10 da S15): depois
@@ -78,9 +86,9 @@
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <Separator />
                             <MenuItem Header="Duplicar página"
-                                      ToolTip="Páginas com anotações ou campos de formulário não podem ser duplicadas nesta versão; o salvamento recusa esses casos."
                                       Command="{Binding PlacementTarget.Tag.DuplicateCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Imprimir páginas selecionadas…" Click="PrintSelectedPages"/>
                             <MenuItem Header="Inserir página em branco"
                                       Command="{Binding PlacementTarget.Tag.InsertBlankCommand,
                                                 RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
@@ -106,15 +114,29 @@
                     <StackPanel>
                         <!-- O espaco e reservado mesmo sem imagem: Width/Height
                              vem do tamanho real da pagina. -->
+                        <Grid HorizontalAlignment="Center">
+                        <viewing:PageEdgeShadow IsHitTestVisible="False"/>
+                        <Viewbox Margin="0,0,2,3" Stretch="Uniform" StretchDirection="DownOnly">
+                            <Viewbox.LayoutTransform>
+                                <ScaleTransform ScaleX="{Binding GridScale, RelativeSource={RelativeSource AncestorType=viewing:ThumbnailsPanel}}"
+                                                ScaleY="{Binding GridScale, RelativeSource={RelativeSource AncestorType=viewing:ThumbnailsPanel}}"/>
+                            </Viewbox.LayoutTransform>
+                            <Viewbox.Style><Style TargetType="Viewbox"><Style.Triggers>
+                                <DataTrigger Binding="{Binding IsGrid, RelativeSource={RelativeSource AncestorType=viewing:ThumbnailsPanel}}" Value="True">
+                                    <Setter Property="MaxWidth" Value="125"/><Setter Property="MaxHeight" Value="145"/>
+                                </DataTrigger>
+                            </Style.Triggers></Style></Viewbox.Style>
                         <Image Source="{Binding Image}"
                                Width="{Binding Width}"
                                Height="{Binding Height}"
                                Stretch="Fill"
                                Style="{StaticResource Miniatura}"
-                               RenderOptions.BitmapScalingMode="LowQuality" />
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Viewbox>
+                        </Grid>
                         <!-- DisplayNumber: a posicao atual, nao o indice no
                              arquivo — as duas divergem depois de reordenar. -->
-                        <TextBlock Text="{Binding DisplayNumber}"
+                        <TextBlock Text="{Binding Caption}"
                                    HorizontalAlignment="Center"
                                    FontSize="11"
                                    Margin="0,2,0,0"
@@ -131,5 +153,5 @@
                 </DataTemplate.Triggers>
             </DataTemplate>
         </ListBox.ItemTemplate>
-    </ListBox>
+    </viewing:ThumbnailSelectionList>
 </UserControl>

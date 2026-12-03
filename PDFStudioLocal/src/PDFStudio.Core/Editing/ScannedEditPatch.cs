@@ -16,7 +16,7 @@ public sealed record ScannedImageReplacement(ImageObject Image, ImageXObjectStre
 /// <param name="Images">Imagens cujos pixels mudaram — na prática, a do scan.</param>
 /// <param name="Layer">
 /// Camada pesquisável <b>completa</b> da página depois da edição, ou <c>null</c>
-/// para deixar a camada como está. Ver a observação sobre "completa" abaixo.
+/// para deixar a camada como está. Uma lista vazia apaga a camada de OCR do editor.
 /// </param>
 /// <param name="SharedReferenceCount">
 /// Quantas vezes o XObject da imagem é desenhado no documento (S14b). Maior que 1
@@ -48,4 +48,8 @@ public sealed record ScannedEditPatch(
     IReadOnlyList<ScannedImageReplacement> Images,
     IReadOnlyList<SearchableTextLine>? Layer = null,
     int SharedReferenceCount = 1,
-    bool AllowShared = false);
+    bool AllowShared = false,
+    bool IsolateImage = false)
+{
+    public PDFStudio.DocumentModel.ModelMatrix? DisplayToPage { get; init; }
+}

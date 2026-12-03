@@ -1,4 +1,6 @@
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFStudio.App.Services;
@@ -15,6 +17,17 @@ namespace PDFStudio.App.ViewModels;
 public sealed class ProtectPdfViewModel : ObservableObject
 {
     private readonly IPdfProtector _protector;
+    private string? _currentRevisionPath;
+    private string? _documentPath;
+    private string? ReadableSource => SamePath(SourcePath, _documentPath)
+        ? _currentRevisionPath ?? SourcePath : SourcePath;
+    private static bool SamePath(string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second)) return false;
+        try { return string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return false; }
+    }
+
     private readonly IPdfUnprotector _unprotector;
     private readonly IFileDialogService _dialogs;
 
@@ -25,6 +38,8 @@ public sealed class ProtectPdfViewModel : ObservableObject
     private bool _allowCopy = true;
     private bool _allowEdit = true;
     private bool _allowFillForms = true;
+    private bool _encryptMetadata = true;
+    private bool _encryptAttachmentsOnly;
     private bool _use256Bits = true;
     private bool _hasUnsavedEdits;
     private bool _isBusy;
@@ -99,6 +114,18 @@ public sealed class ProtectPdfViewModel : ObservableObject
         set => SetProperty(ref _allowPrint, value);
     }
 
+    public bool EncryptMetadata
+    {
+        get => _encryptMetadata;
+        set => SetProperty(ref _encryptMetadata, value);
+    }
+
+    public bool EncryptAttachmentsOnly
+    {
+        get => _encryptAttachmentsOnly;
+        set => SetProperty(ref _encryptAttachmentsOnly, value);
+    }
+
     public bool AllowCopy
     {
         get => _allowCopy;
@@ -152,12 +179,15 @@ public sealed class ProtectPdfViewModel : ObservableObject
         ? "Nenhum PDF selecionado."
         : Path.GetFileName(SourcePath);
 
-    public void Initialize(string? sourcePath, bool protectMode = true, bool hasUnsavedEdits = false)
+    public void Initialize(string? sourcePath, bool protectMode = true, bool hasUnsavedEdits = false, string? currentRevisionPath = null)
     {
+        _currentRevisionPath = currentRevisionPath;
+        _documentPath = sourcePath;
         HasUnsavedEdits = hasUnsavedEdits;
         IsProtectMode = protectMode;
         DestinationPath = null;
         SourcePath = sourcePath;
+        SuggestDestinationIfNeeded();
 
         if (!IsQpdfAvailable)
         {
@@ -165,28 +195,67 @@ public sealed class ProtectPdfViewModel : ObservableObject
         }
     }
 
+    private sealed record Policy(
+        [property: JsonRequired] int Version,
+        [property: JsonRequired] bool Use256Bits,
+        [property: JsonRequired] bool EncryptMetadata,
+        [property: JsonRequired] bool AllowPrint,
+        [property: JsonRequired] bool AllowCopy,
+        [property: JsonRequired] bool AllowEdit,
+        [property: JsonRequired] bool AllowFillForms);
+
+    internal void SavePolicy(string path)
+    {
+        var policy = new Policy(1, Use256Bits, EncryptMetadata, AllowPrint, AllowCopy, AllowEdit, AllowFillForms);
+        var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".pdfpolitica-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(policy, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temporary, path, true);
+            StatusText = $"Política salva em {Path.GetFileName(path)}.";
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    internal void LoadPolicy(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var policy = JsonSerializer.Deserialize<Policy>(stream);
+        if (policy?.Version != 1) throw new InvalidDataException("Versão de política de proteção desconhecida.");
+        Use256Bits = policy.Use256Bits;
+        EncryptMetadata = policy.EncryptMetadata;
+        AllowPrint = policy.AllowPrint;
+        AllowCopy = policy.AllowCopy;
+        AllowEdit = policy.AllowEdit;
+        AllowFillForms = policy.AllowFillForms;
+        StatusText = $"Política carregada de {Path.GetFileName(path)}.";
+    }
+
     public async Task<SecurityOperationResult> ProtectAsync(
         string? openPassword,
         string? permissionPassword,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(SourcePath) || !File.Exists(SourcePath))
+        var destination = DestinationPath;
+        if (IsBusy) return SecurityOperationResult.Falha(destination ?? "", "Aguarde a operação em andamento.");
+        var input = ReadableSource;
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(SourcePath) || !File.Exists(input))
         {
             var err = SecurityOperationResult.Falha(SourcePath ?? string.Empty, "Escolha um PDF de origem válido.");
             StatusText = err.Mensagem;
             return err;
         }
 
-        if (string.IsNullOrWhiteSpace(DestinationPath))
+        if (string.IsNullOrWhiteSpace(destination))
         {
             var err = SecurityOperationResult.Falha(SourcePath, "Escolha o arquivo PDF de destino.");
             StatusText = err.Mensagem;
             return err;
         }
 
-        if (string.Equals(Path.GetFullPath(SourcePath), Path.GetFullPath(DestinationPath), StringComparison.OrdinalIgnoreCase))
+        if (SamePath(SourcePath, destination))
         {
-            var err = SecurityOperationResult.Falha(DestinationPath, "O arquivo de destino deve ser diferente do arquivo de origem.");
+            var err = SecurityOperationResult.Falha(destination, "O arquivo de destino deve ser diferente do arquivo de origem.");
             StatusText = err.Mensagem;
             return err;
         }
@@ -199,14 +268,18 @@ public sealed class ProtectPdfViewModel : ObservableObject
                 Imprimir: AllowPrint,
                 Copiar: AllowCopy,
                 Editar: AllowEdit,
-                PreencherFormulario: AllowFillForms));
+                PreencherFormulario: AllowFillForms))
+            {
+                CriptografarMetadados = EncryptAttachmentsOnly ? false : EncryptMetadata,
+                SomenteAnexos = EncryptAttachmentsOnly
+            };
 
         IsBusy = true;
         StatusText = "Aplicando criptografia no PDF...";
         try
         {
             var result = await Task.Run(
-                () => _protector.Protect(SourcePath, DestinationPath, options, cancellationToken),
+                () => _protector.Protect(input, destination, options, cancellationToken),
                 cancellationToken).ConfigureAwait(true);
 
             StatusText = result.Sucesso
@@ -218,7 +291,7 @@ public sealed class ProtectPdfViewModel : ObservableObject
         catch (Exception ex)
         {
             Log.Error(ex, "Erro ao proteger PDF {Arquivo}", SourcePath);
-            var err = SecurityOperationResult.Falha(DestinationPath, ex.Message);
+            var err = SecurityOperationResult.Falha(destination, ex.Message);
             StatusText = $"Erro ao proteger: {ex.Message}";
             return err;
         }
@@ -232,14 +305,17 @@ public sealed class ProtectPdfViewModel : ObservableObject
         string password,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(SourcePath) || !File.Exists(SourcePath))
+        var destination = DestinationPath;
+        if (IsBusy) return SecurityOperationResult.Falha(destination ?? "", "Aguarde a operação em andamento.");
+        var input = ReadableSource;
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(SourcePath) || !File.Exists(input))
         {
             var err = SecurityOperationResult.Falha(SourcePath ?? string.Empty, "Escolha um PDF de origem válido.");
             StatusText = err.Mensagem;
             return err;
         }
 
-        if (string.IsNullOrWhiteSpace(DestinationPath))
+        if (string.IsNullOrWhiteSpace(destination))
         {
             var err = SecurityOperationResult.Falha(SourcePath, "Escolha o arquivo PDF de destino.");
             StatusText = err.Mensagem;
@@ -253,9 +329,9 @@ public sealed class ProtectPdfViewModel : ObservableObject
             return err;
         }
 
-        if (string.Equals(Path.GetFullPath(SourcePath), Path.GetFullPath(DestinationPath), StringComparison.OrdinalIgnoreCase))
+        if (SamePath(SourcePath, destination))
         {
-            var err = SecurityOperationResult.Falha(DestinationPath, "O arquivo de destino deve ser diferente do arquivo de origem.");
+            var err = SecurityOperationResult.Falha(destination, "O arquivo de destino deve ser diferente do arquivo de origem.");
             StatusText = err.Mensagem;
             return err;
         }
@@ -265,7 +341,7 @@ public sealed class ProtectPdfViewModel : ObservableObject
         try
         {
             var result = await Task.Run(
-                () => _unprotector.RemoverSenha(SourcePath, DestinationPath, password, cancellationToken),
+                () => _unprotector.RemoverSenha(input, destination, password, cancellationToken),
                 cancellationToken).ConfigureAwait(true);
 
             StatusText = result.Sucesso
@@ -277,7 +353,7 @@ public sealed class ProtectPdfViewModel : ObservableObject
         catch (Exception ex)
         {
             Log.Error(ex, "Erro ao remover senha de {Arquivo}", SourcePath);
-            var err = SecurityOperationResult.Falha(DestinationPath, ex.Message);
+            var err = SecurityOperationResult.Falha(destination, ex.Message);
             StatusText = $"Erro ao remover senha: {ex.Message}";
             return err;
         }
@@ -294,6 +370,7 @@ public sealed class ProtectPdfViewModel : ObservableObject
         {
             DestinationPath = null;
             SourcePath = chosen;
+            SuggestDestinationIfNeeded();
             HasUnsavedEdits = false;
         }
     }

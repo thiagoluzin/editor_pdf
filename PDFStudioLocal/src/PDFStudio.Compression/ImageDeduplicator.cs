@@ -1,3 +1,4 @@
+using PDFStudio.Security;
 using System.Security.Cryptography;
 using System.Text;
 using PDFStudio.DocumentModel;
@@ -124,7 +125,8 @@ public sealed class ImageDeduplicator : IImageDeduplicator
 
         var porId = pages.SelectMany(p => p.ImageObjects).ToDictionary(i => i.Id);
 
-        using var document = PdfDocument.Open(pdfPath);
+        using var pdfStream = File.OpenRead(pdfPath);
+        using var document = PdfDocument.Open(pdfStream, PdfReadOptions.Create());
 
         foreach (var candidate in candidates)
         {

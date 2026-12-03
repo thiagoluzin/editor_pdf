@@ -29,18 +29,22 @@ public static class BatchPlanner
     public static BatchPlan Plan(
         IReadOnlyList<string> sources,
         BatchOperation operation,
-        string? outputDirectory = null)
+        string? outputDirectory = null, PDFStudio.Office.OfficeExportFormat officeFormat = PDFStudio.Office.OfficeExportFormat.Word,
+        CancellationToken cancellationToken = default, bool includeSubfolders = false)
     {
         ArgumentNullException.ThrowIfNull(sources);
 
         var items = new List<BatchItem>();
         var skipped = new List<(string, string)>();
         var vistos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var destinos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mergeSources = new List<string>();
 
         // A expansao das pastas acontece ANTES do laco: assim o laco continua
         // sabendo lidar com uma coisa so — um caminho de arquivo candidato.
-        foreach (var source in Expandir(sources, skipped))
+        foreach (var source in Expandir(sources, skipped, includeSubfolders, outputDirectory, cancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(source))
             {
                 continue;
@@ -71,17 +75,40 @@ public static class BatchPlanner
                 continue;
             }
 
-            var (saida, motivo) = SaidaDe(cheio, operation, outputDirectory);
+            if (operation == BatchOperation.Mesclar)
+            {
+                mergeSources.Add(cheio);
+                continue;
+            }
+            var (saida, motivo) = SaidaDe(cheio, operation, outputDirectory, officeFormat);
             if (saida is null)
             {
                 skipped.Add((source, motivo!));
                 continue;
             }
 
-            items.Add(new BatchItem(cheio, saida, operation));
+            items.Add(new BatchItem(cheio, ReservarDestino(saida, destinos), operation));
         }
 
+        if (mergeSources.Count > 0 && skipped.Count == 0)
+        {
+            var first = mergeSources[0];
+            var directory = string.IsNullOrWhiteSpace(outputDirectory) ? Path.GetDirectoryName(first)! : Path.GetFullPath(outputDirectory);
+            var output = Path.Combine(directory, Path.GetFileNameWithoutExtension(first) + BatchCatalog.SufixoDe(operation) + ".pdf");
+            items.Add(new BatchItem(first, ReservarDestino(output, destinos), operation) { MergeSources = mergeSources });
+        }
         return new BatchPlan(items, skipped);
+    }
+
+    private static string ReservarDestino(string path, HashSet<string> reservados)
+    {
+        var candidate = path;
+        for (int copy = 2; File.Exists(candidate) || Directory.Exists(candidate) || !reservados.Add(candidate); copy++)
+        {
+            candidate = Path.Combine(Path.GetDirectoryName(path)!,
+                $"{Path.GetFileNameWithoutExtension(path)} ({copy}){Path.GetExtension(path)}");
+        }
+        return candidate;
     }
 
     /// <summary>
@@ -89,10 +116,8 @@ public static class BatchPlanner
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Não é recursivo, de propósito.</b> Arrastar a pasta "Documentos" de
-    /// alguém traria o disco inteiro para a fila — e a primeira coisa que o
-    /// usuário veria seria uma barra de progresso de horas que ele não pediu.
-    /// Uma pasta, um nível: se ele quiser o resto, arrasta a subpasta.
+    /// A busca nas subpastas depende da escolha na tela. A pasta de saída e
+    /// os links para diretórios ficam fora dessa busca.
     /// </para>
     /// <para>
     /// <b>Uma pasta ilegível não derruba o arrasto.</b> Acontece com pasta de
@@ -110,10 +135,13 @@ public static class BatchPlanner
     /// </para>
     /// </remarks>
     private static IEnumerable<string> Expandir(
-        IReadOnlyList<string> sources, List<(string, string)> skipped)
+        IReadOnlyList<string> sources, List<(string, string)> skipped, bool recursive, string? outputDirectory,
+        CancellationToken token)
     {
+        var output = string.IsNullOrWhiteSpace(outputDirectory) ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
         foreach (var source in sources)
         {
+            token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(source))
             {
                 continue;
@@ -125,31 +153,45 @@ public static class BatchPlanner
                 continue;
             }
 
-            string[] dentro;
-            try
+            var folders = new Stack<string>();
+            folders.Push(source);
+            int previousSkipped = skipped.Count;
+            bool found = false;
+            while (folders.TryPop(out var folder))
             {
-                dentro = Directory.GetFiles(
-                    source, "*.pdf", SearchOption.TopDirectoryOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                skipped.Add((source, $"não foi possível ler a pasta: {ex.Message}"));
-                continue;
+                token.ThrowIfCancellationRequested();
+                string[] files;
+                try
+                {
+                    files = Directory.GetFiles(folder, "*.pdf");
+                    if (recursive)
+                    {
+                        var children = new DirectoryInfo(folder).GetDirectories()
+                            .Where(d => !d.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                                !string.Equals(d.FullName, output, StringComparison.OrdinalIgnoreCase));
+                        foreach (var child in children.OrderByDescending(d => d.Name, StringComparer.OrdinalIgnoreCase))
+                            folders.Push(child.FullName);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    skipped.Add((folder, $"não foi possível ler a pasta: {ex.Message}"));
+                    continue;
+                }
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                foreach (var file in files)
+                {
+                    found = true;
+                    yield return file;
+                }
             }
 
-            if (dentro.Length == 0)
+            if (!found && skipped.Count == previousSkipped)
             {
                 // Uma pasta que nao rende nada tem de DIZER isso. Silencio aqui
                 // e o usuario arrastando a pasta certa e nao vendo nada
                 // acontecer, sem saber se o programa travou.
                 skipped.Add((source, "a pasta não tem nenhum PDF."));
-                continue;
-            }
-
-            Array.Sort(dentro, StringComparer.OrdinalIgnoreCase);
-            foreach (var arquivo in dentro)
-            {
-                yield return arquivo;
             }
         }
     }
@@ -158,11 +200,11 @@ public static class BatchPlanner
     /// A saída de um arquivo, ou o motivo da recusa.
     /// </summary>
     private static (string? Saida, string? Motivo) SaidaDe(
-        string source, BatchOperation operation, string? outputDirectory)
+        string source, BatchOperation operation, string? outputDirectory, PDFStudio.Office.OfficeExportFormat officeFormat)
     {
         var sufixo = BatchCatalog.SufixoDe(operation);
         var nome = Path.GetFileNameWithoutExtension(source);
-        var extensao = Path.GetExtension(source);
+        var extensao = operation == BatchOperation.Converter ? OfficeExtension(officeFormat) : Path.GetExtension(source);
 
         var destino = string.IsNullOrWhiteSpace(outputDirectory)
             ? Path.Combine(
@@ -181,4 +223,12 @@ public static class BatchPlanner
 
         return (cheio, null);
     }
+
+    public static string OfficeExtension(PDFStudio.Office.OfficeExportFormat format) => format switch
+    {
+        PDFStudio.Office.OfficeExportFormat.Word => ".docx",
+        PDFStudio.Office.OfficeExportFormat.Excel => ".xlsx",
+        PDFStudio.Office.OfficeExportFormat.PowerPoint => ".pptx",
+        _ => throw new ArgumentOutOfRangeException(nameof(format))
+    };
 }

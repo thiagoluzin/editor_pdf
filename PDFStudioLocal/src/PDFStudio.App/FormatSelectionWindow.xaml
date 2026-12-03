@@ -1,0 +1,42 @@
+<Window x:Class="PDFStudio.App.FormatSelectionWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Formatar trecho de texto" WindowStartupLocation="CenterOwner"
+        Width="710" Height="480" MinWidth="320" MinHeight="280" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button x:Name="ApplyButton" Content="Aplicar ao trecho" Click="ApplyFormat" IsDefault="True" Padding="12,4"/>
+            <Button Content="Cancelar" IsCancel="True" Padding="12,4" Margin="6,0,0,0"/>
+        </WrapPanel>
+        <StackPanel DockPanel.Dock="Top">
+            <Label Content="_Parágrafo da página" Target="{Binding ElementName=Paragraphs}"/>
+            <ComboBox x:Name="Paragraphs" SelectionChanged="ChangeParagraph" DisplayMemberPath="Text" TextSearch.TextPath="Text" MaxDropDownHeight="260"/>
+            <Label Content="Selecione o _trecho que deseja formatar" Target="{Binding ElementName=SourceText}"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+            <Label Content="_Formatação" Target="{Binding ElementName=Format}"/>
+            <WrapPanel>
+                <ComboBox x:Name="Format" SelectedIndex="0" MinWidth="155" SelectionChanged="ChangeFormat">
+                    <ComboBoxItem Content="Negrito" Tag="bold"/><ComboBoxItem Content="Itálico" Tag="italic"/>
+                    <ComboBoxItem Content="Sublinhado" Tag="underline"/><ComboBoxItem Content="Sobrescrito" Tag="superscript"/>
+                    <ComboBoxItem Content="Subscrito" Tag="subscript"/><ComboBoxItem Content="Remover negrito" Tag="unbold"/>
+                    <ComboBoxItem Content="Remover itálico" Tag="unitalic"/><ComboBoxItem Content="Remover sublinhado" Tag="ununderline"/>
+                    <ComboBoxItem Content="Espaçamento entre caracteres (pt)" Tag="char_spacing"/>
+                    <ComboBoxItem Content="Escala horizontal (%)" Tag="scale"/>
+                    <ComboBoxItem Content="Tamanho da letra (pt)" Tag="size"/>
+                    <ComboBoxItem Content="Cor do texto (#RRGGBB)" Tag="color"/>
+                    <ComboBoxItem Content="Fonte da página" Tag="font_resource"/>
+                    <ComboBoxItem Content="Entrelinha do parágrafo (% do tamanho da letra)" Tag="line_spacing"/>
+                    <ComboBoxItem Content="Alinhar parágrafo à esquerda" Tag="left"/>
+                    <ComboBoxItem Content="Centralizar parágrafo" Tag="center"/>
+                    <ComboBoxItem Content="Alinhar parágrafo à direita" Tag="right"/>
+                    <ComboBoxItem Content="Justificar parágrafo" Tag="justify"/>
+                </ComboBox>
+                <ComboBox x:Name="Typeface" MinWidth="150" MaxWidth="310" DisplayMemberPath="Label" Margin="6,0,0,0"
+                          AutomationProperties.Name="Fonte da página" Visibility="Collapsed"/>
+                <TextBox x:Name="ValueBox" Width="70" Margin="6,0,0,0" AutomationProperties.Name="Valor da formatação"/>
+            </WrapPanel>
+            <TextBlock x:Name="Message" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <TextBox x:Name="SourceText" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsInactiveSelectionHighlightEnabled="True"
+                 AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="18" Padding="8"/>
+    </DockPanel>
+</Window>

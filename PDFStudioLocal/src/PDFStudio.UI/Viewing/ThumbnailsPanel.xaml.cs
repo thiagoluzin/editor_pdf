@@ -9,6 +9,21 @@ using Serilog;
 
 namespace PDFStudio.UI.Viewing;
 
+public sealed record PageFilesDroppedEventArgs(IReadOnlyList<string> Paths, int Page, bool Before);
+public sealed record DocumentPagesDroppedEventArgs(ThumbnailsPanel Source, IReadOnlyList<int> Pages, int Page, bool Before);
+
+public sealed class ThumbnailSelectionList : ListBox
+{
+    internal void SelectPages(IReadOnlyList<ThumbnailItemViewModel> items) => SetSelectedItems(items);
+
+    protected override void OnSelectionChanged(SelectionChangedEventArgs e)
+    {
+        base.OnSelectionChanged(e);
+        foreach (var item in e.RemovedItems.OfType<ThumbnailItemViewModel>()) item.IsSelected = false;
+        foreach (var item in e.AddedItems.OfType<ThumbnailItemViewModel>()) item.IsSelected = true;
+    }
+}
+
 /// <summary>
 /// Painel lateral de miniaturas. So faz a ponte com a view: nada de regra
 /// de negocio (o trabalho esta em <see cref="ThumbnailsViewModel"/>).
@@ -45,6 +60,8 @@ public partial class ThumbnailsPanel : UserControl
 
     private Point? _dragOrigin;
     private bool _dragging;
+    private string _documentDragId = Guid.NewGuid().ToString("N");
+    private static (ThumbnailsPanel Source, ThumbnailsViewModel Document, IReadOnlyList<int> Pages)? _pagesInTransit;
 
     public ThumbnailsPanel()
     {
@@ -53,9 +70,65 @@ public partial class ThumbnailsPanel : UserControl
     }
 
     private ThumbnailsViewModel? ViewModel => DataContext as ThumbnailsViewModel;
+    public static readonly DependencyProperty IsGridProperty = DependencyProperty.Register(nameof(IsGrid), typeof(bool), typeof(ThumbnailsPanel));
+    public bool IsGrid { get => (bool)GetValue(IsGridProperty); set => SetValue(IsGridProperty, value); }
+    public static readonly DependencyProperty GridScaleProperty = DependencyProperty.RegisterAttached(nameof(GridScale), typeof(double), typeof(ThumbnailsPanel),
+        new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsMeasure),
+        value => value is double scale && scale is >= 0.5 and <= 2.0);
+    public double GridScale { get => (double)GetValue(GridScaleProperty); set => SetValue(GridScaleProperty, value); }
+    public void SelectPages(IReadOnlyList<ThumbnailItemViewModel> items) => ThumbList.SelectPages(items);
+    public event EventHandler<PageFilesDroppedEventArgs>? PageFilesDropped;
+    public event EventHandler<DocumentPagesDroppedEventArgs>? DocumentPagesDropped;
+    public event EventHandler<IReadOnlyList<int>>? PrintPagesRequested;
+    private void PrintSelectedPages(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel?.SelectedDisplayPages() is { Count: > 0 } pages) PrintPagesRequested?.Invoke(this, pages);
+    }
+
+    private (int Page, bool Before)? InsertionAt(Point point)
+    {
+        if (ViewModel is not { HasPageManager: true } vm || vm.Items.Count == 0 ||
+            !new Rect(ThumbList.RenderSize).Contains(point)) return null;
+        var hit = Ancestor(VisualTreeHelper.HitTest(ThumbList, point)?.VisualHit);
+        int page = hit is null ? vm.Items.Count : ThumbList.ItemContainerGenerator.IndexFromContainer(hit) + 1;
+        var local = hit is null ? default : ThumbList.TranslatePoint(point, hit);
+        bool before = hit is not null && (IsGrid ? local.X <= hit.ActualWidth / 2 : local.Y <= hit.ActualHeight / 2);
+        return page > 0 ? (page, before) : null;
+    }
+
+    internal bool TryDropFiles(IDataObject data, Point point, bool apply)
+    {
+        if (PageFilesDropped is null || !data.GetDataPresent(DataFormats.FileDrop, false) ||
+            InsertionAt(point) is not { } at) return false;
+        if (apply)
+        {
+            if (data.GetData(DataFormats.FileDrop, false) is not string[] { Length: > 0 } paths) return false;
+            PageFilesDropped.Invoke(this, new PageFilesDroppedEventArgs(paths, at.Page, at.Before));
+        }
+        return true;
+    }
+
+    internal bool TryDropDocumentPages(IDataObject data, Point point, bool apply)
+    {
+        if (DocumentPagesDropped is null || _pagesInTransit is not { } drag || drag.Document == ViewModel ||
+            drag.Source.ViewModel != drag.Document || !data.GetDataPresent(PageDragFormat, false) ||
+            !Equals(data.GetData(PageDragFormat, false), drag.Source._documentDragId) || InsertionAt(point) is not { } at) return false;
+        if (apply) DocumentPagesDropped(this, new(drag.Source, drag.Pages, at.Page, at.Before));
+        return true;
+    }
+
+    internal void DragSelectedPages(Action<IDataObject> drag)
+    {
+        if (_pagesInTransit != null || ViewModel is not { } document || document.SelectedDisplayPages() is not { Count: > 0 } pages) return;
+        _pagesInTransit = (this, document, pages);
+        try { drag(new DataObject(PageDragFormat, _documentDragId)); }
+        finally { _pagesInTransit = null; }
+    }
 
     private void OnDataContextChanged(object sender, System.Windows.DependencyPropertyChangedEventArgs e)
     {
+        _documentDragId = Guid.NewGuid().ToString("N");
+        _dragOrigin = null;
         if (e.OldValue is ThumbnailsViewModel previous)
         {
             previous.ScrollIntoViewRequested -= OnScrollIntoViewRequested;
@@ -99,7 +172,7 @@ public partial class ThumbnailsPanel : UserControl
         // Com varias paginas selecionadas, o ListBox reduziria a selecao ao
         // item clicado. Marcar o evento como tratado protege o conjunto para
         // que o arrasto mova tudo — e nao so a pagina agarrada (armadilha 11).
-        if (item.IsSelected && ViewModel.Items.Count(i => i.IsSelected) > 1)
+        if (Keyboard.Modifiers == ModifierKeys.None && item.IsSelected && ViewModel.Items.Count(i => i.IsSelected) > 1)
         {
             e.Handled = true;
         }
@@ -138,7 +211,7 @@ public partial class ThumbnailsPanel : UserControl
         {
             // DoDragDrop bloqueia ate o drop (ou o cancelamento). Por isso o
             // _dragging existe: o PreviewMouseMove continua chegando.
-            DragDrop.DoDragDrop(ThumbList, new DataObject(PageDragFormat, "pages"), DragDropEffects.Move);
+            DragSelectedPages(data => DragDrop.DoDragDrop(ThumbList, data, DragDropEffects.Move | DragDropEffects.Copy));
         }
         catch (COMException ex)
         {
@@ -154,7 +227,14 @@ public partial class ThumbnailsPanel : UserControl
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(PageDragFormat))
+        var point = e.GetPosition(ThumbList);
+        if (TryDropDocumentPages(e.Data, point, false) || TryDropFiles(e.Data, point, false))
+        {
+            e.Effects = e.AllowedEffects & DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
+        if (!Equals(e.Data.GetData(PageDragFormat, false), _documentDragId))
         {
             // Nao e reordenacao: deixa o efeito como "nenhum" e segue a vida.
             e.Effects = DragDropEffects.None;
@@ -168,9 +248,16 @@ public partial class ThumbnailsPanel : UserControl
 
     private void OnDrop(object sender, DragEventArgs e)
     {
+        var point = e.GetPosition(ThumbList);
+        if (e.AllowedEffects.HasFlag(DragDropEffects.Copy) && (TryDropDocumentPages(e.Data, point, true) || TryDropFiles(e.Data, point, true)))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
         _dragOrigin = null;
 
-        if (ViewModel is null || !ViewModel.HasPageManager || !e.Data.GetDataPresent(PageDragFormat))
+        if (ViewModel is null || !ViewModel.HasPageManager || !Equals(e.Data.GetData(PageDragFormat, false), _documentDragId))
         {
             return;
         }
@@ -222,7 +309,8 @@ public partial class ThumbnailsPanel : UserControl
 
         var bounds = item.TransformToVisual(ThumbList).TransformBounds(
             new Rect(0, 0, item.ActualWidth, item.ActualHeight));
-        var after = e.GetPosition(ThumbList).Y > bounds.Top + (bounds.Height / 2.0);
+        var point = e.GetPosition(ThumbList);
+        var after = IsGrid ? point.X > bounds.Left + bounds.Width / 2 : point.Y > bounds.Top + bounds.Height / 2;
 
         var flags = ViewModel.Items.Select(i => i.IsSelected).ToList();
         return PageDropTarget.Compute(index, after, flags, ViewModel.Items.Count);

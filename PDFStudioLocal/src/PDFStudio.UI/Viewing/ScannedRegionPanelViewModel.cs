@@ -117,6 +117,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     public IAsyncRelayCommand PreverCommand { get; }
 
     public IRelayCommand AplicarCommand { get; }
+    public event EventHandler? DecisionsChanged;
 
     public IRelayCommand DesfazerCommand { get; }
 
@@ -172,6 +173,14 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     // texto → número (armadilha 10) mora no parser do motor, com cultura
     // invariante; a VM nunca converte número por conta própria.
     private string _tamanhoFonte = string.Empty;
+    private string _fontFamily = string.Empty;
+    public string FontFamily
+    {
+        get => _fontFamily;
+        set { if (SetProperty(ref _fontFamily, value)) DescartarPrevia(); }
+    }
+    private static readonly Lazy<string[]> FontList = new(() => SKFontManager.Default.FontFamilies.Order(StringComparer.CurrentCultureIgnoreCase).ToArray());
+    public IReadOnlyList<string> InstalledFonts => FontList.Value;
 
     /// <summary>Corpo em pixels digitado ("12.5"); vazio usa o estimado.</summary>
     public string TamanhoFonte
@@ -262,8 +271,10 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         FecharSessao();
         _pageIndex = pageIndex;
         Rows.Clear();
+        OnPropertyChanged(nameof(HasSelectedRegion));
         NovoTexto = string.Empty;
         TamanhoFonte = string.Empty;
+        FontFamily = string.Empty;
         CorHex = string.Empty;
         DeslocamentoX = string.Empty;
         DeslocamentoY = string.Empty;
@@ -318,20 +329,26 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     /// atingida pelo clique normalizado (<c>0..1</c>) sobre a imagem da página.
     /// </summary>
     public bool SelecionarPorPontoNormalizado(int pageIndex, double normalizedX, double normalizedY)
+        => PickRegion(pageIndex, normalizedX, normalizedY) != null;
+
+    public bool HasSelectedRegion => Visivel && Rows.Any(row => row.IsSelected);
+
+    internal ScannedEditRegion? PickRegion(int pageIndex, double normalizedX, double normalizedY)
     {
         var estado = _store.Estado(pageIndex);
         if (estado is null || !estado.Plano.SupportsRegionEditing)
         {
-            return false;
+            return null;
         }
 
-        if (!Visivel || _pageIndex != pageIndex)
+        bool open = !Visivel || _pageIndex != pageIndex;
+        if (open && estado.Decisoes.Count != 0)
         {
             Abrir(pageIndex);
         }
 
         var region = ScannedRegionHitTester.HitTestNormalized(
-            estado.Plano,
+            (_pageIndex == pageIndex ? _sessao?.CurrentPlan() : null) ?? estado.Plano,
             estado.Ocr.BitmapWidth,
             estado.Ocr.BitmapHeight,
             normalizedX,
@@ -339,17 +356,30 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
 
         if (region is null)
         {
-            return false;
+            return null;
         }
 
+        if (!Visivel || _pageIndex != pageIndex) Abrir(pageIndex);
         var row = Rows.FirstOrDefault(r => ReferenceEquals(r.Region, region) || r.Region.Text.Id == region.Text.Id);
         if (row is null)
         {
-            return false;
+            return null;
         }
 
-        Selecionar(row);
-        return true;
+        if (!row.IsSelected) Selecionar(row);
+        return region;
+    }
+
+    internal async Task MovePickedRegionAsync(ScannedEditRegion region, int dx, int dy)
+    {
+        if (!Visivel || region.Text.PageIndex != _pageIndex || dx == 0 && dy == 0 ||
+            !Rows.Any(row => row.IsSelected && row.Region.Text.Id == region.Text.Id)) return;
+        DeslocamentoX = dx.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        DeslocamentoY = dy.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var preview = PreverAsync();
+        int sequence = _previsaoSeq;
+        await preview;
+        if (sequence == _previsaoSeq && _pedidoPrevisto?.Decision.Region.Text.Id == region.Text.Id && PodeAplicar()) Aplicar();
     }
 
     private void Selecionar(ScannedRegionRow? row)
@@ -367,6 +397,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         // O texto novo começa do que o OCR leu — editar um valor costuma ser
         // trocar dois dígitos, não redigitar a linha inteira.
         NovoTexto = row.AppliedText ?? row.CurrentText;
+        OnPropertyChanged(nameof(HasSelectedRegion));
         AvisoRegiao = row.Region.Warning;
         ErrosParse = null;
 
@@ -377,7 +408,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
     }
 
     private bool PodePrever() =>
-        Visivel && Rows.Any(r => r.IsSelected) && !string.IsNullOrWhiteSpace(NovoTexto);
+        Visivel && Rows.Any(r => r.IsSelected);
 
     /// <summary>O Edit pesado (máscara + inpaint) roda fora da UI (S20e). O
     /// token é cancelado quando a prévia fica obsoleta: novo Prever, seleção
@@ -409,7 +440,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
 
         // S20d: o parse vem ANTES de criar sessão — erro de campo e recusa de
         // edição identidade não precisam do bitmap de ~33 MB para dizer não.
-        var ajustes = ScannedEditOptionsParser.Parse(TamanhoFonte, CorHex, DeslocamentoX, DeslocamentoY);
+        var ajustes = ScannedEditOptionsParser.Parse(TamanhoFonte, CorHex, DeslocamentoX, DeslocamentoY, FontFamily);
         ErrosParse = ajustes.Erros.Count == 0 ? null : string.Join(" · ", ajustes.Erros);
         if (!ajustes.Valida)
         {
@@ -444,7 +475,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
             new ScannedEditDecision(row.Region, NovoTexto, ajustes.Options), seq);
 
         ScannedEditPreview? previa = null;
-        var falhou = false;
+        string? failure = null;
         try
         {
             previa = await sessao.PreverAsync(pedido.Decision.Region, pedido.Decision.NewText, pedido.Decision.Options, ct).ConfigureAwait(true);
@@ -459,16 +490,16 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         }
         catch (InvalidOperationException)
         {
-            falhou = true; // Corrida de estado: recomeça o ciclo do estado novo.
+            failure = "A página mudou enquanto a prévia era composta. Ajuste e preveja de novo.";
         }
+        catch (ArgumentOutOfRangeException ex) { failure = ex.Message; }
 
         if (seq != _previsaoSeq || !ReferenceEquals(sessao, _sessao)
             || !ReferenceEquals(estado, _store.Estado(pedido.PageIndex)) || !Visivel) return;
 
-        if (falhou)
+        if (failure != null)
         {
-            AvisoRegiao =
-                "A página mudou enquanto a prévia era composta. Ajuste e preveja de novo.";
+            AvisoRegiao = failure;
             return;
         }
 
@@ -516,6 +547,9 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         var pedido = _pedidoPrevisto!;
         pedido.Session.Aplicar();
         _store.AdicionarDecisao(pedido.PageIndex, pedido.Decision);
+        DeslocamentoX = DeslocamentoY = string.Empty;
+        TamanhoFonte = CorHex = FontFamily = string.Empty;
+        DecisionsChanged?.Invoke(this, EventArgs.Empty);
         AtualizarLinhas();
 
         // A prévia foi promovida — ela não é mais preview, é estado. Um novo
@@ -540,6 +574,7 @@ public sealed partial class ScannedRegionPanelViewModel : ObservableObject, IDis
         // O armazém acompanha a sessão — a decisão removida sai da fonte do
         // save (a sessão é a dona do bitmap, o armazém é a dona do registro).
         _store.RemoverUltimaDecisao(_pageIndex);
+        DecisionsChanged?.Invoke(this, EventArgs.Empty);
 
         AtualizarLinhas();
 

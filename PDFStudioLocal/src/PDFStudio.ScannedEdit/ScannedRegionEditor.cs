@@ -1,5 +1,6 @@
 using PDFStudio.DocumentModel;
 using PDFStudio.Imaging;
+using OpenCvSharp;
 using SkiaSharp;
 
 namespace PDFStudio.ScannedEdit;
@@ -124,6 +125,11 @@ public static class ScannedRegionEditor
         }
 
         RequireSameResolution(page, region.Image);
+        bool moved = opt.OffsetX != 0 || opt.OffsetY != 0;
+        if (moved && (!double.IsFinite(opt.OffsetX) || !double.IsFinite(opt.OffsetY) ||
+            region.Bounds.Left + opt.OffsetX < 0 || region.Bounds.Top + opt.OffsetY < 0 ||
+            region.Bounds.Right + opt.OffsetX > page.Width || region.Bounds.Bottom + opt.OffsetY > page.Height))
+            throw new ArgumentOutOfRangeException(nameof(options), "O deslocamento colocaria a linha fora da página.");
 
         var avisos = new List<string>();
         if (region.Warning is not null)
@@ -156,8 +162,13 @@ public static class ScannedRegionEditor
 
                 // 3. Estilo (fonte, corpo, cor) e 4. redesenho do texto novo.
                 var estilo = ScannedTextStyle.FromOcr(region.Text).With(opt);
+                bool moveInk = moved && newText == region.CurrentText && opt.FontFamily == null &&
+                    opt.FontSize == null && opt.Color == null;
+                if (moveInk) MoveInk(paginaBgr, fundo, mask, opt.OffsetX, opt.OffsetY);
                 var imagem = SkiaBitmapBridge.ToBitmap(fundo);
-                var desenho = ScannedTextRenderer.Draw(imagem, region, newText, estilo, opt);
+                var desenho = moveInk
+                    ? new ScannedRenderReport(region.Text.Width, region.Text.Width, 1, region.Text.Baseline - region.Text.Y, region.Text.Angle, null)
+                    : ScannedTextRenderer.Draw(imagem, region, newText, estilo, opt);
 
                 if (desenho.Warning is not null)
                 {
@@ -165,8 +176,12 @@ public static class ScannedRegionEditor
                 }
 
                 var antes = ScannedTextRenderer.CropZoom(page, region.Bounds);
-                var depois = ScannedTextRenderer.CropZoom(imagem, region.Bounds);
-                var comparacao = ScannedTextRenderer.CompareZoom(page, imagem, region.Bounds);
+                int Pan(double delta) => (int)Math.Round(delta - Math.Clamp(delta,
+                    -ScannedTextRenderer.PreviewMargin, ScannedTextRenderer.PreviewMargin));
+                var destination = new Rect(region.Bounds.X + Pan(opt.OffsetX),
+                    region.Bounds.Y + Pan(opt.OffsetY), region.Bounds.Width, region.Bounds.Height);
+                var depois = ScannedTextRenderer.CropZoom(imagem, destination);
+                var comparacao = ScannedTextRenderer.CompareCrops(antes, depois);
 
                 var relatorio = new ScannedRegionReport(
                     mascara.InkPixels,
@@ -186,45 +201,60 @@ public static class ScannedRegionEditor
                     antes,
                     depois,
                     comparacao,
-                    UpdatedText(region, newText, desenho.TargetWidthPx, estilo),
+                    UpdatedText(region, newText, desenho, estilo, opt),
                     relatorio);
             }
         }
     }
 
-    /// <summary>
-    /// A linha do OCR com o texto novo, pronta para a camada pesquisável.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>O que muda e o que fica.</b> Muda o texto e o corpo (o corpo desenhado
-    /// pode ter sido ajustado à mão). Ficam a posição e a <b>largura</b>: o texto
-    /// novo foi comprimido para caber exatamente no espaço do antigo, então o
-    /// retângulo de destaque da busca continua caindo em cima da linha da imagem.
-    /// Se a largura fosse recalculada pelo corpo novo, o destaque sairia do lugar.
-    /// </para>
-    /// <para>
-    /// <b>A confiança vai a 1,0 — e isso é informação, não otimismo.</b> O que
-    /// está ali já não é reconhecimento: é o que o usuário digitou. Manter a
-    /// confiança antiga faria a região continuar marcada como duvidosa para
-    /// sempre, avisando sobre um texto que ninguém mais precisa conferir.
-    /// </para>
-    /// </remarks>
-    private static OCRObject UpdatedText(
-        ScannedEditRegion region, string newText, double widthPx, ScannedTextStyle estilo) =>
-        new()
+    // Transfere a diferença de cor entre a tinta e o fundo reconstruído. O
+    // recorte é independente do destino, inclusive em movimentos sobrepostos.
+    private static void MoveInk(Mat original, Mat background, Mat mask, double dx, double dy)
+    {
+        var bounds = Cv2.BoundingRect(mask);
+        if (bounds.Width == 0 || bounds.Height == 0) return;
+        using var source = new Mat(original, bounds);
+        using var clean = new Mat(background, bounds);
+        using var ink = new Mat();
+        Cv2.Subtract(source, clean, ink, dtype: MatType.CV_16S);
+        int x = (int)Math.Floor(bounds.X + dx), y = (int)Math.Floor(bounds.Y + dy);
+        var target = new Rect(Math.Max(0, x), Math.Max(0, y),
+            Math.Min(background.Width, x + bounds.Width + 1) - Math.Max(0, x),
+            Math.Min(background.Height, y + bounds.Height + 1) - Math.Max(0, y));
+        using var transform = Mat.Eye(2, 3, MatType.CV_64F).ToMat();
+        transform.Set(0, 2, bounds.X + dx - target.X);
+        transform.Set(1, 2, bounds.Y + dy - target.Y);
+        using var shifted = new Mat();
+        Cv2.WarpAffine(ink, shifted, transform, target.Size);
+        using var destination = new Mat(background, target);
+        Cv2.Add(destination, shifted, destination, dtype: MatType.CV_8U);
+    }
+
+    /// <summary>A linha pesquisável acompanha a posição e a largura desenhadas.</summary>
+    private static OCRObject UpdatedText(ScannedEditRegion region, string newText, ScannedRenderReport draw,
+        ScannedTextStyle estilo, ScannedEditOptions options)
+    {
+        var text = region.Text;
+        OcrPoint Shift(OcrPoint p) => new(p.X + options.OffsetX, p.Y + options.OffsetY);
+        var q = text.Quad;
+        var quad = draw.DrawnQuad ?? (q == OcrQuad.Empty ? q :
+            new OcrQuad(Shift(q.TopLeft), Shift(q.TopRight), Shift(q.BottomRight), Shift(q.BottomLeft)));
+        (double X, double Y, double Width, double Height) bounds = draw.DrawnQuad?.Bounds ??
+            (text.X + options.OffsetX, text.Y + options.OffsetY, text.Width, text.Height);
+        double baseline = draw.DrawnQuad.HasValue ? bounds.Y + draw.BaselineFraction * bounds.Height : text.Baseline + options.OffsetY;
+        return new()
         {
             Id = region.Text.Id,
             PageIndex = region.Text.PageIndex,
             Text = newText,
             Confidence = 1.0,
-            X = region.Text.X,
-            Y = region.Text.Y,
-            Width = widthPx > 0 ? widthPx : region.Text.Width,
-            Height = region.Text.Height,
+            X = bounds.X,
+            Y = bounds.Y,
+            Width = bounds.Width,
+            Height = bounds.Height,
             Angle = region.Text.Angle,
-            Baseline = region.Text.Baseline,
-            Quad = region.Text.Quad,
+            Baseline = baseline,
+            Quad = quad,
             FontEstimate = DescreverFamilia(estilo),
             FontSizeEstimate = estilo.FontSizePx,
             Color = estilo.Color,
@@ -233,6 +263,7 @@ public static class ScannedRegionEditor
             Paragraph = region.Text.Paragraph,
             TableCell = region.Text.TableCell,
         };
+    }
 
     /// <summary>Família e peso no vocabulário de <see cref="OCRObject.FontEstimate"/>.</summary>
     private static string DescreverFamilia(ScannedTextStyle estilo) =>

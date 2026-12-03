@@ -37,21 +37,17 @@ public static class OrientationStep
         using var bin = ImageStats.ThresholdForeground(gray);
 
         // --- Estágio 1: eixo -------------------------------------------------
-        double s0 = AxisScore(bin, 0, ct);
-        double s90 = AxisScore(bin, 90, ct);
-        double s180 = AxisScore(bin, 180, ct);
-        double s270 = AxisScore(bin, 270, ct);
-
-        double axisHorizontal = Math.Max(s0, s180);
-        double axisVertical = Math.Max(s90, s270);
+        ct.ThrowIfCancellationRequested();
+        double axisHorizontal = ImageStats.HorizontalProjectionVariance(bin);
+        double axisVertical = ImageStats.VerticalProjectionVariance(bin);
         int baseRotation = axisHorizontal >= axisVertical ? 0 : 90;
 
         // --- Estágio 2: polaridade ------------------------------------------
-        using var axisCorrected = ImageStats.RotateImage(bin, baseRotation, Scalar.All(0));
+        using var axisCorrected = RotateToUpright(bin, (Orientation)baseRotation);
         double polarity = PolarityScore(axisCorrected);
         int correction = polarity >= 0 ? baseRotation : (baseRotation + 180) % 360;
 
-        double denom = Math.Max(Math.Max(Math.Abs(axisHorizontal), Math.Abs(axisVertical)), 1e-6);
+        double denom = Math.Max(axisHorizontal + axisVertical, 1e-6);
         double confidence = Math.Abs(axisHorizontal - axisVertical) / denom;
 
         return new OrientationResult((Orientation)correction, confidence);
@@ -67,16 +63,17 @@ public static class OrientationStep
             throw new ArgumentNullException(nameof(src));
         ImageStats.RequireNotEmpty(src, nameof(src));
 
-        return ImageStats.RotateImage(src, (int)orientation, Scalar.All(255));
-    }
-
-    private static double AxisScore(Mat bin, int rotation, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        using var rot = ImageStats.RotateImage(bin, rotation, Scalar.All(0));
-        double h = ImageStats.HorizontalProjectionVariance(rot);
-        double v = ImageStats.VerticalProjectionVariance(rot);
-        return h - v;
+        if (orientation == Orientation.Rotate0) return src.Clone();
+        var rotation = orientation switch
+        {
+            Orientation.Rotate90 => RotateFlags.Rotate90Counterclockwise,
+            Orientation.Rotate180 => RotateFlags.Rotate180,
+            Orientation.Rotate270 => RotateFlags.Rotate90Clockwise,
+            _ => throw new ArgumentOutOfRangeException(nameof(orientation))
+        };
+        var result = new Mat();
+        Cv2.Rotate(src, result, rotation);
+        return result;
     }
 
     /// <summary>

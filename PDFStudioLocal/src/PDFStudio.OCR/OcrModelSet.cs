@@ -37,17 +37,29 @@ public sealed class OcrModelSet
     /// </summary>
     public const int ExpectedRecognitionClasses = 187;
 
-    private OcrModelSet(string directory)
+    private OcrModelSet(string directory, OcrRecognitionProfile? profile = null)
     {
         Directory = directory;
         DetectionPath = Path.Combine(directory, DetectionFileName);
-        RecognitionPath = Path.Combine(directory, RecognitionFileName);
+        Profile = profile;
+        RecognitionPath = Path.Combine(directory, profile?.File ?? RecognitionFileName);
         ClassificationPath = Path.Combine(directory, ClassificationFileName);
         RecognitionKeysPath = Path.Combine(directory, RecognitionKeysFileName);
     }
 
     /// <summary>Diretorio que contem os modelos.</summary>
     public string Directory { get; }
+    public OcrRecognitionProfile? Profile { get; }
+    public OcrModelSet ForLanguage(OcrRecognitionProfile profile)
+    {
+        if (!OcrRecognitionProfile.All.Contains(profile)) throw new ArgumentOutOfRangeException(nameof(profile));
+        if (profile == OcrRecognitionProfile.Default) return FromDirectory(Directory);
+        var set = new OcrModelSet(Directory, profile);
+        using var stream = File.OpenRead(set.RecognitionPath);
+        if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(profile.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"O modelo de OCR para {profile.Title} está danificado.");
+        return set;
+    }
 
     public string DetectionPath { get; }
     public string RecognitionPath { get; }
@@ -130,8 +142,11 @@ public sealed class OcrModelSet
     public IReadOnlyList<string> Verify()
     {
         var divergentes = new List<string>();
-        foreach (var (nome, esperado) in ExpectedSha256)
+        foreach (var (defaultName, defaultHash) in ExpectedSha256)
         {
+            bool selected = defaultName == RecognitionFileName && Profile is not null;
+            var nome = selected ? Profile!.File : defaultName;
+            var esperado = selected ? Profile!.Sha256 : defaultHash;
             var caminho = Path.Combine(Directory, nome);
             if (!File.Exists(caminho))
             {
@@ -140,8 +155,8 @@ public sealed class OcrModelSet
             }
 
             using var stream = File.OpenRead(caminho);
-            var hex = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-            if (!string.Equals(hex, esperado, StringComparison.Ordinal))
+            var hex = Convert.ToHexString(SHA256.HashData(stream));
+            if (!string.Equals(hex, esperado, StringComparison.OrdinalIgnoreCase))
             {
                 divergentes.Add(nome);
             }

@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using PDFStudio.Core.Pdf;
+using System.Diagnostics;
 using System.Text;
 using PDFStudio.DocumentModel;
 using Serilog;
@@ -47,6 +48,42 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
     private static readonly IEditCapabilityEvaluator EditCapabilityEvaluator =
         NativeEditCapabilityEvaluator.Instance;
 
+    public static IReadOnlyList<ImageObject> ReadPageImages(string path, int pageIndex)
+    {
+        using var reader = new PdfFileReader(path);
+        return AnalyzePage(reader.Document, pageIndex, [], false, []).ImageObjects.ToArray();
+    }
+
+    /// <summary>Lê as caixas e a rotação da página na revisão materializada.</summary>
+    public static PageModel ReadPageGeometry(string path, int pageIndex)
+    {
+        using var reader = new PdfFileReader(path);
+        var frame = PdfPageDisplayFrame.Read(reader.Document, reader.Document.GetPage(pageIndex + 1));
+        var (width, height) = DisplayedSize(frame.Crop, frame.Rotation);
+        return new PageModel { PageIndex = pageIndex, MediaBox = frame.Media, CropBox = frame.Crop,
+            Rotation = frame.Rotation, WidthPt = width, HeightPt = height };
+    }
+
+    /// <summary>Lê as páginas solicitadas (numeração do leitor) sem analisar o restante do documento.</summary>
+    public static IEnumerable<PageModel> ReadSelectedPages(string path, IReadOnlyList<int> pageNumbers, CancellationToken token) =>
+        ReadSelectedPages(path, pageNumbers, token, includePrintOutlines: false);
+
+    public static IEnumerable<PageModel> ReadSelectedPages(string path, IReadOnlyList<int> pageNumbers, CancellationToken token,
+        bool includePrintOutlines)
+    {
+        using var reader = new PdfFileReader(path);
+        bool hasAcroForm = DocumentHasAcroForm(reader.Document);
+        foreach (int number in pageNumbers)
+        {
+            token.ThrowIfCancellationRequested();
+            if (number < 1 || number > reader.Document.NumberOfPages) throw new ArgumentOutOfRangeException(nameof(pageNumbers));
+            var page = AnalyzePage(reader.Document, number - 1, [], hasAcroForm, [], includePrintOutlines);
+            if (page.AnalysisFailed || page.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+                throw new InvalidDataException($"Análise incompleta na página {number} de {Path.GetFileName(path)}.");
+            yield return page;
+        }
+    }
+
     /// <inheritdoc />
     public PdfDocumentModel Analyze(string filePath, CancellationToken cancellationToken = default)
     {
@@ -55,10 +92,10 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         var stopwatch = Stopwatch.StartNew();
         var diagnostics = new List<AnalysisDiagnostic>();
 
-        PdfDocument document;
+        PdfFileReader reader;
         try
         {
-            document = PdfDocument.Open(filePath);
+            reader = new PdfFileReader(filePath);
         }
         catch (PdfDocumentEncryptedException ex)
         {
@@ -98,7 +135,9 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
 
         try
         {
+            var document = reader.Document;
             var pages = new List<PageModel>(document.NumberOfPages);
+            var formCalls = new List<FormInvocation>();
 
             // Uma vez por documento: /AcroForm e propriedade do Catalog, nao da
             // pagina, e resolver o formulario inteiro por pagina seria O(n^2).
@@ -107,8 +146,13 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             for (var pageIndex = 0; pageIndex < document.NumberOfPages; pageIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                pages.Add(AnalyzePage(document, pageIndex, diagnostics, hasAcroForm));
+                pages.Add(AnalyzePage(document, pageIndex, diagnostics, hasAcroForm, formCalls));
             }
+
+            if (pages.All(p => !p.AnalysisFailed && !p.Diagnostics.Any(d =>
+                d.Code is AnalysisCodes.StreamNotDecodable or AnalysisCodes.FormRecursionStopped or AnalysisCodes.ObjectFailed)))
+                foreach (var group in formCalls.Where(f => f.HasStructureParent).GroupBy(f => f.ObjectNumber))
+                    if (group.Count() == 1) group.First().IsOnlyInvocation = true;
 
             var model = new PdfDocumentModel
             {
@@ -134,7 +178,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         }
         finally
         {
-            document.Dispose();
+            reader.Dispose();
         }
     }
 
@@ -142,7 +186,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         PdfDocument document,
         int pageIndex,
         List<AnalysisDiagnostic> documentDiagnostics,
-        bool hasAcroForm)
+        bool hasAcroForm, List<FormInvocation> formCalls, bool includePrintOutlines = false)
     {
         var diagnostics = new List<AnalysisDiagnostic>();
 
@@ -152,14 +196,14 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             var pageDictionary = page.Dictionary;
 
             var resources = PdfResourceResolver.Resolve(document, pageDictionary, diagnostics, pageIndex);
-            var walk = ContentStreamWalker.Walk(document, pageDictionary, resources, pageIndex);
+            var frame = PdfPageDisplayFrame.Read(document, page);
+            var walk = ContentStreamWalker.Walk(document, pageDictionary, resources, pageIndex, frame.Media, includePrintOutlines);
+            formCalls.AddRange(walk.FormInvocations);
             diagnostics.AddRange(walk.Diagnostics);
 
-            var rotation = NormalizeRotation((int)page.Rotation.Value);
-            var rawMediaBox = page.MediaBox.Bounds;
-            var mediaBox = new ModelBounds(
-                rawMediaBox.Left, rawMediaBox.Bottom, rawMediaBox.Width, rawMediaBox.Height);
-            var cropBox = ResolveCropBox(page, mediaBox);
+            var rotation = frame.Rotation;
+            var mediaBox = frame.Media;
+            var cropBox = frame.Crop;
             var (displayedWidth, displayedHeight) = DisplayedSize(cropBox, rotation);
 
             // -1 = a contagem falhou. Nao pode virar "zero widget": zero e a
@@ -175,10 +219,12 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
                 MediaBox = mediaBox,
                 CropBox = cropBox,
                 ContentStreamIds = walk.PageContentStreamIds,
+                ScannedTextStreams = walk.ScannedTextStreams,
                 Resources = resources,
-                TextObjects = BuildTextObjects(page, walk, pageIndex, diagnostics),
-                ImageObjects = BuildImageObjects(page, walk, pageIndex, diagnostics),
-                VectorPaths = BuildVectorPaths(page, pageIndex),
+                TextObjects = BuildTextObjects(page, walk, pageIndex, diagnostics, frame),
+                ImageObjects = BuildImageObjects(page, walk, pageIndex, diagnostics, ModelMatrix.DisplayToPage(cropBox, rotation), frame),
+                ExistingComments = PdfCommentReader.Read(document, pageDictionary, pageIndex, cropBox, rotation),
+                VectorPaths = BuildVectorPaths(page, pageIndex, walk.VectorOperators, ModelMatrix.DisplayToPage(cropBox, rotation), frame, includePrintOutlines),
                 FormWidgetCount = Math.Max(widgetCount, 0),
                 // Vem do parametro (calculado uma vez por documento), nao de uma
                 // nova chamada aqui: TryGetForm resolve o formulario inteiro e
@@ -213,27 +259,6 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
                 Diagnostics = diagnostics,
             };
         }
-    }
-
-    /// <summary>
-    /// <c>/CropBox</c> da pagina, caindo para o <c>/MediaBox</c> quando ausente
-    /// ou degenerado.
-    /// </summary>
-    /// <remarks>
-    /// <b>E o CropBox que define a area visivel</b>, nao o MediaBox: com marcas
-    /// de corte ou sangria o MediaBox e maior, e medir cobertura de imagem por
-    /// ele subestima a fracao coberta (armadilha nº 3 da S08). Um CropBox
-    /// degenerado (largura ou altura zero) tambem cairia para o MediaBox — um
-    /// CropBox vazio nao pode virar area zero e transformar toda pagina em
-    /// "cobertura infinita".
-    /// </remarks>
-    private static ModelBounds ResolveCropBox(Page page, ModelBounds mediaBox)
-    {
-        var crop = page.CropBox.Bounds;
-
-        return crop.Width <= 0 || crop.Height <= 0
-            ? mediaBox
-            : new ModelBounds(crop.Left, crop.Bottom, crop.Width, crop.Height);
     }
 
     /// <summary>
@@ -331,7 +356,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         Page page,
         ContentStreamWalkResult walk,
         int pageIndex,
-        List<AnalysisDiagnostic> diagnostics)
+        List<AnalysisDiagnostic> diagnostics, PdfPageDisplayFrame frame)
     {
         var lettersBySequence = new Dictionary<int, List<Letter>>();
         foreach (var letter in page.Letters)
@@ -356,8 +381,12 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
                 usedSequences.Add(site.Ordinal);
             }
 
-            objects.Add(BuildTextObject(
-                pageIndex, site, hasLetters ? letters : null, diagnostics));
+            if (!hasLetters && site.Operator == "TJ" && site.OperandBytes.Length == 0 && site.SpacingAdjustments.Count > 0)
+                continue;
+            var text = BuildTextObject(pageIndex, site, hasLetters ? letters : null, diagnostics, frame);
+            if (site.FormPath.Count > 0)
+                site.FormPath[^1].RecordText(site.Range, SilentTextShow(text));
+            objects.Add(text);
         }
 
         // Letras que existem sem operador correspondente: sinal de que a ordem
@@ -375,11 +404,45 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         return objects;
     }
 
+    // Remove the glyph marks while retaining the cursor, word spacing and line changes
+    // that later operators inherit. Clipping text must keep its original outlines.
+    private static string? SilentTextShow(TextObject text)
+    {
+        if ((int)text.TextRenderMode >= 4) return null;
+        string prefix = text.ShowOperator switch
+        {
+            "'" => "T*\n",
+            "\"" => FormattableString.Invariant($"{text.WordSpacing:0.#########} Tw {text.LetterSpacing:0.#########} Tc T*\n"),
+            _ => ""
+        };
+        if (!text.NextShowUsesAdvance) return prefix;
+        if (text.WritingMode != WritingMode.Horizontal || text.RawFontSize <= 0 ||
+            text.Font?.HorizontalWidths is not { } widths) return null;
+        var bytes = text.SourceOperandBytes;
+        bool composite = text.Font.Subtype == "Type0";
+        if (composite && text.Font.Encoding != "Identity-H") return null;
+        var adjustment = text.SpacingAdjustments.Sum(s => s.Amount);
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            int code = bytes[i];
+            if (composite)
+            {
+                if (++i >= bytes.Length) return null;
+                code = (code << 8) | bytes[i];
+            }
+            double? width = widths.TryGetValue(code, out var known) ? known : text.Font.DefaultHorizontalWidth;
+            if (width is null) return null;
+            adjustment -= width.Value + 1000 * (text.LetterSpacing +
+                (!composite && code == 32 ? text.WordSpacing : 0)) / text.RawFontSize;
+        }
+        return prefix + FormattableString.Invariant($"[{adjustment:0.#########}] TJ\n");
+    }
+
     private static TextObject BuildTextObject(
         int pageIndex,
         TextOperatorSite site,
         List<Letter>? letters,
-        List<AnalysisDiagnostic> diagnostics)
+        List<AnalysisDiagnostic> diagnostics, PdfPageDisplayFrame frame)
     {
         // A fonte vem dos recursos do escopo do operador: os da pagina, ou os
         // do proprio Form XObject quando o texto esta dentro de um
@@ -387,6 +450,8 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         var font = site.Resources.FindFont(site.ResourceName);
 
         var rawText = letters is null ? string.Empty : string.Concat(letters.Select(l => l.Value));
+        var recoveredText = DecodeEmbeddedCids(site.OperandBytes, font);
+        if (recoveredText is not null) rawText = recoveredText;
         var (text, hadUndecodableCharacters) = Sanitize(rawText);
 
         var bounds = ModelBounds.Empty;
@@ -399,6 +464,13 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         if (letters is { Count: > 0 })
         {
             (bounds, quad) = MeasureText(letters);
+            if (!bounds.IsEmpty && !frame.FromExtractor.IsIdentity)
+            {
+                var dx = frame.FromExtractor.E;
+                var dy = frame.FromExtractor.F;
+                quad = new(quad.P0.Offset(dx,dy), quad.P1.Offset(dx,dy), quad.P2.Offset(dx,dy), quad.P3.Offset(dx,dy));
+                bounds = quad.Bounds;
+            }
 
             fill = TryToModelColor(letters[0].FillColor, out fillUnresolved);
             stroke = ToModelColor(letters[0].StrokeColor);
@@ -421,7 +493,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         }
 
         var (confidence, reasonCode, reasonText, capability) = Classify(
-            site, font, text, hadUndecodableCharacters, letters is { Count: > 0 }, pageIndex, diagnostics);
+            site, font, text, hadUndecodableCharacters, letters is { Count: > 0 }, pageIndex, diagnostics, recoveredText is not null);
 
         return new TextObject
         {
@@ -429,6 +501,10 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             PageIndex = pageIndex,
             BoundingBox = bounds,
             Quad = quad,
+            OriginalBaselineStart = letters is { Count: > 0 } ? new ModelPoint(letters[0].StartBaseLine.X + frame.FromExtractor.E,
+                letters[0].StartBaseLine.Y + frame.FromExtractor.F) : null,
+            OriginalBaselineEnd = letters is { Count: > 0 } ? new ModelPoint(letters[^1].EndBaseLine.X + frame.FromExtractor.E,
+                letters[^1].EndBaseLine.Y + frame.FromExtractor.F) : null,
             TransformMatrix = site.TransformMatrix,
             OriginalText = text,
             CurrentText = text,
@@ -441,15 +517,28 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             FontWeight = font?.Weight ?? 400,
             FontStyle = font is null ? FontStyle.Normal : font.IsItalic ? FontStyle.Italic : FontStyle.Normal,
             FillColor = fill,
+            OriginalColorSpace = site.FillColorSpaceOperator is { } selection && selection.EndsWith("cs", StringComparison.Ordinal)
+                ? selection[..^2].Trim().TrimStart('/')
+                : letters?.FirstOrDefault()?.FillColor?.ColorSpace.ToString(),
             StrokeColor = stroke,
             FillColorUnresolved = fillUnresolved,
             FillColorOperator = DescribeFillColorOrigin(site),
             LetterSpacing = site.LetterSpacing,
             WordSpacing = site.WordSpacing,
             LineSpacing = site.LineSpacing,
+            TextLineUnitScale = site.FontSize == 0 ? 1 :
+                double.Hypot(site.TransformMatrix.C, site.TransformMatrix.D) / Math.Abs(site.FontSize),
             TextAlignment = TextAlignment.Unknown,
+            FormPath = site.FormPath,
             SourceStreamId = site.SourceStreamId,
             OperatorRange = site.Range,
+            ShowOperator = site.Operator,
+            NextShowUsesAdvance = site.NextShowUsesAdvance,
+            FollowsTextAdvance = site.FollowsTextAdvance,
+            HasExplicitClip = site.HasExplicitClip,
+            HasMoveOnlyGlyphGeometry = (reasonCode is AnalysisCodes.Type3Font or AnalysisCodes.CidWithoutToUnicode) &&
+                letters is { Count: > 0 } && !bounds.IsEmpty && site.Range is { IsValid: true, Length: > 0 } &&
+                site.OperandBytes.Length > 0 && letters.All(l => (int)l.RenderingMode == site.RenderMode),
             ResourceName = site.ResourceName,
             Encoding = font?.Encoding ?? string.Empty,
             TextRenderMode = (TextRenderMode)Math.Clamp(site.RenderMode, 0, 7),
@@ -461,6 +550,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             EditCapabilityReason = reasonText,
             EditCapability = capability,
             SourceOperandBytes = site.OperandBytes,
+            SpacingAdjustments = site.SpacingAdjustments,
             LetterCount = letters?.Count ?? 0,
         };
     }
@@ -569,6 +659,19 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         return (quad.Bounds, quad);
     }
 
+    private static string? DecodeEmbeddedCids(byte[] codes, FontInfo? font)
+    {
+        if (font?.RecoveredCidText is not { } mapping || codes.Length == 0 || codes.Length % 2 != 0) return null;
+        var text = new StringBuilder(codes.Length / 2);
+        for (var i = 0; i < codes.Length; i += 2)
+        {
+            var cid = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(codes.AsSpan(i, 2));
+            if (!mapping.TryGetValue(cid, out var scalar)) return null;
+            text.Append(new Rune(scalar));
+        }
+        return text.ToString();
+    }
+
     private static ModelPoint ToPage(
         double u, double v, double ux, double uy, double vx, double vy) =>
         new((u * ux) + (v * vx), (u * uy) + (v * vy));
@@ -653,7 +756,8 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         bool hadUndecodableCharacters,
         bool hasLetters,
         int pageIndex,
-        List<AnalysisDiagnostic> diagnostics)
+        List<AnalysisDiagnostic> diagnostics,
+        bool recoveredText)
     {
         var input = new EditCapabilityInput(
             FontResolved: font is not null,
@@ -668,7 +772,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             BaseFont: font?.BaseFont,
             Encoding: font?.Encoding ?? string.Empty,
             Location: $"{site.SourceStreamId}@{site.Range}",
-            PageIndex: pageIndex);
+            PageIndex: pageIndex) { HasRecoveredText = recoveredText };
 
         var verdict = EditCapabilityEvaluator.Evaluate(input);
 
@@ -743,11 +847,12 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
         Page page,
         ContentStreamWalkResult walk,
         int pageIndex,
-        List<AnalysisDiagnostic> diagnostics)
+        List<AnalysisDiagnostic> diagnostics, ModelMatrix displayToPage, PdfPageDisplayFrame frame)
     {
         var images = page.GetImages().ToList();
         var objects = new List<ImageObject>(images.Count);
         var correlate = images.Count == walk.ImageOperators.Count;
+        displayToPage.TryInvert(out var pageToDisplay);
 
         // Sem correlacao, as imagens aparecem na lista mas sem NOME de recurso e
         // sem ONDE sao desenhadas. Isso as torna nao editaveis pela S14b (nao ha
@@ -776,13 +881,19 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
                 Id = $"p{pageIndex}/i{i}",
                 PageIndex = pageIndex,
                 ImageIndex = i,
-                BoundingBox = ModelBounds.FromEdges(bounds.Left, bounds.Bottom, bounds.Right, bounds.Top),
+                BoundingBox = site is null ? frame.Correct(ModelBounds.FromEdges(bounds.Left, bounds.Bottom, bounds.Right, bounds.Top)) :
+                    site.Ctm.Multiply(pageToDisplay).TransformBounds(new ModelBounds(0, 0, 1, 1)),
+                DisplayToPage = displayToPage,
+                IsolatedDrawMatrix = site?.IsolatedDrawMatrix == true,
+                FormPath = site?.FormPath ?? [],
                 ResourceName = site?.ResourceName,
                 IsInline = image.IsInlineImage,
                 WidthInSamples = image.WidthInSamples,
                 HeightInSamples = image.HeightInSamples,
                 BitsPerComponent = image.BitsPerComponent,
                 IsImageMask = image.IsImageMask,
+                HasTransparencyMask = image.ImageDictionary.Data.ContainsKey("Mask") ||
+                    image.ImageDictionary.Data.ContainsKey("SMask") || image.ImageDictionary.Data.ContainsKey("SMaskInData"),
                 Filters = PdfStreamDecoder.FilterNames(image.ImageDictionary),
                 ColorSpace = DescribeColorSpace(image.ImageDictionary),
                 SourceStreamId = site?.SourceStreamId ?? string.Empty,
@@ -816,7 +927,8 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
     // Vetores
     // -----------------------------------------------------------------------
 
-    private static List<VectorPath> BuildVectorPaths(Page page, int pageIndex)
+    private static List<VectorPath> BuildVectorPaths(Page page, int pageIndex, IReadOnlyList<VectorPaintSource> sites,
+        ModelMatrix displayToPage, PdfPageDisplayFrame frame, bool includePrintOutlines)
     {
         var paths = new List<VectorPath>(page.Paths.Count);
 
@@ -831,11 +943,11 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
                 PageIndex = pageIndex,
                 BoundingBox = rectangle is null
                     ? ModelBounds.Empty
-                    : ModelBounds.FromEdges(
+                    : frame.Correct(ModelBounds.FromEdges(
                         rectangle.Value.Left,
                         rectangle.Value.Bottom,
                         rectangle.Value.Right,
-                        rectangle.Value.Top),
+                        rectangle.Value.Top)),
                 IsFilled = path.IsFilled,
                 IsStroked = path.IsStroked,
                 IsClipping = path.IsClipping,
@@ -846,6 +958,41 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
             });
         }
 
+        VectorOutline ReadOutline(int index)
+        {
+            var path = page.Paths[index];
+            var svg = new StringBuilder();
+            foreach (var part in path)
+                foreach (var command in part.Commands)
+                    command.WriteSvg(svg, 0);
+            return new(svg.ToString(), new(frame.FromExtractor.E, frame.FromExtractor.F),
+                path.FillingRule == FillingRule.EvenOdd, path.LineDashPattern?.Array?.ToArray() ?? [],
+                path.LineDashPattern?.Phase ?? 0, (int?)path.LineCapStyle ?? 0, (int?)path.LineJoinStyle ?? 0);
+        }
+        if (includePrintOutlines)
+            for (int i = 0; i < paths.Count; i++)
+                if (paths[i].IsFilled || paths[i].IsStroked) paths[i].Outline = ReadOutline(i);
+        if (sites.Count == 0 || !displayToPage.TryInvert(out var toDisplay)) return paths;
+        static (double, double, double, double, bool, bool) Key(ModelBounds b, bool fill, bool stroke) =>
+            (Math.Round(b.Left, 2), Math.Round(b.Bottom, 2), Math.Round(b.Right, 2), Math.Round(b.Top, 2), fill, stroke);
+        ModelBounds DisplayBounds(ModelBounds b)
+        {
+            var a = toDisplay.Transform(b.Left, b.Bottom);
+            var c = toDisplay.Transform(b.Right, b.Top);
+            return ModelBounds.FromEdges(a.X, a.Y, c.X, c.Y);
+        }
+        var byGeometry = sites.ToLookup(s => Key(DisplayBounds(s.NativeBounds), s.Filled, s.Stroked));
+        foreach (var group in Enumerable.Range(0, paths.Count).GroupBy(i =>
+                     Key(paths[i].BoundingBox, paths[i].IsFilled, paths[i].IsStroked)))
+        {
+            var candidates = byGeometry[group.Key];
+            if (group.Count() != 1 || candidates.Count() != 1) continue;
+            int index = group.First();
+            var editable = paths[index];
+            if (editable.IsClipping) continue;
+            editable.Source = candidates.First();
+            editable.Outline ??= ReadOutline(index);
+        }
         return paths;
     }
 
@@ -879,7 +1026,7 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
     /// Verdadeiro quando a cor <b>nao</b> tem representacao RGB. O valor
     /// devolvido e entao apenas um preenchimento de seguranca.
     /// </param>
-    private static ModelColor TryToModelColor(IColor? color, out bool unresolved)
+    internal static ModelColor TryToModelColor(IColor? color, out bool unresolved)
     {
         unresolved = false;
 
@@ -947,9 +1094,4 @@ public sealed class PdfAnalyzer : IPdfAnalyzer
     private static string DescribeFillColorValue(IColor? color) =>
         color is null ? "cor nula" : $"{color.GetType().Name}, espaco {color.ColorSpace}";
 
-    private static int NormalizeRotation(int rotation)
-    {
-        var normalized = ((rotation % 360) + 360) % 360;
-        return normalized is 0 or 90 or 180 or 270 ? normalized : 0;
-    }
 }

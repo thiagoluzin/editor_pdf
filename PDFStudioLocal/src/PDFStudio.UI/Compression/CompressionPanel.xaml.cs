@@ -1,4 +1,5 @@
 using System.Windows.Controls;
+using System.Windows;
 
 namespace PDFStudio.UI.Compression;
 
@@ -12,5 +13,11 @@ public partial class CompressionPanel : UserControl
     public CompressionPanel()
     {
         InitializeComponent();
+        SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Height < 560;
+            ContentScroll.VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            PreviewRow.Height = compact ? new GridLength(190) : new GridLength(1, GridUnitType.Star);
+        };
     }
 }

@@ -92,11 +92,12 @@ public static class PageObjectHitTester
     /// excecao explicita, e nao escondida numa comparacao de offsets invalidos.
     /// </para>
     /// </remarks>
-    public static PageObjectHit Pick(PageModel page, PageGeometry geometry, double xPx, double yPx)
+    public static PageObjectHit Pick(PageModel page, PageGeometry geometry, double xPx, double yPx,
+        IReadOnlyDictionary<TextObject,ModelQuad[]>? written = null)
     {
         ArgumentNullException.ThrowIfNull(page);
 
-        var texto = TextObjectHitTester.HitTest(page, geometry, xPx, yPx);
+        var texto = TextObjectHitTester.HitTest(page, geometry, xPx, yPx,written);
         var imagem = ImageObjectHitTester.HitTest(page, geometry, xPx, yPx);
 
         if (imagem is null)

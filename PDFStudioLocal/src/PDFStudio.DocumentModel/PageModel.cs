@@ -37,12 +37,15 @@ public sealed class PageModel
     /// <c>ImageCoverageRatio</c> por este retangulo.
     /// </remarks>
     public ModelBounds CropBox { get; init; }
+    public ModelMatrix DisplayToPage => ModelMatrix.DisplayToPage(CropBox.IsEmpty ? MediaBox : CropBox, Rotation);
 
     /// <summary>Area da pagina em pontos quadrados, medida sobre o <see cref="CropBox"/>.</summary>
     public double AreaPt2 => CropBox.Width * CropBox.Height;
 
     /// <summary>Identificadores dos content streams da propria pagina, na ordem do <c>/Contents</c>.</summary>
     public IReadOnlyList<string> ContentStreamIds { get; init; } = [];
+    public IReadOnlyDictionary<string, IReadOnlyList<ScannedLineAppearance>> ScannedTextStreams { get; init; }
+        = new Dictionary<string, IReadOnlyList<ScannedLineAppearance>>();
 
     /// <summary>Recursos efetivos (ja com heranca de <c>/Pages</c> resolvida).</summary>
     public PageResources Resources { get; init; } = PageResources.Empty;
@@ -90,6 +93,8 @@ public sealed class PageModel
     /// Anotações e marcações visuais da Fase 4 adicionadas na sessão (destaques, notas, carimbos, tinta, marca d'água).
     /// </summary>
     public List<PdfAnnotationItem> Annotations { get; } = [];
+    public IReadOnlyList<PdfAnnotationItem> ExistingComments { get; init; } = [];
+    public bool HasOverlayChanges => Annotations.Count > 0 || ExistingComments.Any(a => a.Removed || a.TextChanged || a.MetadataChanged || a.PopupMoved || a.EditedInk != null) || FormFields.Any(f => f.IsModified);
 
     /// <summary>
     /// Campos interativos AcroForm (lidos, detectados por Prepare Form ou preenchidos na Fase 5).

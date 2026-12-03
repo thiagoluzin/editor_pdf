@@ -99,7 +99,12 @@ public sealed record TextEditState(
     double BaselineY,
     ModelColor FillColor,
     bool FillColorUnresolved,
-    double RawFontSize = 0);
+    double RawFontSize = 0)
+{
+    public IReadOnlyList<FormInvocation> FormPath { get; init; } = [];
+    internal int PrivateFormObject { get; init; }
+    internal FontInfo? RecoveredFont { get; init; }
+}
 
 /// <summary>
 /// Plano produzido por <see cref="ITextEngine.Edit"/> para um objeto de texto.
@@ -186,7 +191,26 @@ public sealed record TextEditPlan(
     EmbeddedFontPlan? EmbeddedFont = null,
     TextStylePlan? Style = null,
     TextInsertionPlan? Insertion = null,
-    ImageEditPlan? Image = null);
+    ImageEditPlan? Image = null)
+{
+    public TextMovePlan? Move { get; init; }
+    internal byte[]? VectorPrefix { get; init; }
+    public double ContinuationAdjustment { get; init; }
+    public string? OriginalShowOperator { get; init; }
+    public byte[]? OriginalQuoteOperand { get; init; }
+    public double OriginalWordSpacing { get; init; }
+    public double OriginalLetterSpacing { get; init; }
+    public IReadOnlyList<TextSpacingAdjustment> EncodedSpacing { get; init; } = [];
+    public TextInsertionLine? ShapedLine { get; init; }
+    public bool PreservesShapedFace { get; init; }
+    public bool MovesAdjacentColumn { get; init; }
+}
+
+public sealed record TextMovePlan(double HorizontalAdjustment, double Rise, double OriginalRise, bool UseOriginalOperator,
+    string? VerticalFont = null, double VerticalAdjustment = 0)
+{
+    public ModelPoint PageTranslation { get; init; }
+}
 
 /// <summary>
 /// Mudanca de estilo pedida pelo usuario para um bloco existente (S11b).
@@ -216,7 +240,7 @@ public sealed record TextStyleRequest(
     string? FontFamily = null,
     string? FontFilePath = null,
     double? FontSizePt = null,
-    ModelColor? FillColor = null)
+    ModelColor? FillColor = null, PdfDeviceColorSpace? ColorSpace = null)
 {
     /// <summary>Verdadeiro quando nao ha nada a mudar.</summary>
     public bool IsEmpty =>
@@ -244,7 +268,7 @@ public sealed record TextStyleRequest(
             obj.CurrentFontFamily,
             obj.CurrentFontFilePath,
             obj.CurrentFontSize,
-            obj.CurrentFillColor);
+            obj.CurrentFillColor, obj.CurrentColorSpace);
     }
 }
 
@@ -321,7 +345,12 @@ public sealed record TextInsertionRequest(
     double FontSizePt,
     ModelColor FillColor,
     TextAlignment Alignment = TextAlignment.Left,
-    double LineSpacingPt = 0);
+    double LineSpacingPt = 0,
+    PdfDeviceColorSpace? ColorSpace = null,
+    string? FontFilePath = null)
+{
+    public double? AvailablePageHeightPt { get; init; }
+}
 
 /// <summary>Uma linha do bloco novo, ja posicionada e codificada.</summary>
 /// <param name="Text">Texto da linha (para diagnostico e leitura no teste).</param>
@@ -340,7 +369,18 @@ public sealed record TextInsertionLine(
     byte[] Encoded,
     double WidthPt,
     double XOffsetPt,
-    double WordSpacingPt);
+    double WordSpacingPt)
+{
+    public IReadOnlyList<PositionedGlyph>? Glyphs { get; init; }
+}
+
+/// <summary>Origin relative to the box left edge and line baseline, in PDF points.</summary>
+public sealed record PositionedGlyph(ushort GlyphId, string ClusterText, double X, double Y);
+
+public interface IComplexTextLayout
+{
+    IReadOnlyList<TextInsertionLine> Shape(TextInsertionRequest request, string fontPath);
+}
 
 /// <summary>
 /// Instrucao para o <see cref="IPatchWriter"/> criar um bloco de texto novo.
@@ -378,7 +418,13 @@ public sealed record TextInsertionPlan(
     TextAlignment Alignment,
     double LineStepPt,
     IReadOnlyList<TextInsertionLine> Lines,
-    bool JustificationFellBack);
+    bool JustificationFellBack)
+{
+    public ModelMatrix? LocalToPage { get; init; }
+    public double BlockHeightPt => RawFontSize + Math.Max(0, Lines.Count - 1) * LineStepPt;
+    public bool UsesUnicodeFont { get; init; }
+    public PdfDeviceColorSpace? ColorSpace { get; init; }
+}
 
 
 /// <summary>
@@ -409,7 +455,11 @@ public sealed record TextInsertionPlan(
 public sealed record EmbeddedFontPlan(
     string Family,
     string FontFilePath,
-    string OriginalResourceName);
+    string OriginalResourceName)
+{
+    internal IReadOnlyDictionary<int, double>? HorizontalWidths { get; init; }
+    public bool UsesUnicodeFont { get; init; }
+}
 
 /// <summary>
 /// Uma linha do bloco recomposto, ja codificada no encoding do operador.

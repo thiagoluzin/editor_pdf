@@ -234,6 +234,35 @@ public class FontResolverTests
         Assert.Contains("ausente", plan.Warning!, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(400, false)]
+    [InlineData(700, false)]
+    [InlineData(400, true)]
+    [InlineData(700, true)]
+    public void MissingGlyphSubstitutionMeasuresAndEmbedsTheOriginalArialStyle(int weight, bool italic)
+    {
+        var font = new FontInfo { ResourceName = "F1", BaseFont = "Arial", Subtype = "TrueType",
+            Encoding = "WinAnsiEncoding", Weight = weight, IsItalic = italic };
+        var choice = new FontResolver().Resolve(font, "ação");
+        Assert.NotNull(choice);
+        Assert.Equal("Arial", choice.UsedFamily);
+        Assert.True(choice.EmbeddingAllowed);
+        using var actual = SkiaSharp.SKTypeface.FromFile(choice.FontFilePath!);
+        Assert.Equal(weight, actual.FontWeight);
+        Assert.Equal(italic, actual.IsItalic);
+        var bytes = File.ReadAllBytes(choice.FontFilePath!);
+        var embedded = Assert.IsType<EmbeddedSimpleFont>(SimpleFontEmbedder.Build(choice.UsedFamily, bytes));
+        Assert.Equal(actual.PostScriptName, embedded.BaseFontName);
+        Assert.Equal(weight, embedded.FontWeight);
+        Assert.Contains($"/FontWeight {weight}", embedded.BuildDescriptorDictionary(12));
+        if (italic) Assert.True(embedded.ItalicAngle < 0);
+        else Assert.Equal(0, embedded.ItalicAngle);
+        using var actualFont = new SkiaSharp.SKFont(actual, 1000f) { Hinting = SkiaSharp.SKFontHinting.None,
+            Subpixel = true, LinearMetrics = true };
+        Assert.Equal(actualFont.MeasureText("n"), choice.UsedMetrics.AdvanceOfN);
+        Assert.True(choice.IsMetricCompatible);
+    }
+
     private static FontInfo Font(string baseFont) => new()
     {
         ResourceName = "F1",

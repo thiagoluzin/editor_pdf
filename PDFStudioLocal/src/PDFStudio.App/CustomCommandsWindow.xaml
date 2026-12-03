@@ -1,0 +1,97 @@
+<Window x:Class="PDFStudio.App.CustomCommandsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Comandos personalizados e conjuntos de ferramentas"
+        Width="780" Height="560" MinWidth="660" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource ShellSurfaceBrush}"
+        Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" MinWidth="88" Padding="12,5" Click="CloseClick"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+        </DockPanel>
+
+        <TabControl x:Name="SectionTabs">
+            <TabItem Header="Comandos personalizados">
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="250"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <TextBlock DockPanel.Dock="Top" Text="Comandos salvos" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="NewCommandButton" Content="Novo" Padding="8,4" Margin="0,0,6,0" Click="NewCommandClick"/>
+                            <Button x:Name="DeleteCommandButton" Content="Excluir" Padding="8,4" Click="DeleteCommandClick"/>
+                        </StackPanel>
+                        <ListBox x:Name="CommandsList" DisplayMemberPath="Name" SelectionChanged="CommandSelected"/>
+                    </DockPanel>
+
+                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="Nome do comando" Margin="0,0,0,3"/>
+                            <TextBox x:Name="CommandNameBox" Padding="5,3" Margin="0,0,0,8"/>
+
+                            <TextBlock Text="Categoria" Margin="0,0,0,3"/>
+                            <TextBox x:Name="CommandCategoryBox" Padding="5,3" Margin="0,0,0,8"/>
+
+                            <TextBlock Text="Operação" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="StepTypeChoice" DisplayMemberPath="Label" SelectedValuePath="Id" Margin="0,0,0,8" SelectionChanged="StepTypeChanged"/>
+
+                            <TextBlock Text="Parâmetro padrão (texto, marca d'água, idioma ou script)" Margin="0,0,0,3"/>
+                            <TextBox x:Name="DefaultParamBox" Padding="5,3" Margin="0,0,0,8"/>
+
+                            <CheckBox x:Name="PromptParamCheck" Content="Solicitar parâmetro ao executar" Margin="0,0,0,12"/>
+
+                            <WrapPanel>
+                                <Button x:Name="SaveCommandButton" Content="Salvar comando" Padding="10,5" Margin="0,0,8,6" Click="SaveCommandClick"/>
+                                <Button x:Name="RunCommandButton" Content="Executar em cópia do PDF…" Padding="10,5" Margin="0,0,8,6" Click="RunCommandClick"/>
+                                <Button x:Name="ExportCommandsButton" Content="Exportar JSON…" Padding="10,5" Margin="0,0,8,6" Click="ExportCommandsClick"/>
+                                <Button x:Name="ImportCommandsButton" Content="Importar JSON…" Padding="10,5" Margin="0,0,0,6" Click="ImportCommandsClick"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Conjuntos de ferramentas">
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="250"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <TextBlock DockPanel.Dock="Top" Text="Conjuntos disponíveis" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="NewToolSetButton" Content="Novo" Padding="8,4" Margin="0,0,6,0" Click="NewToolSetClick"/>
+                            <Button x:Name="DeleteToolSetButton" Content="Excluir" Padding="8,4" Click="DeleteToolSetClick"/>
+                        </StackPanel>
+                        <ListBox x:Name="ToolSetsList" DisplayMemberPath="Name" SelectionChanged="ToolSetSelected"/>
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="2">
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="Nome do conjunto" Margin="0,0,0,3"/>
+                            <TextBox x:Name="ToolSetNameBox" Padding="5,3" Margin="0,0,0,8"/>
+                            <TextBlock Text="Descrição" Margin="0,0,0,3"/>
+                            <TextBox x:Name="ToolSetDescBox" Padding="5,3" Margin="0,0,0,8"/>
+                            <TextBlock Text="IDs das ferramentas (um por linha ou separados por vírgula)" Margin="0,0,0,3"/>
+                        </StackPanel>
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                            <Button x:Name="SaveToolSetButton" Content="Salvar conjunto" Padding="10,5" Margin="0,0,8,6" Click="SaveToolSetClick"/>
+                            <Button x:Name="ActivateToolSetButton" Content="Ativar na barra de ferramentas" Padding="10,5" Margin="0,0,8,6" Click="ActivateToolSetClick"/>
+                            <Button x:Name="ExportToolSetButton" Content="Exportar conjunto…" Padding="10,5" Margin="0,0,8,6" Click="ExportToolSetClick"/>
+                            <Button x:Name="ImportToolSetButton" Content="Importar conjunto…" Padding="10,5" Margin="0,0,0,6" Click="ImportToolSetClick"/>
+                        </WrapPanel>
+                        <TextBox x:Name="ToolSetIdsBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Padding="5,4"/>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

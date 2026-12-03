@@ -10,6 +10,10 @@ namespace PDFStudio.Core.Merge;
 /// </remarks>
 public sealed record MergeOptions
 {
+    public bool Compact { get; init; }
+    public bool Archival { get; init; }
+    /// <summary>JPEG de 1 a 100 ou 101 para codificação sem perda dos pixels normalizados.</summary>
+    public int ImageEncodingQuality { get; init; } = 101;
     /// <summary>Largura da página gerada, em pontos. Padrão A4.</summary>
     public double PageWidthPt { get; init; } = ImagePageLayout.A4WidthPt;
 

@@ -1,0 +1,44 @@
+<Window x:Class="PDFStudio.App.GuidedActionsWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ações em vários PDFs" Width="810" Height="590" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <TextBlock Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button Name="Run" Content="Executar nas cópias" Click="RunClick" Padding="8,4"/>
+                <Button Name="Stop" Content="Cancelar execução" IsEnabled="False" Click="StopClick" Padding="8,4" Margin="6,0,0,0"/>
+            </WrapPanel>
+        </StackPanel>
+        <DockPanel Name="Settings">
+            <StackPanel DockPanel.Dock="Top">
+                <Label Content="_Ação" Target="{Binding ElementName=Actions}" Padding="0,0,0,4"/>
+                <ComboBox Name="Actions" DisplayMemberPath="Name" SelectionChanged="SelectionChanged"/>
+                <TextBlock Name="Sequence" Margin="0,4" TextWrapping="Wrap"/>
+                <WrapPanel Margin="0,3,0,10">
+                    <Button Content="Nova" Click="NewAction" Padding="8,3"/>
+                    <Button Name="Edit" Content="Editar" Click="EditAction" Padding="8,3" Margin="5,0,0,0"/>
+                    <Button Content="Duplicar" Click="DuplicateAction" Padding="8,3" Margin="5,0,0,0"/>
+                    <Button Name="Remove" Content="Excluir" Click="DeleteAction" Padding="8,3" Margin="5,0,0,0"/>
+                    <Button Content="Importar…" Click="Import" Padding="8,3" Margin="5,0,0,0"/>
+                    <Button Content="Exportar…" Click="Export" Padding="8,3" Margin="5,0,0,0"/>
+                </WrapPanel>
+                <WrapPanel Margin="0,0,0,6">
+                    <Button Content="Adicionar PDFs do disco…" Click="AddFiles" Padding="8,4"/>
+                    <Button Content="Remover da lista" Click="RemoveFile" Margin="5,0,0,0" Padding="8,4"/>
+                </WrapPanel>
+            </StackPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                <Button DockPanel.Dock="Right" Content="Escolher pasta…" Click="PickFolder" Margin="5,0,0,0" Padding="8,4"/>
+                <Label Content="Salvar cópias em" Target="{Binding ElementName=Destination}"/>
+                <TextBox Name="Destination" VerticalContentAlignment="Center"/>
+            </DockPanel>
+            <DataGrid Name="Files" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Arquivo de origem" Binding="{Binding Source}" Width="*"/>
+                    <DataGridTextColumn Header="Resultado" Binding="{Binding Result}" Width="*"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
+    </DockPanel>
+</Window>

@@ -15,4 +15,12 @@ public enum PreprocessProfile
 
     /// <summary>Foto de celular: cinza → perspectiva → CLAHE → denoise → binarizar (adaptativo).</summary>
     PhonePhoto = 2,
+    PaperBackground,
+    IsolatedSpecks,
+    PrintedHalftone,
+    EdgeShadows,
+    TextHalos,
+    CameraWhiteboard,
+    CameraBusinessCard,
+    CameraForm,
 }

@@ -247,11 +247,8 @@ public sealed class S15PageManagerTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Duplicar_pagina_com_anotacao_recusa_sem_publicar_perda_de_dados()
+    public void Duplicar_pagina_com_anotacao_cria_duas_notas_independentes()
     {
-        // Armadilha nº 2: anotacao pertence a uma pagina; duas apontando para o
-        // mesmo objeto e invalido. Sem suporte para clonar /Annots, recusar
-        // antes de publicar impede que a copia perca conteudo silenciosamente.
         var source = WritePdf(BuildMultiPagePdf(2, withAnnots: true));
         var before = IncrementalPatchWriter.ReadPageTree(source);
         Assert.True(before.PageAt(0).HasAnnots);
@@ -260,13 +257,80 @@ public sealed class S15PageManagerTests(ITestOutputHelper output)
         new DuplicatePageCommand(sequence, sequence.All[0].Id).Execute();
 
         var original = File.ReadAllBytes(source);
-        var target = Path.Combine(Path.GetTempPath(), $"s15-refused-{Guid.NewGuid():N}.pdf");
-        var error = Assert.Throws<NotSupportedException>(() =>
-            new DocumentSaveTransaction().Save(source, target, [], sequence, []));
-        Assert.Contains("anotações", error.Message);
-        Assert.False(File.Exists(target));
+        var target = Path.Combine(Path.GetTempPath(), $"s15-notas-{Guid.NewGuid():N}.pdf");
+        new DocumentSaveTransaction().Save(source, target, [], sequence, []);
+        var pages = new PdfAnalyzer().Analyze(target).Pages;
+        Assert.Equal(3, pages.Count);
+        var first = Assert.Single(pages[0].ExistingComments);
+        var copy = Assert.Single(pages[1].ExistingComments);
+        Assert.NotEqual(first.SourceObject, copy.SourceObject);
+        Assert.Equal("nota", copy.Text);
+        Assert.Equal(first.Bounds, copy.Bounds);
         Assert.Equal(original, File.ReadAllBytes(source));
         Assert.True(IncrementalPatchWriter.ReadPageTree(source).PageAt(0).HasAnnots);
+    }
+
+    [Fact]
+    public void Duplicar_comentarios_preserva_resposta_popup_e_texto_na_copia()
+    {
+        var source = WritePdf(Assemble([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 180] /Resources << >> /Annots 4 0 R >>",
+            "[5 0 R 6 0 R 7 0 R]",
+            "<< /Type /Annot /Subtype /Text /Rect [5 5 25 25] /P 3 0 R /Popup 6 0 R /NM (anotacao) /Contents (Item 5 0 R) >>",
+            "<< /Type /Annot /Subtype /Popup /Rect [25 30 100 90] /P 3 0 R /Parent 5 0 R >>",
+            "<< /Type /Annot /Subtype /Text /Rect [5 5 25 25] /P 3 0 R /IRT 5 0 R /Contents (Resposta) >>"
+        ]));
+        var pages = new PageSequence(1);
+        pages.ApplyDuplicate(pages.Visible[0].Id);
+        var output = Path.Combine(Path.GetTempPath(), $"s15-resposta-{Guid.NewGuid():N}.pdf");
+        new DocumentSaveTransaction().Save(source, output, [], pages, []);
+        var copied = new PdfAnalyzer().Analyze(output).Pages[1].ExistingComments;
+        var parent = Assert.Single(copied, comment => comment.Text == "Item 5 0 R");
+        var reply = Assert.Single(copied, comment => comment.Text == "Resposta");
+        Assert.True(parent.PopupObject > 7);
+        Assert.True(parent.SourceObject > 7);
+        Assert.Equal(parent.SourceObject, reply.ReplyToObject);
+        using var objects = PDFStudio.Core.Split.PdfTextObjectReader.FromFile(output);
+        Assert.Contains($"/Parent {parent.SourceObject} 0 R", objects.DictionaryOf(parent.PopupObject));
+        Assert.Contains("/Parent 5 0 R", objects.DictionaryOf(6));
+    }
+
+    [Fact]
+    public void Copiar_pagina_com_tags_e_campo_atualiza_o_indice_e_as_referencias_de_leitura()
+    {
+        const string paint = "/P << /MCID 0 >> BDC 5 5 10 10 re f EMC";
+        var source = WritePdf(Assemble([
+            "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 6 0 R /AcroForm << /Fields [5 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 180] /Resources << >> /StructParents 3 /Contents 4 0 R /Annots [5 0 R] >>",
+            $"<< /Length {paint.Length} >>\nstream\n{paint}\nendstream",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Registro) /V (Local) /Rect [20 30 80 60] /P 3 0 R /StructParent 9 >>",
+            "<< /Type /StructTreeRoot /ParentTree 7 0 R /ParentTreeNextKey 20 /K [8 0 R 9 0 R] >>",
+            "<< /Kids [10 0 R] >>",
+            "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K 0 >>",
+            "<< /Type /StructElem /S /Form /P 6 0 R /Pg 3 0 R /K 11 0 R >>",
+            "<< /Limits [3 9] /Nums [3 12 0 R 9 9 0 R] >>",
+            "<< /Type /OBJR /Obj 5 0 R /Pg 3 0 R >>",
+            "[8 0 R]"
+        ]));
+        var pages = new PageSequence(1);
+        pages.ApplyDuplicate(1);
+        var output = Path.Combine(Path.GetTempPath(), $"s15-tags-{Guid.NewGuid():N}.pdf");
+        new DocumentSaveTransaction().Save(source, output, [], pages, []);
+        var widgets = PDFStudio.Core.Forms.AcroFormEngine.ReadFields(output).OrderBy(w => w.PageIndex).ToArray();
+        Assert.Equal(2, widgets.Length);
+        Assert.All(widgets, w => Assert.Equal("Local", w.Value));
+        using var reader = PDFStudio.Core.Split.PdfTextObjectReader.FromFile(output);
+        var copy = IncrementalPatchWriter.ReadPageTree(output).PageAt(1).ObjectNumber;
+        Assert.Contains("/StructParents 21", reader.DictionaryOf(copy));
+        Assert.Contains("/StructParent 20", reader.DictionaryOf(widgets[1].WidgetObjectNumber));
+        Assert.Contains($"/Obj {widgets[0].WidgetObjectNumber} 0 R", reader.DictionaryOf(11));
+        Assert.Contains($"/Pg {copy} 0 R /Obj {widgets[1].WidgetObjectNumber} 0 R", reader.DictionaryOf(9));
+        Assert.Contains($"/Pg {copy} 0 R /MCID 0", reader.DictionaryOf(8));
+        Assert.Matches(@"20\s+9 0 R\s+21\s+\[\s*8 0 R", reader.DictionaryOf(7));
+        Assert.Contains("/ParentTreeNextKey 22", reader.DictionaryOf(6));
     }
 
     [Fact]
@@ -318,6 +382,51 @@ public sealed class S15PageManagerTests(ITestOutputHelper output)
         var first = visible.IndexOf(ids[0]);
         var second = visible.IndexOf(ids[1]);
         Assert.Equal(1, second - first);   // continuam juntos, nessa ordem
+    }
+
+    [Theory]
+    [InlineData(0, "3,6,1,4,5,7")]
+    [InlineData(2, "1,4,3,6,5,7")]
+    [InlineData(6, "1,4,5,7,3,6")]
+    public void Mover_selecao_descontinua_usa_a_posicao_final_e_preserva_as_excluidas(int target, string expected)
+    {
+        var sequence = new PageSequence(7);
+        sequence.ApplyDelete([2]);
+        var command = new MovePageCommand(sequence, [3, 6], target);
+        command.Execute();
+        Assert.Equal(expected, string.Join(',', sequence.Visible.Select(page => page.Id)));
+        command.Undo();
+        Assert.Equal("1,3,4,5,6,7", string.Join(',', sequence.Visible.Select(page => page.Id)));
+        command.Execute();
+        Assert.True(sequence.ById(2)!.IsDeleted);
+        Assert.Equal(expected, string.Join(',', sequence.Visible.Select(page => page.Id)));
+    }
+
+    [Fact]
+    public void Refazer_duplicacao_e_insercao_preserva_ids_recortes_e_comandos_posteriores()
+    {
+        var sequence = new PageSequence(3);
+        var box = PDFStudio.DocumentModel.ModelBounds.FromEdges(8, 12, 180, 219);
+        sequence.ApplyCrop([3], box);
+        var duplicate = new DuplicatePageCommand(sequence, [1, 3]);
+        duplicate.Execute();
+        var copy = sequence.Visible[^1].Id;
+        var insert = new InsertBlankPageCommand(sequence, copy);
+        insert.Execute();
+        var blank = insert.NewId;
+        var rotate = new RotatePageCommand(sequence, [copy, blank], 1);
+        rotate.Execute();
+        rotate.Undo();
+        insert.Undo();
+        duplicate.Undo();
+        duplicate.Execute();
+        insert.Execute();
+        rotate.Execute();
+        Assert.Equal(new[] { 0, 1, 2, 0, 2, -1 }, sequence.Visible.Select(page => page.SourceIndex));
+        Assert.Equal(box, sequence.ById(copy)!.CropBoxOverride);
+        Assert.Equal(1, sequence.ById(copy)!.RotationDelta);
+        Assert.Equal(1, sequence.ById(blank)!.RotationDelta);
+        Assert.Equal(0, sequence.ById(3)!.RotationDelta);
     }
 
     // ==================================================================

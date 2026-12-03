@@ -4,7 +4,23 @@ Documento de planejamento derivado de `projeto.md` (visão + arquitetura).
 Objetivo deste arquivo: transformar a visão em **sequência executável**, com decisões
 técnicas corrigidas, riscos nomeados e critérios de "pronto" por fase.
 
-Data: 2026-09-14
+Plano inicial de 14/09/2026. A seção 1 registra o diagnóstico daquela data.
+
+## Ponto de retomada de 22/11/2026
+
+**Situação da entrega.** Trabalho pausado a pedido do usuário. A meta continua sendo um editor independente para Windows com os fluxos locais do Acrobat Pro e do PdfCraft, documentos processados no computador e instalação final verificada em Windows limpo. O código está no diretório de trabalho. A versão instalada no notebook ainda é anterior às últimas melhorias.
+
+**Último trabalho verificado.** Na edição de texto, o usuário pode mover trechos e ajustar a largura de parágrafos existentes ou recém-inseridos. A última rodada passou em 77 testes de interface. Incluiu salvar e reabrir um parágrafo com Arial embutida e acentos, preservar uma edição vizinha e redimensionar uma ocorrência entre duas iguais em quatro rotações de página. A bateria anterior passou em 1.643 testes unitários antes da implementação de largura para parágrafos existentes. [Testes de edição](PDFStudioLocal/tests/app/PDFStudio.Tests.App/SessionTests.TextProperties.cs)
+
+**Trabalho interrompido.** O item `comment.connector-lines` está em andamento. As alterações locais em `PdfAnnotationItem.cs`, `PageModel.cs`, `PdfCommentReader.cs`, `AnnotationCommands.cs` e `IncrementalPatchWriter.cs` tratam a leitura da janela de comentário e a gravação da sua posição. Essas alterações ainda precisam de compilação e testes. A interface para abrir e arrastar a janela e desenhar a linha até a anotação ainda está pendente.
+
+### Ordem de retomada
+
+1. Compilar o projeto de testes de interface com `dotnet build PDFStudioLocal/tests/app/PDFStudio.Tests.App/PDFStudio.Tests.App.csproj -c Release`. Conferir a leitura de `/Popup`, `/Open` e `/Rect` e a gravação das referências `/Parent` e `/P` em anotações novas e existentes.
+2. Concluir o fluxo no visualizador. Abrir o comentário pela marca na página, mostrar a linha até a janela, acompanhar o arraste e permitir fechar a janela. A simples leitura deve preservar o PDF. Integrar a mudança de posição ao histórico de desfazer e refazer.
+3. Testar o fluxo pela interface. Cobrir comentários de texto idêntico em lugares diferentes, página recortada ou girada, zoom, ocultação de comentários, leitura de arquivo bloqueado e posição após salvar e reabrir. Só então associar o ensaio a `comment.connector-lines` na matriz.
+4. Retomar as demais funções locais pelo inventário. Há 723 dos 858 itens de referência com ensaio próprio associado. O inventário também inclui funções online e de outras plataformas. Revisar as condições cobertas por cada teste antes de declarar a paridade. [Matriz de recursos](docs/RECURSOS_LOCAIS.tsv)
+5. Para a entrega final, repetir os testes de interface e unitários sobre o código final e validar o instalador num Windows limpo sem Acrobat nem PdfCraft instalados. A política do Sandbox deste notebook exigiu uma assinatura de editor e o usuário informou que não possui certificado. A validação sob essa política continua pendente. Instalar no notebook apenas a entrega final. [Registro e procedimento de instalação](docs/INSTALACAO.md)
 
 ---
 

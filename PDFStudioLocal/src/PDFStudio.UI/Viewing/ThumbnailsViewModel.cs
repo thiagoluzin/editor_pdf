@@ -48,7 +48,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
     private readonly Dispatcher _dispatcher;
 
     /// <summary>S15: estado das paginas da sessao. Nulo antes da S15 existir.</summary>
-    private readonly PageSequence? _pages;
+    private PageSequence? _pages;
     private readonly PriorityQueue<int, int> _queue = new();
     private readonly HashSet<int> _queued = new();
     private readonly HashSet<int> _loaded = new();
@@ -70,7 +70,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
         _document = document;
         _pages = pages;
         _cache = new ThumbnailDiskCache();
-        _contentKey = contentKey;
+        _contentKey = contentKey + "-widgets-zoom";
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         // maxInFlight 1: miniatura nao disputa fila com a pagina em foco.
@@ -92,6 +92,11 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
 
     /// <summary>Ha pagina selecionada (habilita o menu de contexto).</summary>
     public bool HasSelection => SelectedIds().Count > 0;
+    public IReadOnlyList<int> SelectedDisplayPages()
+    {
+        var ids = SelectedIds().ToHashSet();
+        return Items.Where(item => ids.Contains(item.Id)).Select(item => item.DisplayNumber).ToArray();
+    }
 
     public IRelayCommand RotateClockwiseCommand => new RelayCommand(() => Rotate(1));
     public IRelayCommand RotateCounterClockwiseCommand => new RelayCommand(() => Rotate(3));
@@ -143,9 +148,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // Duplica a primeira da selecao: duplicar um conjunto inteiro de uma vez
-        // geraria N copias de cada pagina, o que nenhum usuario pediu.
-        Push(new DuplicatePageCommand(_pages, ids[0]));
+        Push(new DuplicatePageCommand(_pages, ids));
     }
 
     private void Delete()
@@ -217,24 +220,43 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
     /// </remarks>
     private (int Id, int Rotation, bool Deleted)[]? _lastPageState;
 
+    public void RestorePageSequence(PageSequence pages)
+    {
+        _pages = pages;
+        _lastPageState = null;
+        RefreshPageSequence();
+    }
+
     public void RefreshPageSequence()
     {
         if (_pages is null) return;
         var current = _pages.All.Select(p => (p.Id, p.RotationDelta, p.IsDeleted)).ToArray();
         if (_lastPageState is not null && current.SequenceEqual(_lastPageState)) return;
-        SyncFromSequence();
+        int oldIndex = SelectedIndex;
+        var selected = oldIndex >= 0 && oldIndex < Items.Count ? Items[oldIndex] : null;
+        bool wasSyncing = _suppressSync;
+        _suppressSync = true;
+        try
+        {
+            SyncFromSequence(_pages);
+            if (selected is not null)
+            {
+                int next = Items.IndexOf(selected);
+                if (next < 0) next = Math.Min(oldIndex, Items.Count - 1);
+                SelectedIndex = next;
+                if (next >= 0 && Items[next].PageIndex >= 0 && Items[next].PageIndex != _viewer.CurrentPage - 1)
+                    _viewer.ScrollToPage(Items[next].PageIndex);
+            }
+            MarkCurrent(_viewer.CurrentPage - 1);
+        }
+        finally { _suppressSync = wasSyncing; }
     }
 
-    private void SyncFromSequence()
+    private void SyncFromSequence(PageSequence pages)
     {
-        if (_pages is null)
-        {
-            return;
-        }
-
         var byId = Items.ToDictionary(i => i.Id);
-        _lastPageState = _pages.All.Select(p => (p.Id, p.RotationDelta, p.IsDeleted)).ToArray();
-        var visible = _pages.Visible;
+        _lastPageState = pages.All.Select(p => (p.Id, p.RotationDelta, p.IsDeleted)).ToArray();
+        var visible = pages.Visible;
         for (var position = 0; position < visible.Count; position++)
         {
             var entry = visible[position];
@@ -287,7 +309,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
         if (entry.SourceIndex >= 0 && entry.SourceIndex < sizes.Count)
         {
             var scale = ThumbnailDiskCache.ScaleFor(sizes[entry.SourceIndex], ThumbnailWidth);
-            item.Width = ThumbnailWidth;
+            item.Width = Math.Max(1, sizes[entry.SourceIndex].Width * scale);
             item.Height = sizes[entry.SourceIndex].Height * scale;
         }
         else
@@ -344,7 +366,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
         var sizes = _viewer.PageSizes;
         if (sizes.Count == 0)
         {
-            sizes = await Task.Run(() => PdfPageSizes.Read(_document), cancellationToken)
+            sizes = await Task.Run(() => PdfPageSizes.Read(_document, cancellationToken), cancellationToken)
                 .ConfigureAwait(true);
         }
 
@@ -354,7 +376,8 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
             var scale = ThumbnailDiskCache.ScaleFor(sizes[i], ThumbnailWidth);
             Items.Add(new ThumbnailItemViewModel(i, _pages?.All[i].Id ?? i + 1)
             {
-                Width = ThumbnailWidth,
+                PageLabel = _viewer.PageLabels.GetValueOrDefault(i),
+                Width = Math.Max(1, sizes[i].Width * scale),
                 Height = Math.Max(1, sizes[i].Height * scale),
             });
         }
@@ -366,6 +389,13 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
 
     private void OnViewerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(PdfViewerViewModel.ShowComments))
+        {
+            foreach (var item in Items) item.Image = null;
+            _loaded.Clear();
+            EnqueuePending();
+            return;
+        }
         if (e.PropertyName != nameof(PdfViewerViewModel.CurrentPage))
         {
             return;
@@ -407,9 +437,15 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
 
     // --------------------------------------------------------------- fila ----
 
-    private void EnqueuePending()
+    internal void PrioritizePage(int index)
     {
-        var current = _viewer.CurrentPage - 1;
+        if ((uint)index >= Items.Count || Items[index].Image is not null) return;
+        EnqueuePending(index);
+    }
+
+    private void EnqueuePending(int? priority = null)
+    {
+        var current = priority ?? _viewer.CurrentPage - 1;
 
         lock (_gate)
         {
@@ -493,28 +529,28 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
         try
         {
             // 1) Ja temos em disco? Nem toca no PDFium.
-            var item = await _dispatcher.InvokeAsync(() =>
-                !_disposed && index < Items.Count ? Items[index] : null);
+            var (item, showComments) = await _dispatcher.InvokeAsync(() =>
+                (!_disposed && index < Items.Count ? Items[index] : null, _viewer.ShowComments));
             if (item is null) return;
             var sourceIndex = item.PageIndex;
             if (sourceIndex < 0)
             {
-                await PublishAsync(item, null).ConfigureAwait(false);
+                await PublishAsync(item, null, showComments).ConfigureAwait(false);
                 return;
             }
-            var png = _cache.TryGet(_contentKey, sourceIndex);
+            var png = showComments ? _cache.TryGet(_contentKey, sourceIndex) : null;
             if (png is null)
             {
-                var scale = ThumbnailDiskCache.ScaleFor(
-                    await Task.Run(() => _document.GetPageSize(sourceIndex), token).ConfigureAwait(false),
-                    ThumbnailWidth);
+                var size = await Task.Run(() => _document.GetPageSize(sourceIndex), token).ConfigureAwait(false);
+                double scale = Math.Min(2.0, Math.Min(250 / Math.Max(1, size.Width), 320 / Math.Max(1, size.Height)));
 
-                using var bitmap = await _renderService.RenderAsync(sourceIndex, scale, token)
-                    .ConfigureAwait(false);
+                using var bitmap = showComments
+                    ? await _renderService.RenderAsync(sourceIndex, scale, token).ConfigureAwait(false)
+                    : await Task.Run(() => _document.RenderForDisplay(sourceIndex, scale, null, false, false, token), token).ConfigureAwait(false);
 
-                _cache.TryPut(_contentKey, sourceIndex, bitmap);
+                if (showComments) _cache.TryPut(_contentKey, sourceIndex, bitmap);
 
-                await PublishAsync(item, Freeze(SkiaBitmapConverter.ToBitmapSource(bitmap)))
+                await PublishAsync(item, Freeze(SkiaBitmapConverter.ToBitmapSource(bitmap)), showComments)
                     .ConfigureAwait(false);
                 return;
             }
@@ -522,7 +558,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
             var decoded = Decode(png);
             if (decoded is not null)
             {
-                await PublishAsync(item, decoded).ConfigureAwait(false);
+                await PublishAsync(item, decoded, showComments).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -539,12 +575,12 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task PublishAsync(ThumbnailItemViewModel item, BitmapSource? image)
+    private async Task PublishAsync(ThumbnailItemViewModel item, BitmapSource? image, bool showComments)
     {
         await _dispatcher.InvokeAsync(() =>
         {
             var index = Items.IndexOf(item);
-            if (_disposed || index < 0)
+            if (_disposed || index < 0 || _viewer.ShowComments != showComments)
             {
                 return;
             }
@@ -573,7 +609,6 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth = (int)Math.Round(ThumbnailWidth);
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
@@ -593,6 +628,7 @@ public sealed class ThumbnailsViewModel : ObservableObject, IDisposable
     /// </summary>
     private void EnsureNearbyLoaded()
     {
+        if (!_viewer.ShowComments) return;
         var current = _viewer.CurrentPage - 1;
         var from = Math.Max(0, current - ReadyRadius);
         var to = Math.Min(Items.Count - 1, current + ReadyRadius);

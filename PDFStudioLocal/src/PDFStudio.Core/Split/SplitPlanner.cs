@@ -16,6 +16,7 @@ public enum SplitMode
 
     /// <summary>Um arquivo por marcador (bookmark).</summary>
     Bookmark,
+    FileSize,
 }
 
 /// <summary>Opções escolhidas na tela.</summary>
@@ -45,7 +46,8 @@ public sealed record SplitOptions(
     int PagesPerFile = 1,
     int BookmarkLevel = 1,
     bool Overwrite = false,
-    bool SourceHasUnsavedEdits = false);
+    bool SourceHasUnsavedEdits = false,
+    long MaxBytes = 0);
 
 /// <summary>Um arquivo do resultado.</summary>
 public sealed record SplitPart(int Index, IReadOnlyList<int> PageNumbers, string FileName, string? Title)
@@ -98,7 +100,8 @@ public static class SplitPlanner
     public static SplitPlan Plan(
         SplitOptions options,
         int pageCount,
-        IReadOnlyList<PdfBookmark>? bookmarks = null)
+        IReadOnlyList<PdfBookmark>? bookmarks = null,
+        IReadOnlyList<long>? pageBytes = null)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -129,6 +132,7 @@ public static class SplitPlanner
             SplitMode.FixedSize => PlanByFixedSize(options, pageCount, errors),
             SplitMode.OnePerPage => PlanByFixedSize(options with { PagesPerFile = 1 }, pageCount, errors),
             SplitMode.Bookmark => PlanByBookmark(options, pageCount, bookmarks, errors, warnings),
+            SplitMode.FileSize => PlanByFileSize(options, pageCount, pageBytes, errors),
             _ => [],
         };
 
@@ -153,6 +157,32 @@ public static class SplitPlanner
         }
 
         return new SplitPlan(options.Mode, options, named, errors, warnings, existing);
+    }
+
+    private static List<SplitPart> PlanByFileSize(SplitOptions options, int count, IReadOnlyList<long>? bytes, List<string> errors)
+    {
+        if (options.MaxBytes <= 0) { errors.Add("Informe um limite de tamanho positivo em MB."); return []; }
+        if (bytes?.Count != count) { errors.Add("Aguardando a medição das páginas."); return []; }
+        var parts = new List<SplitPart>();
+        int start = 0;
+        long total = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (bytes[i] > options.MaxBytes)
+            {
+                errors.Add($"A página {i + 1} sozinha ocupa {bytes[i]:N0} bytes. Aumente o limite ou comprima o PDF.");
+                return [];
+            }
+            if (total > options.MaxBytes - bytes[i])
+            {
+                parts.Add(new(parts.Count + 1, Enumerable.Range(start + 1, i - start).ToArray(), "", null));
+                start = i;
+                total = 0;
+            }
+            total += bytes[i];
+        }
+        parts.Add(new(parts.Count + 1, Enumerable.Range(start + 1, count - start).ToArray(), "", null));
+        return parts;
     }
 
     private static List<SplitPart> PlanByRange(
@@ -282,7 +312,9 @@ public static class SplitPlanner
                 CultureInfo.InvariantCulture);
 
             string? title = null;
-            var name = options.NamePattern;
+            var name = options.NamePattern.Replace("{n}", number, StringComparison.Ordinal)
+                .Replace("{inicio}", part.PageNumbers[0].ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                .Replace("{fim}", part.PageNumbers[^1].ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
             if (name.Contains("{titulo}", StringComparison.Ordinal))
             {
@@ -290,8 +322,6 @@ public static class SplitPlanner
                     FileNameSanitizer.Sanitize(part.Title), used);
                 name = name.Replace("{titulo}", title, StringComparison.Ordinal);
             }
-
-            name = name.Replace("{n}", number, StringComparison.Ordinal);
 
             if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
             {

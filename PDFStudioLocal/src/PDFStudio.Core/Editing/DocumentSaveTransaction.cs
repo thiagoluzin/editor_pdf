@@ -17,7 +17,9 @@ public sealed class DocumentSaveTransaction
         bool permitirPerdaDeAssinatura = false,
         IReadOnlyList<PDFStudio.DocumentModel.PageModel>? overlayPages = null,
         IReadOnlyList<PDFStudio.DocumentModel.PdfBookmarkNode>? bookmarks = null,
-        bool writeOutlines = false)
+        bool writeOutlines = false,
+        Action<string, IReadOnlyList<string>>? publishRedactions = null,
+        Action<string>? transformRevision = null)
     {
         var destination = Path.GetFullPath(outputPath);
         var id = Guid.NewGuid().ToString("N");
@@ -27,18 +29,8 @@ public sealed class DocumentSaveTransaction
         try
         {
             using var publication = new ProtectedPdfPublication(destination, expectedDestinationSha256);
-            File.Copy(sourcePath, staged);
-            var writer = new IncrementalPatchWriter();
-            if (plans.Count > 0)
-                GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, plans, null, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
-            if ((overlayPages is { Count: > 0 } && overlayPages.Any(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified))) || writeOutlines)
-                GravadorComResgate.Aplicar(staged, input => writer.ApplyPageOverlaysAndOutlines(input, staged, overlayPages ?? [], bookmarks, writeOutlines, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
-            // OCR and image references still refer to the ORIGINAL page order.
-            // Apply before page operations, so duplicates inherit the edited content.
-            if (scanned.Count > 0)
-                GravadorComResgate.Aplicar(staged, input => writer.ApplyScannedEdit(input, staged, scanned, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
-            if (pages is { HasChanges: true })
-                GravadorComResgate.Aplicar(staged, input => writer.Apply(input, staged, [], pages, permitirPerdaDeAssinatura), null, permitirPerdaDeAssinatura);
+            ApplyToCopy(staged, plans, pages, scanned, permitirPerdaDeAssinatura, overlayPages, bookmarks, writeOutlines, publishRedactions, sourcePath);
+            transformRevision?.Invoke(staged);
             validate?.Invoke(staged);
             // Same-directory rename: no partial result is ever published.
             publication.Publish(staged, id, _recovery, BeforeInstallForTest, CheckpointForTest);
@@ -48,5 +40,43 @@ public sealed class DocumentSaveTransaction
             // A durable intent owns the staged revision until recovery resolves it.
             if (!File.Exists(journal) && File.Exists(staged)) File.Delete(staged);
         }
+    }
+
+    internal static void ApplyToCopy(string staged, IReadOnlyList<TextEditPlan> plans, PageSequence? pages,
+        IReadOnlyList<ScannedEditPatch> scanned, bool permitirPerdaDeAssinatura,
+        IReadOnlyList<PDFStudio.DocumentModel.PageModel>? overlayPages,
+        IReadOnlyList<PDFStudio.DocumentModel.PdfBookmarkNode>? bookmarks, bool writeOutlines,
+        Action<string, IReadOnlyList<string>>? publishRedactions, string? initialSource = null)
+    {
+        var writer = new IncrementalPatchWriter();
+        string source = initialSource ?? staged;
+        void Write(Action<string> operation)
+        {
+            GravadorComResgate.Aplicar(source, operation, null, permitirPerdaDeAssinatura);
+            source = staged;
+        }
+        if (plans.Count > 0)
+            Write(input => writer.Apply(input, staged, plans, null, permitirPerdaDeAssinatura));
+        if ((overlayPages is { Count: > 0 } && overlayPages.Any(p => p.HasOverlayChanges)) || writeOutlines)
+            Write(input => writer.ApplyPageOverlaysAndOutlines(input, staged, overlayPages ?? [], bookmarks, writeOutlines, permitirPerdaDeAssinatura));
+        // OCR and image references still refer to the ORIGINAL page order.
+        // Apply before page operations, so duplicates inherit the edited content.
+        if (scanned.Count > 0)
+            Write(input => writer.ApplyScannedEdit(input, staged, scanned, permitirPerdaDeAssinatura));
+        if (pages is { HasChanges: true })
+            Write(input => writer.Apply(input, staged, [], pages, permitirPerdaDeAssinatura));
+        if (source != staged) File.Copy(source, staged);
+        RewriteMarkedRevision(staged, overlayPages, publishRedactions);
+    }
+
+    internal static void RewriteMarkedRevision(string path, IReadOnlyList<PDFStudio.DocumentModel.PageModel>? pages,
+        Action<string, IReadOnlyList<string>>? rewrite)
+    {
+        var marks = pages?.SelectMany(p => p.Annotations)
+            .Where(a => a.Kind == PDFStudio.DocumentModel.PdfAnnotationKind.Redaction).ToList();
+        if (marks is not { Count: > 0 }) return;
+        if (rewrite is null || marks.Any(a => a.RedactedTerms.Count == 0))
+            throw new InvalidOperationException("Publicação cancelada. A remoção dos termos precisa ser verificada.");
+        rewrite(path, marks.SelectMany(a => a.RedactedTerms).Distinct().ToArray());
     }
 }

@@ -14,7 +14,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PDFStudio.Tests.App" />
+    <InternalsVisibleTo Include="PDFStudio.Tests.Deployment" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="WeCantSpell.Hunspell" Version="7.0.1" GeneratePathProperty="true" />
+    <Content Include="$(PkgWeCantSpell_Hunspell)\license.txt" Condition="Exists('$(PkgWeCantSpell_Hunspell)\license.txt')" Link="licenses\WeCantSpell.Hunspell.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,6 +35,7 @@
          operacoes (BatchCatalog) e o relatorio (BatchReport) — nunca o motor de
          protecao: quem sabe proteger e o aplicativo, via IBatchOperationFactory. -->
     <ProjectReference Include="..\PDFStudio.Batch\PDFStudio.Batch.csproj" />
+    <ProjectReference Include="..\PDFStudio.Office\PDFStudio.Office.csproj" />
     <!-- Os perfis de compressao aparecem no seletor da tela Lote. -->
     <ProjectReference Include="..\PDFStudio.Compression\PDFStudio.Compression.csproj" />
     <!-- S20c: o painel de regioes conduz a sessao de edicao de pagina escaneada. -->

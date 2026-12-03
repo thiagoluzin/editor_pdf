@@ -129,25 +129,54 @@ public class S16aOfficeTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
-    public void Extensoes_validadas_sao_apenas_docx_xlsx_e_pptx()
+    public void Extensoes_validadas_sao_reconhecidas_pelo_organizador()
     {
         var conversor = new LibreOfficeConverter(null, TimeSpan.FromSeconds(1));
 
         Assert.Equal(
-            new[] { ".docx", ".pptx", ".xlsx" },
+            new[] { ".doc", ".docx", ".htm", ".html", ".markdown", ".md", ".odp", ".ods", ".odt", ".ppt", ".pptx", ".rtf", ".xls", ".xlsx" },
             conversor.SupportedExtensions.OrderBy(e => e, StringComparer.Ordinal));
 
         // A comparação é sem caixa: "NOTA.DOCX" não pode ser recusado por caixa.
         Assert.True(conversor.SupportedExtensions.Contains(".DOCX"));
 
-        // E os formatos antigos ficam de fora — a especificação da S16a proíbe
-        // tentá-los nesta sessão.
-        Assert.False(conversor.SupportedExtensions.Contains(".doc"));
-        Assert.False(conversor.SupportedExtensions.Contains(".rtf"));
+        Assert.All(conversor.SupportedExtensions, ext => Assert.Equal(MergeItemKind.Office, MergeItem.Classify("teste" + ext)));
 
         // Sem executável: indisponível, sem versão (e sem abrir processo).
         Assert.False(conversor.IsAvailable);
         Assert.Null(conversor.Version);
+    }
+
+    [LibreOfficeFact]
+    public async Task LocalMarkdownAndHtmlBecomePdfPagesWithHeadingsEmphasisAndARelativeImage()
+    {
+        string markdown = Path.Combine(_dir, "Apresentação.markdown");
+        string html = Path.Combine(_dir, "Detalhes.html");
+        File.WriteAllText(markdown, "# Relatório\n\nValor **aprovado** em novembro.\n\n![Selo][fig]\n\n[fig]: figura.png\n");
+        File.WriteAllText(html, "<!doctype html><html><head><meta charset='utf-8'></head><body><h1>Resumo</h1>" +
+            "<p>Item <i>revisado</i>.</p><img src='figura.png' width='32' height='24'></body></html>");
+        using (var bitmap = new SkiaSharp.SKBitmap(32, 24))
+        {
+            bitmap.Erase(SkiaSharp.SKColors.DarkBlue);
+            using var file = File.Create(Path.Combine(_dir, "figura.png"));
+            bitmap.Encode(file, SkiaSharp.SKEncodedImageFormat.Png, 100);
+        }
+        var items = new[] { markdown, html }.Select(path => new MergeItem { Path = path, Kind = MergeItem.Classify(path) }).ToList();
+        var destination = Path.Combine(_dir, "caderno.pdf");
+        var report = await new MergePipeline(new QpdfTool(), new LibreOfficeConverter()).RunAsync(items, destination, MergeOptions.A4);
+        Assert.False(report.HasFailures, report.ToDisplayText());
+        using var doc = PdfDocument.Open(destination);
+        Assert.Equal(2, doc.NumberOfPages);
+        var first = doc.GetPage(1);
+        Assert.Contains("Relatório", first.Text);
+        Assert.Contains("aprovado", first.Text);
+        Assert.DoesNotContain("**", first.Text);
+        Assert.True(first.Letters.First().FontSize > first.Letters.Last().FontSize);
+        Assert.Single(first.GetImages());
+        var second = doc.GetPage(2);
+        Assert.Contains("Resumo", second.Text);
+        Assert.Contains("revisado", second.Text);
+        Assert.Single(second.GetImages());
     }
 
     [Fact]
@@ -160,7 +189,7 @@ public class S16aOfficeTests(ITestOutputHelper output) : IDisposable
         output.WriteLine(ex.Message);
 
         // A mensagem tem de apontar a saída, não só reclamar.
-        Assert.Contains("docs/INSTALACAO.md", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Repare a instalação do PDF Studio", ex.Message, StringComparison.Ordinal);
 
         // Caminho existe na variável mas o arquivo, não: mesma coisa.
         var fantasma = new LibreOfficeConverter(
@@ -208,8 +237,15 @@ public class S16aOfficeTests(ITestOutputHelper output) : IDisposable
     /// </summary>
     [LibreOfficeTheory]
     [InlineData("nota.docx", "Nota fiscal", 1)]
+    [InlineData("nota.doc", "Nota fiscal", 1)]
+    [InlineData("nota.rtf", "Nota fiscal", 1)]
+    [InlineData("nota.odt", "Nota fiscal", 1)]
     [InlineData("tabela.xlsx", "Produto", 1)]
+    [InlineData("tabela.xls", "Produto", 1)]
+    [InlineData("tabela.ods", "Produto", 1)]
     [InlineData("slide.pptx", "S16a", 1)]
+    [InlineData("slide.ppt", "S16a", 1)]
+    [InlineData("slide.odp", "S16a", 1)]
     public void Office_do_corpus_converte_em_pdf_de_verdade(
         string nome, string trechoEsperado, int paginasEsperadas)
     {
@@ -253,7 +289,7 @@ public class S16aOfficeTests(ITestOutputHelper output) : IDisposable
     public void Formato_fora_dos_validados_e_recusado_com_motivo()
     {
         var conversor = new LibreOfficeConverter();
-        var fonte = Path.Combine(_dir, "antigo.doc");
+        var fonte = Path.Combine(_dir, "antigo.wpd");
         File.WriteAllText(fonte, "nao importa: nem chega a ser lido");
         var saida = Path.Combine(_dir, "antigo.pdf");
 

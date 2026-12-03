@@ -96,6 +96,8 @@ public sealed record ProtectionOptions(
     int Bits = 256,
     PdfPermissions? Permissoes = null)
 {
+    public bool CriptografarMetadados { get; init; } = true;
+    public bool SomenteAnexos { get; init; }
     /// <summary>Chaves aceitas. 40 bits fica de fora: é quebrável de propósito.</summary>
     public static IReadOnlyList<int> BitsAceitos { get; } = [128, 256];
 }
@@ -121,6 +123,7 @@ public sealed record ProtectionPlan(
     bool ExigeSenhaParaAbrir,
     IReadOnlyList<string> Avisos)
 {
+    public bool CriptografarMetadados { get; init; } = true;
     /// <summary>
     /// Monta os argumentos do bloco <c>--encrypt</c>, nesta ordem.
     /// </summary>
@@ -149,6 +152,7 @@ public sealed record ProtectionPlan(
 
         argumentos.Add("--bits=" + Bits.ToString(CultureInfo.InvariantCulture));
         argumentos.AddRange(Permissoes.Argumentos(Bits));
+        if (!CriptografarMetadados) argumentos.Add("--cleartext-metadata");
         return argumentos;
     }
 }
@@ -250,6 +254,6 @@ public static class ProtectionPlanner
             Bits: options.Bits,
             Permissoes: options.Permissoes ?? PdfPermissions.Padrao,
             ExigeSenhaParaAbrir: abertura is not null,
-            Avisos: avisos);
+            Avisos: avisos) { CriptografarMetadados = options.CriptografarMetadados };
     }
 }

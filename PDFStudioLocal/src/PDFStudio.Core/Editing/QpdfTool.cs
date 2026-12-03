@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace PDFStudio.Core.Editing;
 
@@ -50,6 +53,8 @@ public interface IQpdfTool
     /// cada, numa unica passagem (<c>--split-pages</c>).
     /// </summary>
     QpdfResult SplitPages(string sourcePdf, string outputPattern, int pagesPerFile);
+    QpdfResult SplitPages(string sourcePdf, string outputPattern, int pagesPerFile, CancellationToken token) =>
+        SplitPages(sourcePdf, outputPattern, pagesPerFile);
 
     /// <summary>
     /// Junta varios PDFs em um, na ordem da lista.
@@ -125,6 +130,16 @@ public interface IEditableCopyTool
 /// </remarks>
 public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
 {
+    // qpdf reads inline stream data as Base64 directly from the JSON bytes.
+    // The default JSON encoder writes '+' as a Unicode escape, which corrupts that input.
+    private static readonly JsonSerializerOptions PatchOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    public static void WriteObjectPatch(string path, JsonObject definitions)
+    {
+        using var destination = File.Create(path);
+        JsonSerializer.Serialize(destination, new { qpdf = new object[] { new { jsonversion = 2 }, definitions } }, PatchOptions);
+    }
+
     /// <summary>Nome do executavel procurado em <c>native/qpdf/</c>.</summary>
     private const string ExecutableName = "qpdf.exe";
 
@@ -203,7 +218,9 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
     /// <paramref name="outputPattern"/> leva <c>%d</c> (ex.: <c>parte-%d.pdf</c>);
     /// o qpdf zera o padding conforme o total de arquivos.
     /// </remarks>
-    public QpdfResult SplitPages(string sourcePdf, string outputPattern, int pagesPerFile)
+    public QpdfResult SplitPages(string sourcePdf, string outputPattern, int pagesPerFile) => SplitPages(sourcePdf, outputPattern, pagesPerFile, default);
+
+    public QpdfResult SplitPages(string sourcePdf, string outputPattern, int pagesPerFile, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePdf);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPattern);
@@ -213,7 +230,7 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
             "--split-pages=" + pagesPerFile.ToString(CultureInfo.InvariantCulture),
             Normalize(sourcePdf),
             Normalize(outputPattern),
-        ]);
+        ], token);
     }
 
     /// <summary>
@@ -265,7 +282,7 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPdf);
 
         return Run(
-            ["--object-streams=disable", Normalize(sourcePdf), Normalize(outputPdf)],
+            ["--object-streams=disable", "--newline-before-endstream", Normalize(sourcePdf), Normalize(outputPdf)],
             cancellationToken);
     }
 
@@ -303,7 +320,7 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
 
     private QpdfResult Run(IReadOnlyList<string> arguments) => Run(arguments, CancellationToken.None);
 
-    private QpdfResult Run(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    internal QpdfResult Run(IReadOnlyList<string> arguments, CancellationToken cancellationToken, string? password = null)
     {
         if (!IsAvailable)
         {
@@ -313,19 +330,31 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        // O executável expande o "?" de caminhos estendidos na linha de comando.
+        // A lista de argumentos pela entrada padrão conserva o caminho literal.
+        bool useArgumentStream = password != null || OperatingSystem.IsWindows() &&
+            arguments.Any(a => a.StartsWith(@"\\?\", StringComparison.Ordinal)) &&
+            arguments.All(a => a.IndexOfAny(['\r', '\n']) < 0);
         var startInfo = new ProcessStartInfo
         {
             FileName = _executablePath!,
             RedirectStandardOutput = true,
+            StandardOutputEncoding = Encoding.UTF8,
             RedirectStandardError = true,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardInput = useArgumentStream,
         };
 
-        foreach (var argument in arguments)
+        if (useArgumentStream)
         {
-            startInfo.ArgumentList.Add(argument);
+            startInfo.StandardInputEncoding = new UTF8Encoding(false);
+            startInfo.ArgumentList.Add("@-");
         }
+        else
+            foreach (var argument in arguments)
+                startInfo.ArgumentList.Add(argument);
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Nao foi possivel iniciar o qpdf.");
@@ -349,6 +378,7 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
         // travaria esperando alguem consumir.
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
+        var input = useArgumentStream ? SendArgumentsAsync() : Task.CompletedTask;
 
         if (!process.WaitForExit((int)_timeout.TotalMilliseconds))
         {
@@ -365,12 +395,30 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        input.GetAwaiter().GetResult();
 
         return new QpdfResult(
             process.ExitCode,
             output.GetAwaiter().GetResult(),
             error.GetAwaiter().GetResult(),
             Describe(arguments));
+
+        async Task SendArgumentsAsync()
+        {
+            using var writer = process.StandardInput;
+            if (password != null)
+            {
+                // Keep credentials out of process arguments and the diagnostic command line.
+                if (password.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    await writer.WriteLineAsync("--password-mode=hex-bytes").ConfigureAwait(false);
+                    await writer.WriteLineAsync("--password=" + Convert.ToHexString(Encoding.UTF8.GetBytes(password))).ConfigureAwait(false);
+                }
+                else await writer.WriteLineAsync("--password=" + password).ConfigureAwait(false);
+            }
+            foreach (string argument in arguments)
+                await writer.WriteLineAsync(argument).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Linha apenas para log: nunca e executada.</summary>
@@ -395,8 +443,17 @@ public sealed class QpdfTool : IQpdfTool, IEditableCopyTool
     /// um shell POSIX produce. Converter evita que ele crie um arquivo num lugar
     /// que nao existe — medido na S14, custou uma sessao.
     /// </remarks>
-    private static string Normalize(string path) =>
-        Path.GetFullPath(path.Replace('/', Path.DirectorySeparatorChar));
+    private static string Normalize(string path)
+    {
+        var fullPath = Path.GetFullPath(path.Replace('/', Path.DirectorySeparatorChar));
+        if (!OperatingSystem.IsWindows() || fullPath.Length < 260 ||
+            fullPath.StartsWith(@"\\?\", StringComparison.Ordinal) || fullPath.StartsWith(@"\\.\", StringComparison.Ordinal))
+            return fullPath;
+
+        return fullPath.StartsWith(@"\\", StringComparison.Ordinal)
+            ? @"\\?\UNC\" + fullPath[2..]
+            : @"\\?\" + fullPath;
+    }
 
     /// <summary>
     /// Procura <c>native/qpdf/qpdf.exe</c> subindo a partir do diretorio do

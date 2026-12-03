@@ -295,13 +295,13 @@ public sealed class ImageObjectHitTesterTests
     /// evidencia visual desta sessao usa para mostrar a recusa.
     /// </remarks>
     [Fact]
-    public void Imagem_Inline_Selecionavel_Mas_Nao_Transformavel()
+    public void Imagem_Inline_Selecionavel_E_Transformavel_No_Seu_Operador()
     {
         var page = Analysis.AnalysisTestSupport.Analyze("hard-08-imagens-inline-xobject.pdf").Pages[0];
         var inline = page.ImageObjects.Single(i => i.IsInline);
         var geometry = Geometry(page);
 
-        Assert.False(inline.CanTransform);
+        Assert.True(inline.CanTransform);
 
         var caixa = inline.BoundingBox;
         var (x, y) = Px(geometry, caixa.Left + (caixa.Width / 2), caixa.Bottom + (caixa.Height / 2));

@@ -16,13 +16,8 @@ namespace PDFStudio.OCR;
 /// e uma classe propria e testavel.
 /// </para>
 /// <para>
-/// <b>Espaco das coordenadas devolvidas.</b> As caixas estao no espaco da
-/// imagem <b>efetivamente reconhecida</b>, ou seja, <b>depois</b> do
-/// pre-processamento. Perfis que giram (deskew) ou corrigem perspectiva mudam
-/// esse espaco: as caixas continuam corretas em relacao a imagem que o
-/// reconhecedor viu, mas nao sao mais a posicao no bitmap de entrada. Para
-/// gravar a camada pesquisavel, use um perfil que preserve a geometria
-/// (ruido/contraste/binarizacao) ou reconverta as coordenadas.
+/// As caixas e a direção de leitura são expressas em pixels do bitmap de entrada,
+/// inclusive quando o reconhecimento usa uma imagem endireitada ou retificada.
 /// </para>
 /// <para>
 /// <b>Uma instancia e cara e reutilizavel.</b> Cada construtor carrega tres
@@ -102,8 +97,17 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
         _modelos = models ?? throw new ArgumentNullException(nameof(models));
         _opcoes = options ?? OcrEngineOptions.Default;
         _detector = new TextDetector(models, _opcoes);
-        _reconhecedor = new TextRecognizer(models, _opcoes);
-        _classificador = _opcoes.UseClassification ? new TextClassifier(models, _opcoes) : null;
+        try
+        {
+            _reconhecedor = new TextRecognizer(models, _opcoes);
+            _classificador = _opcoes.UseClassification ? new TextClassifier(models, _opcoes) : null;
+        }
+        catch
+        {
+            _reconhecedor?.Dispose();
+            _detector.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Diretorio dos modelos em uso.</summary>
@@ -131,11 +135,12 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
 
         Mat trabalho = bgr;
         Mat? preprocessada = null;
+        PreprocessReport geometry = default;
         try
         {
             if (preprocessing is not null)
             {
-                preprocessada = ImagePreprocessor.Process(bgr, preprocessing, ct);
+                (preprocessada, geometry) = ImagePreprocessor.ProcessWithReport(bgr, preprocessing, ct);
                 trabalho = preprocessada;
             }
 
@@ -143,12 +148,11 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
             ct.ThrowIfCancellationRequested();
 
             var recortes = new List<Mat>(linhas.Count);
+            var readingOrder = new OcrQuad[linhas.Count];
             try
             {
-                foreach (var linha in linhas)
-                {
-                    recortes.Add(OcrCrop.CropLine(trabalho, linha.Quad));
-                }
+                for (int i = 0; i < linhas.Count; i++)
+                    recortes.Add(OcrCrop.CropLine(trabalho, linhas[i].Quad, out readingOrder[i]));
 
                 if (_classificador is not null && recortes.Count > 0)
                 {
@@ -165,6 +169,8 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
                         Cv2.Rotate(recortes[i], girado, RotateFlags.Rotate180);
                         recortes[i].Dispose();
                         recortes[i] = girado;
+                        var q = readingOrder[i];
+                        readingOrder[i] = new(q.BottomRight, q.BottomLeft, q.TopLeft, q.TopRight);
                     }
                 }
 
@@ -172,6 +178,7 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
                 var textos = _reconhecedor.Recognize(recortes);
 
                 var objetos = new List<OCRObject>(linhas.Count);
+                var readingLines = new List<OcrQuad>(linhas.Count);
                 for (var i = 0; i < linhas.Count; i++)
                 {
                     var (texto, confianca) = textos[i];
@@ -180,17 +187,27 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
                         continue;
                     }
 
-                    var estilo = OcrStyleEstimator.Estimate(recortes[i]);
-                    objetos.Add(ConstruirObjeto(pageIndex, objetos.Count, linhas[i], texto, confianca, estilo));
+                    var q = readingOrder[i];
+                    OcrPoint Map(OcrPoint p)
+                    {
+                        var source = geometry.ToSource(new(p.X, p.Y));
+                        return new(source.X, source.Y);
+                    }
+                    var mapped = new OcrQuad(Map(q.TopLeft), Map(q.TopRight), Map(q.BottomRight), Map(q.BottomLeft));
+                    // Thresholding improves recognition but discards the ink and paper colors.
+                    using var originalCrop = preprocessada is null ? null : OcrCrop.CropLine(bgr, mapped);
+                    var estilo = OcrStyleEstimator.Estimate(originalCrop ?? recortes[i]);
+                    readingLines.Add(q);
+                    objetos.Add(ConstruirObjeto(pageIndex, objetos.Count, linhas[i] with { Quad = mapped }, texto, confianca, estilo));
                 }
 
-                AtribuirParagrafos(objetos);
+                AtribuirParagrafos(objetos, readingLines);
 
                 return new OcrPage
                 {
                     PageIndex = pageIndex,
-                    BitmapWidth = trabalho.Cols,
-                    BitmapHeight = trabalho.Rows,
+                    BitmapWidth = page.Width,
+                    BitmapHeight = page.Height,
                     Objects = objetos,
                     MeanConfidence = objetos.Count == 0 ? 0 : objetos.Average(o => o.Confidence),
                     Elapsed = cronometro.Elapsed,
@@ -237,7 +254,7 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
             Baseline = y + (altura * BaselineFraction),
             Quad = linha.Quad,
             FontEstimate = estilo.FamilyEstimate,
-            FontSizeEstimate = altura * BoxHeightToFontSize,
+            FontSizeEstimate = linha.Quad.LineHeight * BoxHeightToFontSize,
             Color = estilo.Ink,
             BackgroundColor = estilo.Background,
         };
@@ -254,14 +271,14 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
     /// isso e trabalho do LayoutEngine (S21); aqui fica a regra simples, que
     /// acerta no caso comum e nao inventa estrutura onde nao ha.
     /// </remarks>
-    private static void AtribuirParagrafos(List<OCRObject> objetos)
+    private static void AtribuirParagrafos(List<OCRObject> objetos, List<OcrQuad> readingLines)
     {
         if (objetos.Count == 0)
         {
             return;
         }
 
-        var alturas = objetos.Select(o => o.Height).OrderBy(h => h).ToArray();
+        var alturas = readingLines.Select(q => q.LineHeight).Order().ToArray();
         var mediana = alturas[alturas.Length / 2];
         if (mediana <= 0)
         {
@@ -274,7 +291,13 @@ public sealed class RapidOcrEngine : IOcrEngine, IDisposable
         {
             if (i > 0)
             {
-                var vao = objetos[i].Y - (objetos[i - 1].Y + objetos[i - 1].Height);
+                var previous = readingLines[i - 1];
+                var next = readingLines[i].TopLeft;
+                var dx = previous.TopRight.X - previous.TopLeft.X;
+                var dy = previous.TopRight.Y - previous.TopLeft.Y;
+                double width = Math.Sqrt(dx * dx + dy * dy);
+                double vao = width == 0 ? 0 :
+                    (dx * (next.Y - previous.BottomLeft.Y) - dy * (next.X - previous.BottomLeft.X)) / width;
                 if (vao > mediana * ParagraphGapFraction)
                 {
                     paragrafo++;

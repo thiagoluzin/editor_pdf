@@ -1,6 +1,11 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using PDFStudio.DocumentModel;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Tokenization;
+using UglyToad.PdfPig.Tokenization.Scanner;
+using UglyToad.PdfPig.Tokens;
 
 namespace PDFStudio.Core.Editing;
 
@@ -22,10 +27,17 @@ public sealed record SearchableTextLine(
     double BaselineY,
     double Width,
     double FontSize,
-    string Text);
+    string Text)
+{
+    public double RotationRadians { get; init; }
+    public ScannedLineAppearance? Appearance { get; init; }
+}
 
 /// <summary>O texto invisivel de uma pagina (S19).</summary>
-public sealed record SearchablePageText(int PageIndex, IReadOnlyList<SearchableTextLine> Lines);
+public sealed record SearchablePageText(int PageIndex, IReadOnlyList<SearchableTextLine> Lines)
+{
+    public ModelMatrix? DisplayToPage { get; init; }
+}
 
 /// <summary>
 /// Converte o resultado do OCR em texto invisivel posicionado na pagina.
@@ -47,7 +59,19 @@ public sealed record SearchablePageText(int PageIndex, IReadOnlyList<SearchableT
 /// </remarks>
 public static class SearchableTextLayerBuilder
 {
-    public static SearchablePageText FromOcr(OcrPage page, double pageWidthPt, double pageHeightPt)
+    private static readonly Lazy<double[]> HelveticaAdvances = new(() =>
+    {
+        var widths = new double[256];
+        Array.Fill(widths, 0.5);
+        var metrics = UglyToad.PdfPig.Fonts.Standard14Fonts.Standard14.GetAdobeFontMetrics("Helvetica");
+        foreach (var (code, name) in UglyToad.PdfPig.Fonts.Encodings.WinAnsiEncoding.Instance.CodeToNameMap)
+            if ((uint)code < widths.Length && metrics.CharacterMetrics.TryGetValue(name, out var metric))
+                widths[code] = metric.Width.X / 1000.0;
+        return widths;
+    });
+
+    public static SearchablePageText FromOcr(OcrPage page, double pageWidthPt, double pageHeightPt,
+        IReadOnlyDictionary<string, string>? corrections = null)
     {
         ArgumentNullException.ThrowIfNull(page);
         if (pageWidthPt <= 0 || pageHeightPt <= 0)
@@ -68,17 +92,47 @@ public static class SearchableTextLayerBuilder
         var linhas = new List<SearchableTextLine>(page.Objects.Count);
         foreach (var objeto in page.Objects)
         {
-            if (!objeto.HasText)
+            string text = corrections?.GetValueOrDefault(objeto.Id, objeto.Text) ?? objeto.Text;
+            if (string.IsNullOrWhiteSpace(text))
             {
                 continue;
             }
 
+            var quad = objeto.Quad;
+            var appearance = ScannedLineAppearance.From(objeto, page.BitmapWidth, page.BitmapHeight);
+            if (quad != OcrQuad.Empty && objeto.Height > 0 &&
+                (quad.TopLeft.Y != quad.TopRight.Y || quad.TopRight.X < quad.TopLeft.X))
+            {
+                double fraction = Math.Clamp((objeto.Baseline - objeto.Y) / objeto.Height, 0, 1);
+                static OcrPoint Along(OcrPoint top, OcrPoint bottom, double t) =>
+                    new(top.X + t * (bottom.X - top.X), top.Y + t * (bottom.Y - top.Y));
+                var left = Along(quad.TopLeft, quad.BottomLeft, fraction);
+                var right = Along(quad.TopRight, quad.BottomRight, fraction);
+                double scaleY = page.BitmapHeight > 0 ? pageHeightPt / page.BitmapHeight : escala;
+                double dx = (right.X - left.X) * escala, dy = (left.Y - right.Y) * scaleY;
+                double width = Math.Sqrt(dx * dx + dy * dy);
+                if (width > 0)
+                {
+                    double height = Math.Abs(dx * (quad.TopLeft.Y - quad.BottomLeft.Y) * scaleY -
+                        dy * (quad.BottomLeft.X - quad.TopLeft.X) * escala) / width;
+                    double baseline = pageHeightPt - left.Y * scaleY;
+                    // A small detector wobble on a level line makes some PDF readers
+                    // split punctuation into separate words. Center the baseline
+                    // when both ends are already within 5% of one glyph height of it.
+                    bool level = dx > 0 && Math.Abs(dy) <= height * 0.1;
+                    double sourceHeight = quad.LineHeight;
+                    linhas.Add(new SearchableTextLine(left.X * escala, level ? baseline + dy / 2 : baseline, width,
+                        Math.Max(1, objeto.FontSizeEstimate * (sourceHeight > 0 ? height / sourceHeight : scaleY)), text)
+                        { RotationRadians = level ? 0 : Math.Atan2(dy, dx), Appearance = appearance });
+                    continue;
+                }
+            }
             linhas.Add(new SearchableTextLine(
                 X: objeto.X * escala,
                 BaselineY: pageHeightPt - (objeto.Baseline * escala),
                 Width: objeto.Width * escala,
                 FontSize: Math.Max(1.0, objeto.FontSizeEstimate * escala),
-                Text: objeto.Text));
+                Text: text) { Appearance = appearance });
         }
 
         return new SearchablePageText(page.PageIndex, linhas);
@@ -105,6 +159,27 @@ public static class SearchableTextLayerBuilder
     /// </para>
     /// </remarks>
     public const string LayerMarker = "%PDFStudio-OCR-Layer";
+    private const string AppearanceMarker = "%PDFStudio-Line-1 ";
+    private static readonly JsonSerializerOptions AppearanceJson = new() { IgnoreReadOnlyProperties = true };
+
+    public static IReadOnlyList<ScannedLineAppearance> ReadAppearances(ReadOnlySpan<byte> content)
+    {
+        var lines = new List<ScannedLineAppearance>();
+        foreach (var range in content.Split((byte)'\n'))
+        {
+            var line = content[range];
+            if (!line.StartsWith("%PDFStudio-Line-1 "u8)) continue;
+            if (line.Length > 4096) return [];
+            try
+            {
+                var appearance = JsonSerializer.Deserialize<ScannedLineAppearance>(line[AppearanceMarker.Length..], AppearanceJson);
+                if (appearance == null) return [];
+                lines.Add(appearance);
+            }
+            catch (JsonException) { return []; }
+        }
+        return lines;
+    }
 
     /// <summary>
     /// Verdadeiro quando o content stream e uma camada pesquisavel nossa.
@@ -115,7 +190,7 @@ public static class SearchableTextLayerBuilder
     /// nossa uma pagina que apenas <i>mencione</i> o texto — por exemplo um PDF
     /// deste proprio projeto cujo conteudo foi colado dentro de outro.
     /// </remarks>
-    public static bool IsOcrLayer(ReadOnlySpan<byte> contentStream)
+    internal static bool HasLayerMarker(ReadOnlySpan<byte> contentStream)
     {
         var i = 0;
         while (i < contentStream.Length && IsPdfWhitespace(contentStream[i]))
@@ -123,13 +198,45 @@ public static class SearchableTextLayerBuilder
             i++;
         }
 
-        var marca = Encoding.ASCII.GetBytes(LayerMarker);
-        if (contentStream.Length - i < marca.Length)
-        {
-            return false;
-        }
+        var body = contentStream[i..];
+        return body.StartsWith("%PDFStudio-OCR-Layer"u8) && body.Length > LayerMarker.Length &&
+            body[LayerMarker.Length] is 10 or 13;
+    }
 
-        return contentStream.Slice(i, marca.Length).SequenceEqual(marca);
+    public static bool IsOcrLayer(ReadOnlySpan<byte> contentStream)
+    {
+        if (!HasLayerMarker(contentStream)) return false;
+        // Editors can add visible drawing inside this stream or concatenate other page content.
+        // Detach only the single graphics state containing our invisible text.
+        var scanner = new CoreTokenScanner(new MemoryInputBytes(contentStream.ToArray()), true, StackDepthGuard.Infinite,
+            ScannerScope.None, new Dictionary<NameToken, IReadOnlyList<NameToken>>(),
+            useLenientParsing: true, isStream: false, isCMapParser: false);
+        bool opened = false, closed = false, invisible = false, hasText = false;
+        IToken? previous = null;
+        try
+        {
+            while (scanner.MoveNext())
+            {
+                var token = scanner.CurrentToken;
+                if (token is CommentToken) continue;
+                if (closed) return false;
+                if (token is OperatorToken op)
+                {
+                    switch (op.Data)
+                    {
+                        case "q" when !opened: opened = true; break;
+                        case "Q" when opened: closed = true; break;
+                        case "Tr" when previous is NumericToken { Double: 3 }: invisible = true; break;
+                        case "Tj" when opened && invisible: hasText = true; break;
+                        case "BT" or "ET" or "Tf" or "Tc" or "Ts" or "Tw" or "Tz" or "cm" or "Td" or "Tm" when opened: break;
+                        default: return false;
+                    }
+                }
+                previous = token;
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+        return closed && hasText;
     }
 
     private static bool IsPdfWhitespace(byte b) =>
@@ -161,6 +268,10 @@ public static class SearchableTextLayerBuilder
     /// </para>
     /// </remarks>
     public static byte[] BuildContentStream(IReadOnlyList<SearchableTextLine> lines, string fontResourceName)
+        => BuildContentStream(lines, fontResourceName, null);
+
+    internal static byte[] BuildContentStream(IReadOnlyList<SearchableTextLine> lines, string fontResourceName,
+        IReadOnlyDictionary<Rune, ushort>? codes, ModelMatrix? displayToPage = null)
     {
         ArgumentNullException.ThrowIfNull(lines);
         ArgumentException.ThrowIfNullOrWhiteSpace(fontResourceName);
@@ -168,6 +279,9 @@ public static class SearchableTextLayerBuilder
         var sb = new StringBuilder();
         sb.Append(LayerMarker).Append('\n');
         sb.Append("q\n");
+        if (displayToPage is { } m && m != ModelMatrix.Identity)
+            sb.Append(CultureInfo.InvariantCulture, $"{m.A:0.######} {m.B:0.######} {m.C:0.######} {m.D:0.######} {m.E:0.######} {m.F:0.######} cm\n");
+        sb.Append("BT\n0 Tc\n0 Tw\n0 Ts\nET\n");
         foreach (var linha in lines)
         {
             if (linha.Text.Length == 0)
@@ -175,17 +289,27 @@ public static class SearchableTextLayerBuilder
                 continue;
             }
 
+            if (linha.Appearance is { } appearance)
+                sb.Append(AppearanceMarker).Append(JsonSerializer.Serialize(appearance, AppearanceJson)).Append('\n');
             sb.Append(CultureInfo.InvariantCulture, $"BT\n/{fontResourceName} {linha.FontSize:0.###} Tf\n");
             sb.Append("3 Tr\n");
 
-            var escala = EscalaHorizontal(linha);
-            if (Math.Abs(escala - 100.0) > 0.5)
-            {
-                sb.Append(CultureInfo.InvariantCulture, $"{escala:0.##} Tz\n");
-            }
+            var escala = EscalaHorizontal(linha, codes is not null);
+            sb.Append(CultureInfo.InvariantCulture, $"{escala:0.####} Tz\n");
 
-            sb.Append(CultureInfo.InvariantCulture, $"{linha.X:0.###} {linha.BaselineY:0.###} Td\n");
-            sb.Append('(').Append(Escapar(linha.Text)).Append(") Tj\n");
+            if (linha.RotationRadians != 0)
+            {
+                double cos = Math.Cos(linha.RotationRadians), sin = Math.Sin(linha.RotationRadians);
+                sb.Append(CultureInfo.InvariantCulture, $"{cos:0.######} {sin:0.######} {-sin:0.######} {cos:0.######} {linha.X:0.###} {linha.BaselineY:0.###} Tm\n");
+            }
+            else sb.Append(CultureInfo.InvariantCulture, $"{linha.X:0.###} {linha.BaselineY:0.###} Td\n");
+            if (codes is null) sb.Append('(').Append(Escapar(linha.Text)).Append(") Tj\n");
+            else
+            {
+                sb.Append('<');
+                foreach (var rune in linha.Text.EnumerateRunes()) sb.Append(CultureInfo.InvariantCulture, $"{codes[rune]:X4}");
+                sb.Append("> Tj\n");
+            }
             sb.Append("ET\n");
         }
 
@@ -196,22 +320,17 @@ public static class SearchableTextLayerBuilder
     /// <summary>
     /// Escala horizontal para o texto ocupar <see cref="SearchableTextLine.Width"/>.
     /// </summary>
-    /// <remarks>
-    /// A largura natural e <b>estimada</b> em 0,5 em por caractere, que e a
-    /// media da Helvetica. Nao e exato, e nao precisa ser: o texto e invisivel e
-    /// o destaque da busca tolera alguns pontos. O que o limite evita e o
-    /// absurdo — um <c>Tz</c> de 5% ou de 800% por uma estimativa ruim, que
-    /// produziria destaque de tamanho ridiculo.
-    /// </remarks>
-    private static double EscalaHorizontal(SearchableTextLine linha)
+    private static double EscalaHorizontal(SearchableTextLine linha, bool embedded)
     {
-        var natural = 0.5 * linha.FontSize * Math.Max(1, linha.Text.Length);
+        double em = embedded ? 0.5 * linha.Text.EnumerateRunes().Count()
+            : linha.Text.Sum(c => HelveticaAdvances.Value[c is '\r' or '\n' or '\t' ? ' ' : c <= 255 ? c : '?']);
+        var natural = em * linha.FontSize;
         if (natural <= 0 || linha.Width <= 0)
         {
             return 100.0;
         }
 
-        return Math.Clamp((linha.Width / natural) * 100.0, 20.0, 300.0);
+        return linha.Width / natural * 100.0;
     }
 
     /// <summary>

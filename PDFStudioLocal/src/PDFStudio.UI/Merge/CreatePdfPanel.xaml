@@ -2,13 +2,69 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:merge="clr-namespace:PDFStudio.UI.Merge"
+             xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing"
              Background="White">
+    <UserControl.Resources>
+        <Style x:Key="OpenPreview" TargetType="Button">
+            <Setter Property="Content" Value="Ver"/>
+            <Setter Property="Padding" Value="5,0"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="ToolTip" Value="Ampliar e percorrer as páginas a combinar"/>
+            <Setter Property="AutomationProperties.Name" Value="Ver páginas a combinar"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Kind}" Value="Unsupported"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <DataTemplate x:Key="FileCard">
+            <StackPanel Margin="2" ToolTip="{Binding FileName}">
+                <Grid Height="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Background="#F0F0F0">
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="Preparando prévia…"/>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Source, ElementName=FirstPageImage}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="Unsupported">
+                                        <Setter Property="Text" Value="Formato não suportado"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Image x:Name="FirstPageImage" Stretch="Uniform" Loaded="LoadPreview" Unloaded="UnloadPreview" DataContextChanged="PreviewChanged"/>
+                    <TextBlock Text="Prévia indisponível" ToolTip="{Binding ToolTip, ElementName=FirstPageImage}"
+                               TextAlignment="Center" TextWrapping="Wrap" Background="#F0F0F0" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ToolTip, ElementName=FirstPageImage}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" Margin="0,4,0,2"/>
+                <TextBlock Text="{Binding PageSelection}" TextTrimming="CharacterEllipsis" FontSize="11"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button Style="{StaticResource OpenPreview}" Click="OpenPreview"/>
+                    <Button Content="↑" Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            CommandParameter="{Binding}" ToolTip="Mover antes" Padding="6,0"/>
+                    <Button Content="↓" Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            CommandParameter="{Binding}" ToolTip="Mover depois" Padding="6,0" Margin="3,0"/>
+                    <Button Content="×" Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            CommandParameter="{Binding}" ToolTip="Retirar do documento combinado" Padding="6,0"/>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="CardGrid"><viewing:ThumbnailGridPanel/></ItemsPanelTemplate>
+    </UserControl.Resources>
 
     <!--
-        Tela CRIAR PDF (S16). Lista virtualizada: 50 arquivos nao viram 50
-        controles, e miniatura nenhuma e carregada — so o nome e o tipo
-        (armadilha 20).
-
         A ordem da lista e a ordem do merge. Ela vive na colecao do
         view-model, nao na ordem dos containers: com virtualizacao, um item
         fora da tela pode nao estar realizado (armadilha 27).
@@ -22,33 +78,46 @@
         </Grid.RowDefinitions>
 
         <!-- Cabeçalho -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,8">
-            <TextBlock Text="CRIAR PDF"
-                       FontSize="16"
-                       FontWeight="SemiBold"
-                       VerticalAlignment="Center"
-                       DockPanel.Dock="Left" />
-            <StackPanel Orientation="Horizontal"
-                        HorizontalAlignment="Right"
-                        DockPanel.Dock="Right">
+        <WrapPanel Grid.Row="0" Margin="0,0,0,8">
                 <Button Content="Adicionar arquivos..."
                         Command="{Binding AddFilesCommand}"
                         Padding="12,5"
                         Margin="0,0,6,0" />
+                <Button Content="Capturar tela em 3 s" Click="CaptureClick" IsEnabled="{Binding IsIdle}" Padding="10,5" Margin="0,0,6,0"/>
+                <Button Content="Digitalizar…" Click="ScanClick" IsEnabled="{Binding IsIdle}" Padding="10,5" Margin="0,0,6,0"/>
+                <Button x:Name="AddOpenDocuments" Content="Adicionar PDFs abertos" Click="OpenDocumentsClick" IsEnabled="{Binding IsIdle}"
+                        ToolTip="Incluir os documentos das abas desta janela com as edições atuais" Padding="10,5" Margin="0,0,6,0"/>
+                <ComboBox x:Name="ScanPresetPicker" AutomationProperties.Name="Perfil do scanner" ToolTip="Perfil do scanner"
+                          IsEnabled="{Binding IsIdle}" DisplayMemberPath="Label" Margin="0,0,6,0"
+                          ItemsSource="{Binding Owner.DataContext.ScanPresets, RelativeSource={RelativeSource AncestorType=Window}}"
+                          SelectedItem="{Binding Owner.DataContext.ScanPreset, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
+                <Button Content="Colar" Click="PasteClick" ToolTip="Adicionar imagem, texto ou arquivos da área de transferência" IsEnabled="{Binding IsIdle}" Padding="10,5" Margin="0,0,6,0"/>
+                <Button Content="Página em branco" Click="BlankClick" IsEnabled="{Binding IsIdle}" Padding="10,5" Margin="0,0,6,0"/>
+                <Button x:Name="UndoList" Content="Desfazer" Command="{Binding UndoListCommand}"
+                        ToolTip="Desfazer a última alteração na lista (Ctrl+Z)" Padding="10,5" Margin="0,0,6,0"/>
                 <Button Content="Limpar"
                         Command="{Binding ClearCommand}"
                         Padding="12,5" />
-            </StackPanel>
-        </DockPanel>
+        </WrapPanel>
 
-        <!-- Lista -->
+        <!-- A grade e a lista compartilham a seleção e a ordem da coleção. -->
         <Border Grid.Row="1"
                 BorderBrush="#D0D0D0"
                 BorderThickness="1"
                 AllowDrop="True"
                 DragOver="OnDragOver"
                 Drop="OnDrop">
-            <ListBox x:Name="FileList"
+          <DockPanel>
+            <WrapPanel DockPanel.Dock="Top" VerticalAlignment="Center">
+                <CheckBox x:Name="ShowGrid" Content="Ver miniaturas" IsChecked="True" Margin="6" VerticalAlignment="Center"/>
+                <Label Target="{Binding ElementName=ThumbnailSize}" Content="Tamanho" VerticalAlignment="Center"/>
+                <Slider x:Name="ThumbnailSize" Minimum="90" Maximum="220" Value="110" Width="110" Margin="4"
+                        AutomationProperties.Name="Tamanho das miniaturas" IsEnabled="{Binding IsChecked, ElementName=ShowGrid}"
+                        ToolTip="Redimensionar miniaturas (Ctrl + roda do mouse)" VerticalAlignment="Center" ValueChanged="SizeCards"/>
+            </WrapPanel>
+            <ListBox x:Name="FileList" IsEnabled="{Binding IsIdle}"
+                     Tag="{Binding Value, ElementName=ThumbnailSize}" PreviewMouseWheel="ResizeCardsWithWheel"
+                     PreviewMouseLeftButtonDown="RememberDrag" PreviewMouseMove="StartDrag" PreviewKeyDown="MoveSelectionByKey"
                      ItemsSource="{Binding Items}"
                      SelectionMode="Extended"
                      VirtualizingPanel.IsVirtualizing="True"
@@ -58,18 +127,20 @@
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      HorizontalContentAlignment="Stretch"
                      BorderThickness="0">
-
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Padding" Value="4" />
                     </Style>
                 </ListBox.ItemContainerStyle>
 
-                <ListBox.ItemTemplate>
+                <ListBox.Style>
+                  <Style TargetType="ListBox">
+                   <Setter Property="ItemTemplate"><Setter.Value>
                     <DataTemplate DataType="{x:Type merge:CreatePdfItemViewModel}">
                         <DockPanel>
                             <!-- Botões de ordem e remoção. -->
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button Style="{StaticResource OpenPreview}" Click="OpenPreview" VerticalAlignment="Center"/>
                                 <Button Content="↑"
                                         Command="{Binding DataContext.MoveUpCommand,
                                                   RelativeSource={RelativeSource AncestorType=ListBox}}"
@@ -92,6 +163,13 @@
 
                             <StackPanel>
                                 <TextBlock Text="{Binding FileName}" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Label Target="{Binding ElementName=PagesToInclude}" Content="_Páginas" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PagesToInclude" Width="120" VerticalContentAlignment="Center"
+                                             Text="{Binding PageSelection, UpdateSourceTrigger=PropertyChanged}"
+                                             AutomationProperties.Name="Páginas a incluir"
+                                             ToolTip="Deixe vazio para incluir todas. Exemplo: 3, 1-2"/>
+                                </StackPanel>
                                 <!-- Falha ou aviso aparecem embaixo do nome:
                                      o item nao desaparece da lista (armadilha 22). -->
                                 <TextBlock Text="{Binding FailureReason}"
@@ -127,8 +205,16 @@
                             </StackPanel>
                         </DockPanel>
                     </DataTemplate>
-                </ListBox.ItemTemplate>
+                   </Setter.Value></Setter>
+                   <Style.Triggers><DataTrigger Binding="{Binding IsChecked, ElementName=ShowGrid}" Value="True">
+                       <Setter Property="ItemTemplate" Value="{StaticResource FileCard}"/>
+                       <Setter Property="ItemsPanel" Value="{StaticResource CardGrid}"/>
+                       <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+                   </DataTrigger></Style.Triggers>
+                  </Style>
+                </ListBox.Style>
             </ListBox>
+          </DockPanel>
         </Border>
 
         <!-- Progresso -->
@@ -142,6 +228,15 @@
                        TextWrapping="Wrap"
                        Foreground="#404040" />
 
+            <WrapPanel IsEnabled="{Binding IsIdle}" Margin="0,6,0,0">
+                <CheckBox x:Name="SeparateOutput" IsChecked="{Binding SeparateFiles}" Content="Um PDF por arquivo"
+                          VerticalAlignment="Center" Margin="0,0,12,4"/>
+                <Label Target="{Binding ElementName=ImageEncoding}" Content="_Imagens" VerticalAlignment="Center"/>
+                <ComboBox x:Name="ImageEncoding" ItemsSource="{Binding ImageEncodings}" DisplayMemberPath="Label" SelectedValuePath="Quality"
+                          SelectedValue="{Binding ImageEncodingQuality, Mode=TwoWay}" Margin="0,0,12,4" VerticalAlignment="Center"/>
+                <CheckBox x:Name="CompactOutput" IsChecked="{Binding Compact}" Content="Compactar sem perda" Margin="0,0,14,4"/>
+                <CheckBox x:Name="ArchivalOutput" IsChecked="{Binding Archival}" Content="Gerar PDF/A-2b validado" Margin="0,0,0,4"/>
+            </WrapPanel>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Button Content="CRIAR PDF"
                         Command="{Binding CreateCommand}"
@@ -155,7 +250,7 @@
         </StackPanel>
 
         <!-- Relatório -->
-        <TextBox Grid.Row="3"
+        <TextBox Grid.Row="3" x:Name="ConversionReport"
                  Text="{Binding Report, Mode=OneWay}"
                  Margin="0,8,0,0"
                  MaxHeight="120"

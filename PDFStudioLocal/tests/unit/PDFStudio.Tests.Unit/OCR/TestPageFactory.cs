@@ -23,7 +23,8 @@ public static class TestPageFactory
     /// <summary>Uma linha a desenhar: texto, posicao da linha de base e corpo em pixels.</summary>
     public sealed record Linha(string Texto, float X, float BaselineY, float Corpo);
 
-    public static SKBitmap Renderizar(int largura, int altura, IReadOnlyList<Linha> linhas, string? familia = null)
+    public static SKBitmap Renderizar(int largura, int altura, IReadOnlyList<Linha> linhas, string? familia = null,
+        SKColor? tinta = null)
     {
         var bitmap = new SKBitmap(largura, altura, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var canvas = new SKCanvas(bitmap);
@@ -36,7 +37,7 @@ public static class TestPageFactory
         // SkiaSharp 4: tamanho e tipografia moram no SKFont, nao no SKPaint.
         using var paint = new SKPaint
         {
-            Color = SKColors.Black,
+            Color = tinta ?? SKColors.Black,
             IsAntialias = true,
         };
 

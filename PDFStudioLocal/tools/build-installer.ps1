@@ -1,13 +1,13 @@
-﻿# Gera os instaladores executaveis reais do PDFStudioLocal (.exe nativos Windows WPF):
-#   1) artifacts/installer/PDFStudioLocal-Setup.exe       (completo 100% offline com payload embutido)
-#   2) artifacts/installer/PDFStudioLocal-Setup-Mini.exe  (instalador ultra-compacto <100 KB para payloads locais/ZIP)
-#   3) ../PDFStudioLocal-Setup.exe                      (copia de acesso rapido na raiz)
-#   4) artifacts/installer/PDFStudioLocal-Setup-Compact.zip (bundle portatil comprimido)
+﻿# Gera os instaladores executaveis reais do FolioForge (.exe nativos Windows WPF):
+#   1) artifacts/installer/FolioForge-Setup.exe       (completo 100% offline com payload embutido)
+#   2) artifacts/installer/FolioForge-Setup-Mini.exe  (instalador ultra-compacto <100 KB para payloads locais/ZIP)
+#   3) ../FolioForge-Setup.exe                      (copia de acesso rapido na raiz)
+#   4) artifacts/installer/FolioForge-Setup-Compact.zip (bundle portatil comprimido)
 #
 # Recursos incluidos no executavel:
 #   - Interface grafica responsiva (WPF assincrona, cancelamento, barra de progresso em tempo real)
 #   - Estudio de Icone Personalizavel ao vivo (temas, selo de 1-4 letras, cores Hex, exportacao .ico/.png)
-#   - Instalacao por usuario (%LOCALAPPDATA%\Programs\PDFStudioLocal) sem UAC/admin e zero rede (S26)
+#   - Instalacao por usuario (%LOCALAPPDATA%\Programs\FolioForge) sem UAC/admin e zero rede (S26)
 #   - Suporte CLI (--silent, --target=..., --theme=..., --badge=..., --export-icon=..., --uninstall)
 #
 # Uso:
@@ -18,74 +18,148 @@ param(
     [string]$OutputDirectory = "artifacts/installer",
     [string]$Theme = "AcrobatCrimson",
     [string]$Badge = "PDF",
-    [switch]$ForceRepublish
+    [ValidatePattern('^[A-Fa-f0-9]{40}$')][string]$SigningCertificateThumbprint,
+    [uri]$TimestampServer,
+    [switch]$ForceRepublish,
+    [switch]$ReuseCompactZip,
+    [switch]$CandidateOnly
 )
 
 $ErrorActionPreference = "Stop"
+$signer = $null
+if ($SigningCertificateThumbprint) {
+    $signer = Get-ChildItem -Path Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert |
+        Where-Object { $_.Thumbprint -eq $SigningCertificateThumbprint -and $_.HasPrivateKey -and
+            $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) } | Select-Object -First 1
+    if (!$signer) { throw 'Certificado de assinatura de código válido com chave privada não encontrado nos repositórios pessoais do Windows.' }
+}
+if ($TimestampServer -and (!$signer -or !$TimestampServer.IsAbsoluteUri -or $TimestampServer.Scheme -notin 'http','https')) {
+    throw 'O carimbo do tempo exige um certificado de assinatura e um endereço HTTP ou HTTPS.'
+}
+
+function Sign-PackageFile([string]$File) {
+    if (!$signer) { return }
+    $existing = Get-AuthenticodeSignature -LiteralPath $File
+    if ($existing.Status -eq 'Valid' -and $existing.SignerCertificate.Thumbprint -eq $signer.Thumbprint -and
+        (!$TimestampServer -or $existing.TimeStamperCertificate)) { return }
+    $parent = [IO.Path]::GetDirectoryName($File)
+    $stage = Join-Path $parent ('.assinatura-' + [guid]::NewGuid().ToString('N') + [IO.Path]::GetExtension($File))
+    try {
+        [IO.File]::Copy($File, $stage)
+        $parameters = @{ LiteralPath = $stage; Certificate = $signer; HashAlgorithm = 'SHA256'; IncludeChain = 'NotRoot' }
+        if ($TimestampServer) { $parameters.TimestampServer = $TimestampServer.AbsoluteUri }
+        $signed = Set-AuthenticodeSignature @parameters
+        if ($signed.Status -ne 'Valid') { throw "Falha ao assinar $File. $($signed.StatusMessage)" }
+        $verified = Get-AuthenticodeSignature -LiteralPath $stage
+        if ($verified.Status -ne 'Valid' -or $verified.SignerCertificate.Thumbprint -ne $signer.Thumbprint -or
+            ($TimestampServer -and !$verified.TimeStamperCertificate)) { throw "O Windows não confirmou a assinatura de $File." }
+        [IO.File]::Replace($stage, $File, [Management.Automation.Language.NullString]::Value)
+    } finally { if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) } }
+}
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $WorkspaceRoot = [System.IO.Path]::GetDirectoryName($RepoRoot)
-$OutFull = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutputDirectory))
+$props = [xml](Get-Content -LiteralPath (Join-Path $RepoRoot 'Directory.Build.props') -Raw)
+$release = [string]$props.Project.PropertyGroup.Version
+$OutFull = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($RepoRoot, $OutputDirectory))
 New-Item -ItemType Directory -Force -Path $OutFull | Out-Null
+$ExistingCompactZip = Join-Path $OutFull "FolioForge-Setup-Compact.zip"
+$FastZipMode = $ReuseCompactZip.IsPresent -and (Test-Path -LiteralPath $ExistingCompactZip)
 
-# 1. Resolve candidato de publicacao atualizado (>= build atual de PDFStudio.App)
-if ([string]::IsNullOrWhiteSpace($PublishDirectory)) {
-    $CandidateBase = Join-Path $RepoRoot "artifacts\candidates\v2.0.0-setup"
-    $NeedPublish = $ForceRepublish.IsPresent -or (-not (Test-Path (Join-Path $CandidateBase "PDFStudio.App.exe")))
-    if (-not $NeedPublish) {
-        $AppBuildDll = Join-Path $RepoRoot "src\PDFStudio.App\bin\Release\net10.0-windows\PDFStudio.App.dll"
-        $CandDll = Join-Path $CandidateBase "PDFStudio.App.dll"
-        if ((Test-Path $AppBuildDll) -and ((-not (Test-Path $CandDll)) -or ((Get-Item $CandDll).LastWriteTimeUtc -lt (Get-Item $AppBuildDll).LastWriteTimeUtc))) {
-            $NeedPublish = $true
-        }
-    }
-    if ($NeedPublish) {
-        $CandidateStamp = Join-Path $RepoRoot ("artifacts\candidates\v2.0.0-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
-        Write-Host "Publicando build Release v2.0.0 autossuficiente para o instalador em: $CandidateStamp" -ForegroundColor Cyan
-        $Dotnet = & (Join-Path $PSScriptRoot "find-dotnet.ps1")
-        New-Item -ItemType Directory -Force -Path $CandidateStamp | Out-Null
-        & $Dotnet publish (Join-Path $RepoRoot "src\PDFStudio.App\PDFStudio.App.csproj") `
-            -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $CandidateStamp
-        if ($LASTEXITCODE -ne 0) {
-            throw "dotnet publish falhou com codigo $LASTEXITCODE"
-        }
-        foreach ($dir in @("native", "models")) {
-            Copy-Item -LiteralPath (Join-Path $RepoRoot $dir) -Destination (Join-Path $CandidateStamp $dir) -Recurse -Force
-        }
-        foreach ($runtime in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
-            Copy-Item -LiteralPath (Join-Path $RepoRoot "native\qpdf\$runtime") -Destination (Join-Path $CandidateStamp $runtime) -Force
-        }
-        $PublishFull = $CandidateStamp
-    }
-    else {
-        $PublishFull = $CandidateBase
-    }
+if ($FastZipMode) {
+    Write-Host "Modo rapido (-ReuseCompactZip): reutilizando payload compacto existente em $ExistingCompactZip" -ForegroundColor Cyan
 }
 else {
-    $PublishFull = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $PublishDirectory))
-    if (-not (Test-Path (Join-Path $PublishFull "PDFStudio.App.exe"))) {
-        $Dotnet = & (Join-Path $PSScriptRoot "find-dotnet.ps1")
-        New-Item -ItemType Directory -Force -Path $PublishFull | Out-Null
-        & $Dotnet publish (Join-Path $RepoRoot "src\PDFStudio.App\PDFStudio.App.csproj") `
-            -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $PublishFull
-        if ($LASTEXITCODE -ne 0) {
-            throw "dotnet publish falhou com codigo $LASTEXITCODE"
+    & (Join-Path $PSScriptRoot 'fetch-pdfcraft.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-office.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-verapdf.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-pdfcraft-cli.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-webview.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-ghostscript.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-geospatial.ps1')
+    & (Join-Path $PSScriptRoot 'fetch-models.ps1')
+
+    $RequiredPayload = @('native/pdfcraft-web-0.21.1/index.html', 'native/pdfcraft-cli/pdfcraft-cli.exe', 'native/ghostscript/bin/gswin64c.exe',
+        'native/geospatial/gdalinfo.exe', 'native/geospatial/vcomp140.dll', 'native/geospatial/maxrev.gdal.core.libshared/proj.db',
+        'native/pdfcraft-cli/pdfcraft.exe', 'native/pdfcraft-cli/models/text-recognition.onnx', 'native/pdfcraft-cli/portable.txt',
+        'native/webview2/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.33.x64/msedgewebview2.exe',
+        'native/libreoffice/program/soffice.exe',
+        'native/libreoffice/share/extensions/dict-pt-BR/dictionaries.xcu',
+        'native/libreoffice/share/extensions/dict-pt-BR/pt_BR.aff', 'native/libreoffice/share/extensions/dict-pt-BR/pt_BR.dic',
+        'native/libreoffice/share/extensions/dict-en/dictionaries.xcu',
+        'native/libreoffice/share/extensions/dict-en/en_US.aff', 'native/libreoffice/share/extensions/dict-en/en_US.dic',
+        'native/verapdf/cli-1.30.4.jar', 'native/verapdf/jdk4py/java-runtime/bin/java.exe')
+
+    # 1. Resolve candidato de publicacao atualizado (>= build atual de PDFStudio.App)
+    $recognitionModels = Get-Content (Join-Path $RepoRoot 'src/PDFStudio.OCR/recognition-models.json') -Encoding UTF8 -Raw | ConvertFrom-Json
+    $RequiredPayload += @($recognitionModels | ForEach-Object { "models/ocr/$($_.File)" })
+    if ([string]::IsNullOrWhiteSpace($PublishDirectory)) {
+        $CandidateBase = Join-Path $RepoRoot "artifacts\candidates\v$release-setup"
+        $NeedPublish = $ForceRepublish.IsPresent -or (-not (Test-Path (Join-Path $CandidateBase "PDFStudio.App.exe")))
+        if (!$NeedPublish) {
+            $NeedPublish = ($RequiredPayload | Where-Object { !(Test-Path (Join-Path $CandidateBase $_)) } | Select-Object -First 1) -as [bool]
         }
-        foreach ($dir in @("native", "models")) {
-            $dst = Join-Path $PublishFull $dir
-            if (-not (Test-Path $dst)) {
-                Copy-Item -LiteralPath (Join-Path $RepoRoot $dir) -Destination $dst -Recurse -Force
+        if (-not $NeedPublish) {
+            $AppBuildDll = Join-Path $RepoRoot "src\PDFStudio.App\bin\Release\net10.0-windows\PDFStudio.App.dll"
+            $CandDll = Join-Path $CandidateBase "PDFStudio.App.dll"
+            if ((Test-Path $AppBuildDll) -and ((-not (Test-Path $CandDll)) -or ((Get-Item $CandDll).LastWriteTimeUtc -lt (Get-Item $AppBuildDll).LastWriteTimeUtc))) {
+                $NeedPublish = $true
             }
         }
-        foreach ($runtime in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
-            $dstRt = Join-Path $PublishFull $runtime
-            if (-not (Test-Path $dstRt)) {
-                Copy-Item -LiteralPath (Join-Path $RepoRoot "native\qpdf\$runtime") -Destination $dstRt -Force
+        if ($NeedPublish) {
+            $CandidateStamp = Join-Path $RepoRoot ("artifacts\candidates\v$release-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+            Write-Host "Publicando build Release $release autossuficiente para o instalador em: $CandidateStamp" -ForegroundColor Cyan
+            $Dotnet = & (Join-Path $PSScriptRoot "find-dotnet.ps1")
+            New-Item -ItemType Directory -Force -Path $CandidateStamp | Out-Null
+            & $Dotnet publish (Join-Path $RepoRoot "src\PDFStudio.App\PDFStudio.App.csproj") `
+                -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $CandidateStamp
+            if ($LASTEXITCODE -ne 0) {
+                throw "dotnet publish falhou com codigo $LASTEXITCODE"
+            }
+            $PublishFull = $CandidateStamp
+        }
+        else {
+            $PublishFull = $CandidateBase
+        }
+    }
+    else {
+        $PublishFull = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($RepoRoot, $PublishDirectory))
+        if ($ForceRepublish.IsPresent -or -not (Test-Path (Join-Path $PublishFull "PDFStudio.App.exe"))) {
+            $Dotnet = & (Join-Path $PSScriptRoot "find-dotnet.ps1")
+            New-Item -ItemType Directory -Force -Path $PublishFull | Out-Null
+            & $Dotnet publish (Join-Path $RepoRoot "src\PDFStudio.App\PDFStudio.App.csproj") `
+                -c Release -r win-x64 --self-contained true -warnaserror -p:PublishSingleFile=false -o $PublishFull
+            if ($LASTEXITCODE -ne 0) {
+                throw "dotnet publish falhou com codigo $LASTEXITCODE"
             }
         }
     }
-}
 
-Write-Host "Usando payload de: $PublishFull" -ForegroundColor DarkCyan
+    foreach ($dir in @("native", "models")) {
+        $from = Join-Path $RepoRoot $dir
+        $to = Join-Path $PublishFull $dir
+        & robocopy.exe $from $to /E /XD PdfCraftData /XJ /MT:8 /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar $dir para o instalador ($LASTEXITCODE)." }
+    }
+    foreach ($runtime in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+        Copy-Item -LiteralPath (Join-Path $RepoRoot "native\qpdf\$runtime") -Destination (Join-Path $PublishFull $runtime) -Force
+    }
+
+    if (Test-Path (Join-Path $PublishFull 'native/pdfcraft-cli/PdfCraftData')) { throw 'A publicação inclui um perfil de usuário. Gere um pacote limpo.' }
+    foreach ($required in $RequiredPayload) {
+        if (!(Test-Path (Join-Path $PublishFull $required))) { throw "Componente ausente no instalador. Execute com -ForceRepublish. $required" }
+    }
+    & (Join-Path $PSScriptRoot 'copy-native-runtimes.ps1') -Payload $PublishFull
+    if ($signer) {
+        Sign-PackageFile (Join-Path $PublishFull 'PDFStudio.App.exe')
+        foreach ($library in Get-ChildItem -LiteralPath $PublishFull -Filter 'PDFStudio.*.dll' -File) { Sign-PackageFile $library.FullName }
+    }
+
+    $minimumRuntime = [version]$props.Project.PropertyGroup.PdfStudioRuntimeVersion
+    $cryptoPath = Join-Path $PublishFull 'System.Security.Cryptography.Pkcs.dll'
+    $cryptoVersion = [version]((Get-Item -LiteralPath $cryptoPath).VersionInfo.ProductVersion.Split('+')[0])
+    if ($cryptoVersion -lt $minimumRuntime) { throw "A publicação incluiu a biblioteca criptográfica $cryptoVersion. Esperado $minimumRuntime ou superior." }
+    Write-Host "Usando payload de: $PublishFull" -ForegroundColor DarkCyan
+}
 
 # 2. Localizar compilador C# (.NET Framework 4.x pre-instalado no Windows)
 $FxDir = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
@@ -100,6 +174,7 @@ New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 
 try {
     $SetupCsPath = Join-Path $TempDir "PDFStudioSetup.cs"
+    $RegistrationSource = Join-Path $PSScriptRoot 'WindowsRegistration.cs'
     $SetupSource = @'
 using System;
 using System.Collections.Generic;
@@ -122,10 +197,10 @@ using SD = System.Drawing;
 using SD2D = System.Drawing.Drawing2D;
 using SDI = System.Drawing.Imaging;
 
-[assembly: AssemblyTitle("PDF Studio Local v2.0 - Instalador")]
-[assembly: AssemblyProduct("PDF Studio Local")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyTitle("FolioForge v__PACKAGE_VERSION__ - Instalador")]
+[assembly: AssemblyProduct("FolioForge")]
+[assembly: AssemblyVersion("__PACKAGE_VERSION__.0")]
+[assembly: AssemblyFileVersion("__PACKAGE_VERSION__.0")]
 
 namespace PDFStudioSetup
 {
@@ -175,6 +250,7 @@ namespace PDFStudioSetup
         public static readonly IconPreset[] Presets = new IconPreset[]
         {
             new IconPreset("AcrobatCrimson", "Acrobat Red", "#E1251B", "#9E140E", "PDF"),
+            new IconPreset("FolioForgeSlate", "FolioForge Slate", "#1E293B", "#E11D48", "PDF"),
             new IconPreset("IndigoPro", "Indigo Studio", "#4F46E5", "#312E81", "PRO"),
             new IconPreset("EmeraldLegal", "Emerald Juridico", "#0B875B", "#064E3B", "DOC"),
             new IconPreset("ObsidianDark", "Obsidian Dark", "#1E1F22", "#1473E6", "PDF"),
@@ -480,7 +556,7 @@ namespace PDFStudioSetup
         public static string GetDefaultTargetDir()
         {
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(localApp, "Programs", "PDFStudioLocal");
+            return Path.Combine(localApp, "Programs", "FolioForge");
         }
 
         public static bool HasEmbeddedPayload()
@@ -493,6 +569,7 @@ namespace PDFStudioSetup
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string[] zipCandidates = new string[]
             {
+                Path.Combine(baseDir, "FolioForge-Setup-Compact.zip"),
                 Path.Combine(baseDir, "PDFStudioLocal-Setup-Compact.zip"),
                 Path.Combine(baseDir, "payload.zip")
             };
@@ -572,7 +649,7 @@ namespace PDFStudioSetup
                         if (string.IsNullOrWhiteSpace(rel)) continue;
 
                         string outPath = Path.GetFullPath(Path.Combine(destRoot, rel));
-                        if (!outPath.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!IsPackagePath(destRoot, outPath)) throw new InvalidDataException("Caminho inválido no pacote.");
 
                         string outDir = Path.GetDirectoryName(outPath);
                         if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
@@ -634,7 +711,7 @@ namespace PDFStudioSetup
                             string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
                             if (rel.StartsWith("app" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) rel = rel.Substring(4);
                             string outPath = Path.GetFullPath(Path.Combine(destRoot, rel));
-                            if (!outPath.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!IsPackagePath(destRoot, outPath)) throw new InvalidDataException("Caminho inválido no pacote.");
                             string outDir = Path.GetDirectoryName(outPath);
                             if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
 
@@ -693,6 +770,7 @@ namespace PDFStudioSetup
                         string srcFile = filtered[i];
                         string rel = srcFile.Substring(srcRoot.Length).TrimStart('\\', '/');
                         string outPath = Path.Combine(destRoot, rel);
+                        if (!IsPackagePath(destRoot, outPath)) throw new InvalidDataException("Caminho inválido na instalação.");
                         string outDir = Path.GetDirectoryName(outPath);
                         if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
 
@@ -741,8 +819,8 @@ namespace PDFStudioSetup
             string badge = IconFactory.NormalizeBadge(iconOpt.BadgeText);
             var json = new StringBuilder();
             json.AppendLine("{");
-            json.AppendLine("  \"AppName\": \"PDF Studio Local\",");
-            json.AppendLine("  \"Version\": \"2.0.0\",");
+            json.AppendLine("  \"AppName\": \"FolioForge\",");
+            json.AppendLine("  \"Version\": \"__PACKAGE_VERSION__\",");
             json.AppendFormat("  \"InstalledAtUtc\": \"{0}\",\r\n", DateTimeOffset.UtcNow.ToString("O"));
             json.AppendFormat("  \"ThemeName\": \"{0}\",\r\n", EscapeJson(preset.Name));
             json.AppendFormat("  \"BadgeText\": \"{0}\",\r\n", EscapeJson(badge));
@@ -758,6 +836,14 @@ namespace PDFStudioSetup
             File.WriteAllText(manifestPath, json.ToString(), new UTF8Encoding(false));
 
             string exePath = Path.Combine(destRoot, "PDFStudio.App.exe");
+            string uninstaller = Path.Combine(destRoot, "Desinstalar.exe");
+            if (!File.Exists(uninstaller) && !HasEmbeddedPayload())
+            {
+                if (!IsPackagePath(destRoot, uninstaller)) throw new IOException("Destino de manutenção inválido.");
+                File.Copy(Assembly.GetExecutingAssembly().Location, uninstaller);
+            }
+            if (!File.Exists(uninstaller)) throw new IOException("O pacote não contém o desinstalador.");
+            WindowsRegistration.Install(destRoot, "__PACKAGE_VERSION__");
             if (desktopShortcut || startMenuShortcut)
             {
                 if (onProgress != null) onProgress(97, "Criando atalhos com icone personalizado...");
@@ -791,6 +877,22 @@ namespace PDFStudioSetup
 
             string destRoot = Path.GetFullPath(targetDir.Trim());
             string manifestPath = Path.Combine(destRoot, ManifestFileName);
+            if (!IsPackagePath(destRoot, manifestPath) || !File.Exists(manifestPath)) return false;
+            string application = Path.Combine(destRoot, "PDFStudio.App.exe");
+            foreach (Process process in Process.GetProcessesByName("PDFStudio.App"))
+            {
+                using (process)
+                {
+                    string running;
+                    try { running = process.MainModule.FileName; }
+                    catch (InvalidOperationException) { continue; }
+                    catch (System.ComponentModel.Win32Exception) { continue; }
+                    if (string.Equals(running, application, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Salve os documentos e feche o FolioForge antes de desinstalar.");
+                }
+            }
+            var packageDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool failed = false;
             if (File.Exists(manifestPath))
             {
                 string json = File.ReadAllText(manifestPath, Encoding.UTF8);
@@ -799,10 +901,18 @@ namespace PDFStudioSetup
                 for (int i = 0; i < matches.Count; i++)
                 {
                     string rel = UnescapeJson(matches[i].Groups[1].Value).Replace('/', Path.DirectorySeparatorChar);
+                    if (string.Equals(rel, "Desinstalar.exe", StringComparison.OrdinalIgnoreCase)) continue;
                     string candidate = Path.GetFullPath(Path.Combine(destRoot, rel));
-                    if (candidate.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                    if (IsPackagePath(destRoot, candidate) && File.Exists(candidate))
                     {
-                        try { File.Delete(candidate); } catch { }
+                        try
+                        {
+                            File.Delete(candidate);
+                            for (string dir = Path.GetDirectoryName(candidate); IsPackagePath(destRoot, dir); dir = Path.GetDirectoryName(dir))
+                                packageDirs.Add(dir);
+                        }
+                        catch (IOException) { failed = true; }
+                        catch (UnauthorizedAccessException) { failed = true; }
                     }
                     if (onProgress != null && ((i % 10 == 0) || i == matches.Count - 1))
                     {
@@ -811,19 +921,25 @@ namespace PDFStudioSetup
                 }
             }
 
+            if (failed) throw new IOException("Feche os arquivos do programa em uso e execute a desinstalação novamente.");
             string[] extras = new string[]
             {
                 Path.Combine(destRoot, "appicon.ico"),
                 Path.Combine(destRoot, "appicon.png"),
+                Path.Combine(destRoot, "Desinstalar.exe"),
                 manifestPath
             };
             for (int i = 0; i < extras.Length; i++)
             {
-                try { if (File.Exists(extras[i])) File.Delete(extras[i]); } catch { }
+                if (IsPackagePath(destRoot, extras[i]) && File.Exists(extras[i])) File.Delete(extras[i]);
             }
 
-            RemoveShortcuts();
-            RemoveEmptyDirs(destRoot);
+            if (WindowsRegistration.Remove(destRoot)) RemoveShortcuts();
+            var dirs = new List<string>(packageDirs);
+            dirs.Sort(delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+            foreach (string dir in dirs)
+                if (Directory.Exists(dir) && IsPackagePath(destRoot, dir) && Directory.GetFileSystemEntries(dir).Length == 0)
+                    Directory.Delete(dir, false);
             try
             {
                 if (Directory.Exists(destRoot) && Directory.GetFileSystemEntries(destRoot).Length == 0)
@@ -834,6 +950,18 @@ namespace PDFStudioSetup
             catch { }
 
             if (onProgress != null) onProgress(100, "Desinstalacao concluida. Documentos do usuario foram preservados.");
+            return true;
+        }
+
+        private static bool IsPackagePath(string root, string path)
+        {
+            string prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            for (string current = path; current != null && current.Length >= prefix.Length; current = Path.GetDirectoryName(current))
+            {
+                if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    return false;
+            }
             return true;
         }
 
@@ -868,14 +996,14 @@ namespace PDFStudioSetup
                         string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                         if (!string.IsNullOrEmpty(desk) && Directory.Exists(desk))
                         {
-                            WriteShortcut(t, shell, Path.Combine(desk, "PDF Studio Local.lnk"), exePath, icoPath, workDir);
+                            WriteShortcut(t, shell, Path.Combine(desk, "FolioForge.lnk"), exePath, icoPath, workDir);
                         }
                     }
                     if (startMenu)
                     {
-                        string sm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "PDF Studio Local");
+                        string sm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "FolioForge");
                         Directory.CreateDirectory(sm);
-                        WriteShortcut(t, shell, Path.Combine(sm, "PDF Studio Local.lnk"), exePath, icoPath, workDir);
+                        WriteShortcut(t, shell, Path.Combine(sm, "FolioForge.lnk"), exePath, icoPath, workDir);
                     }
                 }
                 finally
@@ -897,7 +1025,7 @@ namespace PDFStudioSetup
             Type scType = sc.GetType();
             scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exePath });
             scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { workDir });
-            scType.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "PDF Studio Local - Editor PDF Privado" });
+            scType.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "FolioForge - Editor PDF Privado" });
             if (File.Exists(icoPath))
             {
                 scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { icoPath + ",0" });
@@ -909,30 +1037,16 @@ namespace PDFStudioSetup
         {
             try
             {
-                string desk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "PDF Studio Local.lnk");
+                string desk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "FolioForge.lnk");
                 if (File.Exists(desk)) File.Delete(desk);
-                string sm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "PDF Studio Local");
-                if (Directory.Exists(sm)) Directory.Delete(sm, true);
+                string sm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "FolioForge");
+                string shortcut = Path.Combine(sm, "FolioForge.lnk");
+                if (File.Exists(shortcut)) File.Delete(shortcut);
+                if (Directory.Exists(sm) && Directory.GetFileSystemEntries(sm).Length == 0) Directory.Delete(sm, false);
             }
             catch { }
         }
 
-        private static void RemoveEmptyDirs(string root)
-        {
-            try
-            {
-                string[] dirs = Directory.GetDirectories(root, "*", SearchOption.AllDirectories);
-                Array.Sort(dirs, delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
-                for (int i = 0; i < dirs.Length; i++)
-                {
-                    if (Directory.Exists(dirs[i]) && Directory.GetFileSystemEntries(dirs[i]).Length == 0)
-                    {
-                        Directory.Delete(dirs[i], false);
-                    }
-                }
-            }
-            catch { }
-        }
     }
 
     public sealed class SetupWindow : Window
@@ -943,13 +1057,16 @@ namespace PDFStudioSetup
         private readonly TextBox _txtAccentHex;
         private readonly CheckBox _chkPen;
         private readonly System.Windows.Controls.Image _imgPreview;
-        private readonly Border _headerBadgeBorder;
-        private readonly TextBlock _headerBadgeText;
+        private readonly System.Windows.Controls.Image _heroIcon;
+        private readonly TextBlock _lblInstallState;
+        private readonly TextBlock _lblDiskInfo;
         private readonly TextBox _txtTarget;
         private readonly CheckBox _chkDesktop;
         private readonly CheckBox _chkStartMenu;
+        private readonly CheckBox _chkLaunchAfter;
         private readonly ProgressBar _progressBar;
         private readonly TextBlock _lblStatus;
+        private readonly TextBlock _lblPercent;
         private readonly Button _btnInstall;
         private readonly Button _btnCancel;
         private readonly Button _btnUninstall;
@@ -961,77 +1078,138 @@ namespace PDFStudioSetup
 
         public SetupWindow(IconOptions initialOpt, string initialTarget)
         {
-            Title = "PDF Studio Local v2.0 — Instalador e Ícone Personalizável";
-            Width = 610;
-            Height = 540;
+            Title = "FolioForge v__PACKAGE_VERSION__ — Instalador";
+            FontFamily = new FontFamily("Segoe UI");
+            Width = 680;
+            SizeToContent = SizeToContent.Height;
+            MinHeight = 460;
+            MaxHeight = 760;
             ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF6));
+            Background = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC));
 
             var root = new DockPanel();
 
-            // Cabecalho Adobe Acrobat Pro DC
+            // Hero Header moderno (gradiente Slate)
             var header = new Border();
-            header.Background = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x2C));
-            header.Padding = new Thickness(18, 14, 18, 14);
+            var grad = new LinearGradientBrush();
+            grad.StartPoint = new System.Windows.Point(0, 0);
+            grad.EndPoint = new System.Windows.Point(1, 1);
+            grad.GradientStops.Add(new GradientStop(Color.FromRgb(0x0F, 0x17, 0x2A), 0.0));
+            grad.GradientStops.Add(new GradientStop(Color.FromRgb(0x1E, 0x29, 0x3B), 1.0));
+            header.Background = grad;
+            header.Padding = new Thickness(24, 20, 24, 18);
             DockPanel.SetDock(header, Dock.Top);
 
-            var headerStack = new StackPanel();
-            headerStack.Orientation = Orientation.Horizontal;
+            var headerContent = new StackPanel();
+            var heroRow = new StackPanel();
+            heroRow.Orientation = Orientation.Horizontal;
 
-            _headerBadgeBorder = new Border();
-            _headerBadgeBorder.Background = new SolidColorBrush(Color.FromRgb(0xE1, 0x25, 0x1B));
-            _headerBadgeBorder.CornerRadius = new CornerRadius(5);
-            _headerBadgeBorder.Padding = new Thickness(10, 5, 10, 5);
-            _headerBadgeBorder.Margin = new Thickness(0, 0, 12, 0);
-            _headerBadgeBorder.VerticalAlignment = VerticalAlignment.Center;
-
-            _headerBadgeText = new TextBlock();
-            _headerBadgeText.Text = initialOpt.BadgeText;
-            _headerBadgeText.Foreground = Brushes.White;
-            _headerBadgeText.FontWeight = FontWeights.ExtraBold;
-            _headerBadgeText.FontSize = 15;
-            _headerBadgeBorder.Child = _headerBadgeText;
-            headerStack.Children.Add(_headerBadgeBorder);
+            var iconPlate = new Border();
+            iconPlate.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+            iconPlate.CornerRadius = new CornerRadius(12);
+            iconPlate.Padding = new Thickness(6);
+            iconPlate.Margin = new Thickness(0, 0, 16, 0);
+            iconPlate.VerticalAlignment = VerticalAlignment.Center;
+            _heroIcon = new System.Windows.Controls.Image();
+            _heroIcon.Width = 52;
+            _heroIcon.Height = 52;
+            iconPlate.Child = _heroIcon;
+            heroRow.Children.Add(iconPlate);
 
             var titleStack = new StackPanel();
+            titleStack.VerticalAlignment = VerticalAlignment.Center;
+            var titleTop = new StackPanel();
+            titleTop.Orientation = Orientation.Horizontal;
+
             var lblTitle = new TextBlock();
-            lblTitle.Text = "PDF Studio Local v2.0 — Setup";
+            lblTitle.Text = "FolioForge";
             lblTitle.Foreground = Brushes.White;
-            lblTitle.FontSize = 17;
+            lblTitle.FontSize = 22;
             lblTitle.FontWeight = FontWeights.Bold;
+            lblTitle.Margin = new Thickness(0, 0, 10, 0);
+            titleTop.Children.Add(lblTitle);
+
+            var versionPill = new Border();
+            versionPill.Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
+            versionPill.CornerRadius = new CornerRadius(10);
+            versionPill.Padding = new Thickness(9, 2, 9, 3);
+            versionPill.VerticalAlignment = VerticalAlignment.Center;
+            var lblPill = new TextBlock();
+            lblPill.Text = "v__PACKAGE_VERSION__  •  100% Offline  •  Sem UAC";
+            lblPill.Foreground = Brushes.White;
+            lblPill.FontSize = 11;
+            lblPill.FontWeight = FontWeights.SemiBold;
+            versionPill.Child = lblPill;
+            titleTop.Children.Add(versionPill);
+            titleStack.Children.Add(titleTop);
+
             var lblSub = new TextBlock();
-            lblSub.Text = InstallEngine.HasEmbeddedPayload()
-                ? "Pacote Completo Offline • Sem Admin (UAC) • Ícone Personalizável"
-                : "Instalador Mini Offline • Usa Build Local/Compacta • Ícone Personalizável";
-            lblSub.Foreground = new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xD0));
-            lblSub.FontSize = 11.5;
-            titleStack.Children.Add(lblTitle);
+            lblSub.Text = "Suíte completa de PDF para Windows — 830 recursos locais, zero nuvem";
+            lblSub.Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+            lblSub.FontSize = 12.5;
+            lblSub.Margin = new Thickness(0, 4, 0, 0);
             titleStack.Children.Add(lblSub);
-            headerStack.Children.Add(titleStack);
-            header.Child = headerStack;
+            heroRow.Children.Add(titleStack);
+            headerContent.Children.Add(heroRow);
+
+            var highlightsRow = new WrapPanel();
+            highlightsRow.Margin = new Thickness(0, 14, 0, 0);
+            highlightsRow.Children.Add(MakeHighlightPill("100% Offline e Privado"));
+            highlightsRow.Children.Add(MakeHighlightPill("Instalação em 1 clique"));
+            highlightsRow.Children.Add(MakeHighlightPill("Sem Administrador (UAC)"));
+            headerContent.Children.Add(highlightsRow);
+
+            header.Child = headerContent;
             root.Children.Add(header);
 
-            // Rodape com barra de progresso e acoes
+            // Rodape moderno com progresso e botoes arredondados
             var footer = new Border();
             footer.Background = Brushes.White;
-            footer.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDA, 0xDA, 0xE0));
+            footer.BorderBrush = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
             footer.BorderThickness = new Thickness(0, 1, 0, 0);
-            footer.Padding = new Thickness(18, 12, 18, 14);
+            footer.Padding = new Thickness(24, 14, 24, 16);
             DockPanel.SetDock(footer, Dock.Bottom);
 
             var footerStack = new StackPanel();
+            var progressGrid = new Grid();
+            progressGrid.Margin = new Thickness(0, 0, 0, 6);
+            var pCol0 = new ColumnDefinition();
+            pCol0.Width = new GridLength(1, GridUnitType.Star);
+            var pCol1 = new ColumnDefinition();
+            pCol1.Width = GridLength.Auto;
+            progressGrid.ColumnDefinitions.Add(pCol0);
+            progressGrid.ColumnDefinitions.Add(pCol1);
+
             _progressBar = new ProgressBar();
             _progressBar.Minimum = 0;
             _progressBar.Maximum = 100;
-            _progressBar.Height = 14;
+            _progressBar.Height = 10;
             _progressBar.Value = 0;
-            footerStack.Children.Add(_progressBar);
+            _progressBar.Background = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+            _progressBar.Foreground = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
+            _progressBar.BorderThickness = new Thickness(0);
+            _progressBar.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_progressBar, 0);
+            progressGrid.Children.Add(_progressBar);
+
+            _lblPercent = new TextBlock();
+            _lblPercent.Text = "0%";
+            _lblPercent.FontSize = 11.5;
+            _lblPercent.FontWeight = FontWeights.SemiBold;
+            _lblPercent.Foreground = new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69));
+            _lblPercent.Margin = new Thickness(10, 0, 0, 0);
+            _lblPercent.MinWidth = 34;
+            _lblPercent.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(_lblPercent, 1);
+            progressGrid.Children.Add(_lblPercent);
+            footerStack.Children.Add(progressGrid);
 
             _lblStatus = new TextBlock();
-            _lblStatus.Text = "Pronto para personalizar o ícone e instalar localmente.";
-            _lblStatus.FontSize = 11.5;
-            _lblStatus.Margin = new Thickness(0, 6, 0, 10);
+            _lblStatus.Text = "Pronto para instalar com 1 clique na sua pasta pessoal.";
+            _lblStatus.FontSize = 12;
+            _lblStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69));
+            _lblStatus.Margin = new Thickness(0, 0, 0, 12);
             _lblStatus.TextTrimming = TextTrimming.CharacterEllipsis;
             footerStack.Children.Add(_lblStatus);
 
@@ -1042,14 +1220,14 @@ namespace PDFStudioSetup
 
             _btnUninstall = new Button();
             _btnUninstall.Content = "Desinstalar";
-            _btnUninstall.Padding = new Thickness(12, 7, 12, 7);
             _btnUninstall.Margin = new Thickness(0, 0, 8, 0);
+            StyleButton(_btnUninstall, Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), Color.FromRgb(0x33, 0x41, 0x55), false);
             _btnUninstall.Click += OnUninstallClick;
             leftBtns.Children.Add(_btnUninstall);
 
             _btnCancel = new Button();
             _btnCancel.Content = "Cancelar";
-            _btnCancel.Padding = new Thickness(12, 7, 12, 7);
+            StyleButton(_btnCancel, Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), Color.FromRgb(0x33, 0x41, 0x55), false);
             _btnCancel.IsEnabled = false;
             _btnCancel.Click += OnCancelClick;
             leftBtns.Children.Add(_btnCancel);
@@ -1060,20 +1238,16 @@ namespace PDFStudioSetup
             rightBtns.HorizontalAlignment = HorizontalAlignment.Right;
 
             _btnLaunch = new Button();
-            _btnLaunch.Content = "▶ Abrir App";
-            _btnLaunch.Padding = new Thickness(14, 7, 14, 7);
+            _btnLaunch.Content = "Abrir FolioForge";
             _btnLaunch.Margin = new Thickness(0, 0, 8, 0);
+            StyleButton(_btnLaunch, Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), Color.FromRgb(0x0F, 0x17, 0x2A), false);
             _btnLaunch.IsEnabled = false;
             _btnLaunch.Click += OnLaunchClick;
             rightBtns.Children.Add(_btnLaunch);
 
             _btnInstall = new Button();
-            _btnInstall.Content = "⚡ Instalar Agora";
-            _btnInstall.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x73, 0xE6));
-            _btnInstall.Foreground = Brushes.White;
-            _btnInstall.BorderThickness = new Thickness(0);
-            _btnInstall.FontWeight = FontWeights.Bold;
-            _btnInstall.Padding = new Thickness(18, 8, 18, 8);
+            _btnInstall.Content = "Instalar FolioForge";
+            StyleButton(_btnInstall, Color.FromRgb(0x25, 0x63, 0xEB), Color.FromRgb(0x1D, 0x4E, 0xD8), Brushes.White.Color, true);
             _btnInstall.Click += OnInstallClick;
             rightBtns.Children.Add(_btnInstall);
             btnRow.Children.Add(rightBtns);
@@ -1081,22 +1255,112 @@ namespace PDFStudioSetup
             footer.Child = footerStack;
             root.Children.Add(footer);
 
-            // Corpo principal
+            // Corpo principal enxuto
             var body = new StackPanel();
-            body.Margin = new Thickness(18, 14, 18, 14);
+            body.Margin = new Thickness(24, 18, 24, 18);
 
-            // Card 1: Estudio de Icone Personalizavel
-            var iconCard = new Border();
-            iconCard.Background = Brushes.White;
-            iconCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDC, 0xDC, 0xE2));
-            iconCard.BorderThickness = new Thickness(1);
-            iconCard.CornerRadius = new CornerRadius(6);
-            iconCard.Padding = new Thickness(14);
-            iconCard.Margin = new Thickness(0, 0, 0, 12);
+            // Card 1: Instalacao Pratica em 1 Clique
+            var destCard = new Border();
+            destCard.Background = Brushes.White;
+            destCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+            destCard.BorderThickness = new Thickness(1);
+            destCard.CornerRadius = new CornerRadius(10);
+            destCard.Padding = new Thickness(18, 16, 18, 16);
+            destCard.Margin = new Thickness(0, 0, 0, 12);
+
+            var destStack = new StackPanel();
+
+            var topInfoRow = new DockPanel();
+            topInfoRow.Margin = new Thickness(0, 0, 0, 8);
+            _lblDiskInfo = new TextBlock();
+            _lblDiskInfo.FontSize = 11.5;
+            _lblDiskInfo.Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+            _lblDiskInfo.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(_lblDiskInfo, Dock.Right);
+            topInfoRow.Children.Add(_lblDiskInfo);
+
+            _lblInstallState = new TextBlock();
+            _lblInstallState.FontWeight = FontWeights.SemiBold;
+            _lblInstallState.FontSize = 13;
+            _lblInstallState.Foreground = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
+            topInfoRow.Children.Add(_lblInstallState);
+            destStack.Children.Add(topInfoRow);
+
+            var destSub = new TextBlock();
+            destSub.Text = InstallEngine.HasEmbeddedPayload()
+                ? "Pasta de instalação local (não exige administrador):"
+                : "Pasta de instalação local (usando pacote compacto offline):";
+            destSub.FontSize = 12;
+            destSub.Foreground = new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69));
+            destSub.Margin = new Thickness(0, 0, 0, 6);
+            destStack.Children.Add(destSub);
+
+            var destRow = new DockPanel();
+            var btnBrowse = new Button();
+            btnBrowse.Content = "Alterar pasta…";
+            btnBrowse.Margin = new Thickness(8, 0, 0, 0);
+            StyleButton(btnBrowse, Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), Color.FromRgb(0x33, 0x41, 0x55), false);
+            DockPanel.SetDock(btnBrowse, Dock.Right);
+            btnBrowse.Click += OnBrowseTargetClick;
+            destRow.Children.Add(btnBrowse);
+
+            _txtTarget = new TextBox();
+            _txtTarget.Text = initialTarget;
+            _txtTarget.Padding = new Thickness(10, 7, 10, 7);
+            _txtTarget.FontSize = 12.5;
+            _txtTarget.BorderBrush = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+            _txtTarget.BorderThickness = new Thickness(1);
+            _txtTarget.VerticalContentAlignment = VerticalAlignment.Center;
+            _txtTarget.TextChanged += OnTargetTextChanged;
+            destRow.Children.Add(_txtTarget);
+            destStack.Children.Add(destRow);
+
+            var scPanel = new WrapPanel();
+            scPanel.Margin = new Thickness(0, 12, 0, 0);
+            _chkDesktop = new CheckBox();
+            _chkDesktop.Content = "Atalho na Área de Trabalho";
+            _chkDesktop.IsChecked = true;
+            _chkDesktop.FontSize = 12.5;
+            _chkDesktop.Margin = new Thickness(0, 0, 18, 4);
+            _chkStartMenu = new CheckBox();
+            _chkStartMenu.Content = "Menu Iniciar";
+            _chkStartMenu.IsChecked = true;
+            _chkStartMenu.FontSize = 12.5;
+            _chkStartMenu.Margin = new Thickness(0, 0, 18, 4);
+            _chkLaunchAfter = new CheckBox();
+            _chkLaunchAfter.Content = "Abrir o FolioForge ao concluir";
+            _chkLaunchAfter.IsChecked = true;
+            _chkLaunchAfter.FontSize = 12.5;
+            _chkLaunchAfter.Margin = new Thickness(0, 0, 0, 4);
+            scPanel.Children.Add(_chkDesktop);
+            scPanel.Children.Add(_chkStartMenu);
+            scPanel.Children.Add(_chkLaunchAfter);
+            destStack.Children.Add(scPanel);
+
+            destCard.Child = destStack;
+            body.Children.Add(destCard);
+
+            // Card 2: Estudio de Icone Recolhivel (Expander)
+            var expCard = new Border();
+            expCard.Background = Brushes.White;
+            expCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+            expCard.BorderThickness = new Thickness(1);
+            expCard.CornerRadius = new CornerRadius(10);
+            expCard.Padding = new Thickness(14, 10, 14, 10);
+
+            var exp = new Expander();
+            exp.IsExpanded = false;
+            var expHeader = new TextBlock();
+            expHeader.Text = "Personalizar ícone do aplicativo e opções avançadas";
+            expHeader.FontWeight = FontWeights.SemiBold;
+            expHeader.FontSize = 12.5;
+            expHeader.Foreground = new SolidColorBrush(Color.FromRgb(0x1E, 0x29, 0x3B));
+            exp.Header = expHeader;
 
             var iconGrid = new Grid();
+            iconGrid.Margin = new Thickness(0, 12, 0, 4);
             var col0 = new ColumnDefinition();
-            col0.Width = new GridLength(120);
+            col0.Width = new GridLength(116);
             var col1 = new ColumnDefinition();
             col1.Width = new GridLength(1, GridUnitType.Star);
             iconGrid.ColumnDefinitions.Add(col0);
@@ -1105,35 +1369,29 @@ namespace PDFStudioSetup
             var previewPanel = new StackPanel();
             previewPanel.VerticalAlignment = VerticalAlignment.Center;
             _imgPreview = new System.Windows.Controls.Image();
-            _imgPreview.Width = 96;
-            _imgPreview.Height = 96;
+            _imgPreview.Width = 88;
+            _imgPreview.Height = 88;
             previewPanel.Children.Add(_imgPreview);
             var btnExportIcon = new Button();
-            btnExportIcon.Content = "Salvar .ICO...";
+            btnExportIcon.Content = "Salvar .ICO…";
             btnExportIcon.Margin = new Thickness(0, 8, 0, 0);
-            btnExportIcon.Padding = new Thickness(8, 4, 8, 4);
-            btnExportIcon.FontSize = 11;
+            StyleButton(btnExportIcon, Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), Color.FromRgb(0x33, 0x41, 0x55), false);
+            btnExportIcon.FontSize = 11.5;
             btnExportIcon.Click += OnExportIconClick;
             previewPanel.Children.Add(btnExportIcon);
             Grid.SetColumn(previewPanel, 0);
             iconGrid.Children.Add(previewPanel);
 
             var iconControls = new StackPanel();
-            iconControls.Margin = new Thickness(12, 0, 0, 0);
-            var iconHeader = new TextBlock();
-            iconHeader.Text = "ÍCONE PERSONALIZÁVEL DO APLICATIVO E ATALHOS";
-            iconHeader.FontWeight = FontWeights.Bold;
-            iconHeader.FontSize = 11;
-            iconHeader.Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x62));
-            iconHeader.Margin = new Thickness(0, 0, 0, 8);
-            iconControls.Children.Add(iconHeader);
+            iconControls.Margin = new Thickness(14, 0, 0, 0);
+            iconControls.VerticalAlignment = VerticalAlignment.Center;
 
             var row1 = new WrapPanel();
-            row1.Margin = new Thickness(0, 0, 0, 8);
+            row1.Margin = new Thickness(0, 0, 0, 10);
             row1.Children.Add(MakeLabel("Tema:"));
             _cmbTheme = new ComboBox();
-            _cmbTheme.Width = 155;
-            _cmbTheme.Margin = new Thickness(4, 0, 12, 0);
+            _cmbTheme.Width = 170;
+            _cmbTheme.Margin = new Thickness(6, 0, 14, 0);
             for (int i = 0; i < IconFactory.Presets.Length; i++)
             {
                 _cmbTheme.Items.Add(IconFactory.Presets[i]);
@@ -1147,29 +1405,29 @@ namespace PDFStudioSetup
             _txtBadge.Width = 64;
             _txtBadge.MaxLength = 4;
             _txtBadge.Text = initialOpt.BadgeText;
-            _txtBadge.Padding = new Thickness(5, 3, 5, 3);
-            _txtBadge.Margin = new Thickness(4, 0, 0, 0);
+            _txtBadge.Padding = new Thickness(6, 4, 6, 4);
+            _txtBadge.Margin = new Thickness(6, 0, 0, 0);
             _txtBadge.TextChanged += OnBadgeOrColorChanged;
             row1.Children.Add(_txtBadge);
             iconControls.Children.Add(row1);
 
             var row2 = new WrapPanel();
-            row2.Margin = new Thickness(0, 0, 0, 6);
+            row2.Margin = new Thickness(0, 0, 0, 8);
             row2.Children.Add(MakeLabel("Cor Primária:"));
             _txtPrimaryHex = new TextBox();
-            _txtPrimaryHex.Width = 76;
+            _txtPrimaryHex.Width = 82;
             _txtPrimaryHex.Text = initialOpt.PrimaryHex;
-            _txtPrimaryHex.Padding = new Thickness(5, 3, 5, 3);
-            _txtPrimaryHex.Margin = new Thickness(4, 0, 10, 0);
+            _txtPrimaryHex.Padding = new Thickness(6, 4, 6, 4);
+            _txtPrimaryHex.Margin = new Thickness(6, 0, 14, 0);
             _txtPrimaryHex.TextChanged += OnBadgeOrColorChanged;
             row2.Children.Add(_txtPrimaryHex);
 
             row2.Children.Add(MakeLabel("Destaque:"));
             _txtAccentHex = new TextBox();
-            _txtAccentHex.Width = 76;
+            _txtAccentHex.Width = 82;
             _txtAccentHex.Text = initialOpt.AccentHex;
-            _txtAccentHex.Padding = new Thickness(5, 3, 5, 3);
-            _txtAccentHex.Margin = new Thickness(4, 0, 0, 0);
+            _txtAccentHex.Padding = new Thickness(6, 4, 6, 4);
+            _txtAccentHex.Margin = new Thickness(6, 0, 0, 0);
             _txtAccentHex.TextChanged += OnBadgeOrColorChanged;
             row2.Children.Add(_txtAccentHex);
             iconControls.Children.Add(row2);
@@ -1177,68 +1435,79 @@ namespace PDFStudioSetup
             _chkPen = new CheckBox();
             _chkPen.Content = "Incluir caneta de edição no ícone";
             _chkPen.IsChecked = initialOpt.ShowPen;
+            _chkPen.FontSize = 12;
             _chkPen.Checked += OnPenChanged;
             _chkPen.Unchecked += OnPenChanged;
             iconControls.Children.Add(_chkPen);
 
             Grid.SetColumn(iconControls, 1);
             iconGrid.Children.Add(iconControls);
-            iconCard.Child = iconGrid;
-            body.Children.Add(iconCard);
-
-            // Card 2: Destino e Atalhos
-            var destCard = new Border();
-            destCard.Background = Brushes.White;
-            destCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDC, 0xDC, 0xE2));
-            destCard.BorderThickness = new Thickness(1);
-            destCard.CornerRadius = new CornerRadius(6);
-            destCard.Padding = new Thickness(14);
-
-            var destStack = new StackPanel();
-            var destHeader = new TextBlock();
-            destHeader.Text = "DESTINO DA INSTALAÇÃO LOCAL (SEM PRIVILÉGIOS DE ADMINISTRADOR)";
-            destHeader.FontWeight = FontWeights.Bold;
-            destHeader.FontSize = 11;
-            destHeader.Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x62));
-            destHeader.Margin = new Thickness(0, 0, 0, 8);
-            destStack.Children.Add(destHeader);
-
-            var destRow = new DockPanel();
-            var btnBrowse = new Button();
-            btnBrowse.Content = "Procurar...";
-            btnBrowse.Padding = new Thickness(10, 4, 10, 4);
-            btnBrowse.Margin = new Thickness(8, 0, 0, 0);
-            DockPanel.SetDock(btnBrowse, Dock.Right);
-            btnBrowse.Click += OnBrowseTargetClick;
-            destRow.Children.Add(btnBrowse);
-
-            _txtTarget = new TextBox();
-            _txtTarget.Text = initialTarget;
-            _txtTarget.Padding = new Thickness(6, 4, 6, 4);
-            destRow.Children.Add(_txtTarget);
-            destStack.Children.Add(destRow);
-
-            var scPanel = new StackPanel();
-            scPanel.Orientation = Orientation.Horizontal;
-            scPanel.Margin = new Thickness(0, 10, 0, 0);
-            _chkDesktop = new CheckBox();
-            _chkDesktop.Content = "Atalho na Área de Trabalho (com ícone personalizado)";
-            _chkDesktop.IsChecked = true;
-            _chkDesktop.Margin = new Thickness(0, 0, 16, 0);
-            _chkStartMenu = new CheckBox();
-            _chkStartMenu.Content = "Menu Iniciar";
-            _chkStartMenu.IsChecked = true;
-            scPanel.Children.Add(_chkDesktop);
-            scPanel.Children.Add(_chkStartMenu);
-            destStack.Children.Add(scPanel);
-
-            destCard.Child = destStack;
-            body.Children.Add(destCard);
+            exp.Content = iconGrid;
+            expCard.Child = exp;
+            body.Children.Add(expCard);
 
             root.Children.Add(body);
             Content = root;
 
             RefreshIconPreview();
+            RefreshTargetState();
+        }
+
+        private static Border MakeHighlightPill(string text)
+        {
+            var b = new Border();
+            b.Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+            b.CornerRadius = new CornerRadius(12);
+            b.Padding = new Thickness(10, 4, 10, 4);
+            b.Margin = new Thickness(0, 0, 8, 4);
+            var tb = new TextBlock();
+            tb.Text = text;
+            tb.Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+            tb.FontSize = 11.5;
+            tb.FontWeight = FontWeights.Medium;
+            b.Child = tb;
+            return b;
+        }
+
+        private static void StyleButton(Button btn, Color normalBg, Color hoverBg, Color fg, bool isPrimary)
+        {
+            btn.Foreground = new SolidColorBrush(fg);
+            btn.Background = new SolidColorBrush(normalBg);
+            btn.FontSize = isPrimary ? 13 : 12.5;
+            btn.FontWeight = isPrimary ? FontWeights.SemiBold : FontWeights.Medium;
+            btn.Padding = isPrimary ? new Thickness(20, 9, 20, 9) : new Thickness(13, 8, 13, 8);
+            btn.BorderThickness = new Thickness(isPrimary ? 0 : 1);
+            btn.BorderBrush = new SolidColorBrush(isPrimary ? normalBg : Color.FromRgb(0xCB, 0xD5, 0xE1));
+            btn.Cursor = System.Windows.Input.Cursors.Hand;
+
+            var borderFactory = new FrameworkElementFactory(typeof(Border), "bd");
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+            borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            borderFactory.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+
+            var cpFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+            cpFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cpFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            borderFactory.AppendChild(cpFactory);
+
+            var tpl = new ControlTemplate(typeof(Button));
+            tpl.VisualTree = borderFactory;
+
+            var hoverTrig = new Trigger();
+            hoverTrig.Property = UIElement.IsMouseOverProperty;
+            hoverTrig.Value = true;
+            hoverTrig.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(hoverBg), "bd"));
+            tpl.Triggers.Add(hoverTrig);
+
+            var disTrig = new Trigger();
+            disTrig.Property = UIElement.IsEnabledProperty;
+            disTrig.Value = false;
+            disTrig.Setters.Add(new Setter(UIElement.OpacityProperty, 0.55));
+            tpl.Triggers.Add(disTrig);
+
+            btn.Template = tpl;
         }
 
         private static TextBlock MakeLabel(string text)
@@ -1247,6 +1516,7 @@ namespace PDFStudioSetup
             tb.Text = text;
             tb.VerticalAlignment = VerticalAlignment.Center;
             tb.FontSize = 12;
+            tb.Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55));
             return tb;
         }
 
@@ -1277,14 +1547,64 @@ namespace PDFStudioSetup
                     bmp.EndInit();
                     bmp.Freeze();
                     _imgPreview.Source = bmp;
+                    _heroIcon.Source = bmp;
                     Icon = bmp;
                 }
-
-                SD.Color prim = IconFactory.ParseHex(opt.PrimaryHex, SD.Color.FromArgb(0xE1, 0x25, 0x1B));
-                _headerBadgeBorder.Background = new SolidColorBrush(Color.FromRgb(prim.R, prim.G, prim.B));
-                _headerBadgeText.Text = IconFactory.NormalizeBadge(opt.BadgeText);
             }
             catch { }
+        }
+
+        private void RefreshTargetState()
+        {
+            if (_txtTarget == null || _lblInstallState == null || _lblDiskInfo == null || _btnInstall == null)
+            {
+                return;
+            }
+            try
+            {
+                string raw = _txtTarget.Text != null ? _txtTarget.Text.Trim() : string.Empty;
+                bool installed = false;
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    string exe = Path.Combine(raw, "PDFStudio.App.exe");
+                    string man = Path.Combine(raw, InstallEngine.ManifestFileName);
+                    installed = File.Exists(exe) && File.Exists(man);
+                }
+
+                _lblInstallState.Text = installed
+                    ? "Instalação existente detectada — atualização direta pronta"
+                    : "Instalação nova (recomendado)";
+                _btnInstall.Content = installed ? "Atualizar FolioForge" : "Instalar FolioForge";
+
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    string root = Path.GetPathRoot(Path.GetFullPath(raw));
+                    if (!string.IsNullOrEmpty(root))
+                    {
+                        var di = new DriveInfo(root);
+                        if (di.IsReady)
+                        {
+                            double freeGb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
+                            _lblDiskInfo.Text = string.Format(
+                                CultureInfo.CurrentCulture,
+                                "~3,4 GB necessários  •  {0:0.0} GB livres em {1}",
+                                freeGb,
+                                di.Name.TrimEnd('\\'));
+                            return;
+                        }
+                    }
+                }
+                _lblDiskInfo.Text = "~3,4 GB necessários em disco";
+            }
+            catch
+            {
+                _lblDiskInfo.Text = "~3,4 GB necessários em disco";
+            }
+        }
+
+        private void OnTargetTextChanged(object sender, TextChangedEventArgs e)
+        {
+            RefreshTargetState();
         }
 
         private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
@@ -1313,7 +1633,7 @@ namespace PDFStudioSetup
         {
             var dlg = new SaveFileDialog();
             dlg.Title = "Escolha a pasta de destino para instalação";
-            dlg.FileName = "PDFStudioLocal";
+            dlg.FileName = "FolioForge";
             dlg.CheckFileExists = false;
             dlg.CheckPathExists = true;
             dlg.ValidateNames = false;
@@ -1334,7 +1654,7 @@ namespace PDFStudioSetup
                 string dir = Path.GetDirectoryName(dlg.FileName);
                 if (!string.IsNullOrEmpty(dir))
                 {
-                    _txtTarget.Text = Path.Combine(dir, "PDFStudioLocal");
+                    _txtTarget.Text = Path.Combine(dir, "FolioForge");
                 }
             }
         }
@@ -1344,7 +1664,7 @@ namespace PDFStudioSetup
             var dlg = new SaveFileDialog();
             dlg.Title = "Exportar Ícone Personalizado (.ICO)";
             dlg.Filter = "Ícone Windows (*.ico)|*.ico";
-            dlg.FileName = "pdfstudio-custom.ico";
+            dlg.FileName = "folioforge-custom.ico";
             if (dlg.ShowDialog() == true)
             {
                 IconOptions opt = ReadOptions();
@@ -1371,11 +1691,14 @@ namespace PDFStudioSetup
             IconOptions opt = ReadOptions();
             bool desk = _chkDesktop.IsChecked == true;
             bool menu = _chkStartMenu.IsChecked == true;
+            bool launchAfter = _chkLaunchAfter.IsChecked == true;
 
             _cts = new CancellationTokenSource();
             SetBusy(true);
             _btnLaunch.IsEnabled = false;
+            _progressBar.Foreground = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
             _progressBar.Value = 2;
+            _lblPercent.Text = "2%";
             _lblStatus.Text = "Preparando instalação...";
 
             CancellationToken token = _cts.Token;
@@ -1394,6 +1717,7 @@ namespace PDFStudioSetup
                             Dispatcher.BeginInvoke(new Action(delegate
                             {
                                 _progressBar.Value = pct;
+                                _lblPercent.Text = string.Format(CultureInfo.InvariantCulture, "{0}%", pct);
                                 _lblStatus.Text = msg;
                             }));
                         },
@@ -1403,9 +1727,17 @@ namespace PDFStudioSetup
                     {
                         _lastInstalledExe = res.ExecutablePath;
                         _progressBar.Value = 100;
+                        _progressBar.Foreground = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
+                        _lblPercent.Text = "100%";
                         _lblStatus.Text = res.Summary;
                         _btnLaunch.IsEnabled = File.Exists(res.ExecutablePath);
                         SetBusy(false);
+                        RefreshTargetState();
+                        if (launchAfter && File.Exists(res.ExecutablePath))
+                        {
+                            Process.Start(new ProcessStartInfo(res.ExecutablePath) { UseShellExecute = true });
+                            Close();
+                        }
                     }));
                 }
                 catch (OperationCanceledException)
@@ -1413,6 +1745,7 @@ namespace PDFStudioSetup
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
                         _progressBar.Value = 0;
+                        _lblPercent.Text = "0%";
                         _lblStatus.Text = "Instalação cancelada pelo usuário.";
                         SetBusy(false);
                     }));
@@ -1422,9 +1755,10 @@ namespace PDFStudioSetup
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
                         _progressBar.Value = 0;
+                        _lblPercent.Text = "0%";
                         _lblStatus.Text = "Erro: " + ex.Message;
                         SetBusy(false);
-                        MessageBox.Show(ex.Message, "PDF Studio Local Setup", MessageBoxButton.OK, MessageBoxImage.Error);
+                        MessageBox.Show(ex.Message, "FolioForge Setup", MessageBoxButton.OK, MessageBoxImage.Error);
                     }));
                 }
             });
@@ -1443,7 +1777,9 @@ namespace PDFStudioSetup
             string target = _txtTarget.Text;
             SetBusy(true);
             _btnLaunch.IsEnabled = false;
+            _progressBar.Foreground = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
             _progressBar.Value = 10;
+            _lblPercent.Text = "10%";
             _lblStatus.Text = "Desinstalando arquivos...";
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -1455,22 +1791,27 @@ namespace PDFStudioSetup
                         Dispatcher.BeginInvoke(new Action(delegate
                         {
                             _progressBar.Value = pct;
+                            _lblPercent.Text = string.Format(CultureInfo.InvariantCulture, "{0}%", pct);
                             _lblStatus.Text = msg;
                         }));
                     });
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
                         _progressBar.Value = removed ? 100 : 0;
+                        _lblPercent.Text = removed ? "100%" : "0%";
+                        if (removed) _progressBar.Foreground = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
                         _lblStatus.Text = removed
                             ? "Desinstalado com sucesso."
                             : "Nenhuma instalação encontrada na pasta selecionada.";
                         SetBusy(false);
+                        RefreshTargetState();
                     }));
                 }
                 catch (Exception ex)
                 {
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
+                        _lblPercent.Text = "0%";
                         _lblStatus.Text = "Falha ao desinstalar: " + ex.Message;
                         SetBusy(false);
                     }));
@@ -1495,6 +1836,8 @@ namespace PDFStudioSetup
         {
             bool silent = false;
             bool uninstall = false;
+            bool showErrors = false;
+            int waitFor = 0;
             bool desk = false;
             bool menu = false;
             string target = InstallEngine.GetDefaultTargetDir();
@@ -1514,6 +1857,9 @@ namespace PDFStudioSetup
                 {
                     uninstall = true;
                 }
+                else if (a.StartsWith("--wait-for=", StringComparison.OrdinalIgnoreCase))
+                    int.TryParse(a.Substring("--wait-for=".Length), out waitFor);
+                else if (a == "--show-errors") showErrors = true;
                 else if (string.Equals(a, "--desktop-shortcut", StringComparison.OrdinalIgnoreCase))
                 {
                     desk = true;
@@ -1559,6 +1905,35 @@ namespace PDFStudioSetup
                 }
             }
 
+            string self = Assembly.GetExecutingAssembly().Location;
+            if (string.Equals(Path.GetFileName(self), "Desinstalar.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                string root = Path.GetDirectoryName(self);
+                if (!silent && MessageBox.Show("Desinstalar o FolioForge de " + root + "?\nSeus documentos serão preservados.",
+                    "FolioForge", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    return 0;
+                string temporary = Path.Combine(Path.GetTempPath(), "pdfstudio-uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
+                try
+                {
+                    File.Copy(self, temporary);
+                    var start = new ProcessStartInfo(temporary, "--silent --uninstall --wait-for=" + Process.GetCurrentProcess().Id +
+                        " --target=\"" + root + "\"" + (silent ? "" : " --show-errors"));
+                    start.UseShellExecute = false;
+                    start.CreateNoWindow = true;
+                    using (Process worker = Process.Start(start)) { }
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    if (!silent) MessageBox.Show(ex.Message, "Desinstalar FolioForge");
+                    return 2;
+                }
+            }
+            if (waitFor > 0)
+            {
+                try { using (Process parent = Process.GetProcessById(waitFor)) parent.WaitForExit(10000); }
+                catch (ArgumentException) { } // Parent already exited.
+            }
             if (!string.IsNullOrWhiteSpace(exportIcon))
             {
                 IconFactory.SaveIconFiles(exportIcon, Path.ChangeExtension(exportIcon, ".png"), opt);
@@ -1579,8 +1954,9 @@ namespace PDFStudioSetup
                     InstallEngine.Install(target, source, opt, desk, menu, null, CancellationToken.None);
                     return 0;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    if (showErrors) MessageBox.Show(ex.Message, "Desinstalar FolioForge");
                     return 2;
                 }
             }
@@ -1594,6 +1970,7 @@ namespace PDFStudioSetup
 }
 '@
 
+    $SetupSource = $SetupSource.Replace("__PACKAGE_VERSION__", $release)
     Set-Content -LiteralPath $SetupCsPath -Value $SetupSource -Encoding UTF8
 
     $Refs = @(
@@ -1609,76 +1986,90 @@ namespace PDFStudioSetup
     )
 
     # 3. Compilar primeiro versao Mini (<100 KB) e usa-la para gerar o icone personalizado default Acrobat Red
-    $MiniExe = Join-Path $OutFull "PDFStudioLocal-Setup-Mini.exe"
+    $MiniExe = Join-Path $OutFull "FolioForge-Setup-Mini.exe"
     $FallbackIcon = Join-Path $RepoRoot "src\PDFStudio.App\appicon.ico"
-    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$FallbackIcon" "/out:$MiniExe" @Refs $SetupCsPath
+    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$FallbackIcon" "/out:$MiniExe" @Refs $SetupCsPath $RegistrationSource
     if ($LASTEXITCODE -ne 0) {
-        throw "Falha ao compilar PDFStudioLocal-Setup-Mini.exe ($LASTEXITCODE)"
+        throw "Falha ao compilar FolioForge-Setup-Mini.exe ($LASTEXITCODE)"
     }
 
     $GeneratedIco = Join-Path $OutFull "appicon-custom.ico"
+    Sign-PackageFile $MiniExe
     & $MiniExe "--theme=$Theme" "--badge=$Badge" "--export-icon=$GeneratedIco" --silent | Out-Null
     $SetupIconToEmbed = if (Test-Path $GeneratedIco) { $GeneratedIco } else { $FallbackIcon }
 
     # Recompilar Mini com o novo icone multi-resolucao Acrobat/Personalizado
-    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$SetupIconToEmbed" "/out:$MiniExe" @Refs $SetupCsPath
+    & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$SetupIconToEmbed" "/out:$MiniExe" @Refs $SetupCsPath $RegistrationSource
     if ($LASTEXITCODE -ne 0) {
-        throw "Falha ao recompilar PDFStudioLocal-Setup-Mini.exe com icone ($LASTEXITCODE)"
+        throw "Falha ao recompilar FolioForge-Setup-Mini.exe com icone ($LASTEXITCODE)"
     }
 
-    # 4. Montar payload compacto (exclui simbolos .pdb/.lib e satelites de idiomas nao usados)
+    # 4. Montar payload compacto (exclui simbolos .pdb/.lib e satelites de idiomas nao usados) ou atualizar zip existente
+    Sign-PackageFile $MiniExe
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $PayloadStage = Join-Path $TempDir "payload"
-    New-Item -ItemType Directory -Force -Path $PayloadStage | Out-Null
-
-    $ExcludedCultures = @("cs", "de", "es", "fr", "it", "ja", "ko", "pl", "ru", "tr", "zh-Hans", "zh-Hant")
-    $AllPayloadFiles = Get-ChildItem -LiteralPath $PublishFull -File -Recurse | Where-Object {
-        $_.Extension -notin @(".pdb", ".lib")
-    }
-
-    foreach ($file in $AllPayloadFiles) {
-        $rel = $file.FullName.Substring($PublishFull.Length).TrimStart('\', '/')
-        $firstSegment = ($rel -split '[\\/]')[0]
-        if ($ExcludedCultures -contains $firstSegment) {
-            continue
-        }
-        $destFile = Join-Path $PayloadStage $rel
-        $destDir = [System.IO.Path]::GetDirectoryName($destFile)
-        if (-not (Test-Path $destDir)) {
-            New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-        }
-        [System.IO.File]::Copy($file.FullName, $destFile, $true)
-    }
-
     $PayloadZipPath = Join-Path $TempDir "payload.zip"
-    [System.IO.Compression.ZipFile]::CreateFromDirectory(
-        $PayloadStage,
-        $PayloadZipPath,
-        [System.IO.Compression.CompressionLevel]::Optimal,
-        $false)
+    $CompactBundlePath = Join-Path $OutFull "FolioForge-Setup-Compact.zip"
+    if ($FastZipMode) {
+        Write-Host "Atualizando Desinstalar.exe dentro do pacote compacto existente..." -ForegroundColor Cyan
+        Copy-Item -LiteralPath $ExistingCompactZip -Destination $PayloadZipPath -Force
+        $archive = [IO.Compression.ZipFile]::Open($PayloadZipPath, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $oldUninst = $archive.GetEntry("Desinstalar.exe")
+            if ($null -ne $oldUninst) { $oldUninst.Delete() }
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $MiniExe, "Desinstalar.exe",
+                [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        } finally { $archive.Dispose() }
+        Copy-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
+    }
+    else {
+        $ExcludedCultures = @("cs", "de", "es", "fr", "it", "ja", "ko", "pl", "ru", "tr", "zh-Hans", "zh-Hant")
+        $archive = [IO.Compression.ZipFile]::Open($PayloadZipPath, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $MiniExe, "Desinstalar.exe") | Out-Null
+            foreach ($file in [IO.Directory]::EnumerateFiles($PublishFull, '*', [IO.SearchOption]::AllDirectories)) {
+                if ([IO.Path]::GetExtension($file) -in @('.pdb', '.lib')) { continue }
+                $rel = $file.Substring($PublishFull.Length + 1).Replace('\', '/')
+                if ($ExcludedCultures -contains $rel.Split('/')[0]) { continue }
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file, $rel,
+                    [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            }
+        } finally { $archive.Dispose() }
 
-    $CompactBundlePath = Join-Path $OutFull "PDFStudioLocal-Setup-Compact.zip"
-    Copy-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
+        Copy-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
+    }
 
-    # 5. Compilar o instalador executavel unico completo (PDFStudioLocal-Setup.exe) com payload embutido
-    $SetupExe = Join-Path $OutFull "PDFStudioLocal-Setup.exe"
+    # 5. Compilar o instalador executavel unico completo (FolioForge-Setup.exe) com payload embutido
+    $SetupExe = Join-Path $OutFull "FolioForge-Setup.exe"
     & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ `
         "/win32icon:$SetupIconToEmbed" `
         "/resource:$PayloadZipPath,PDFStudioSetup.payload.zip" `
-        "/out:$SetupExe" @Refs $SetupCsPath
+        "/out:$SetupExe" @Refs $SetupCsPath $RegistrationSource
     if ($LASTEXITCODE -ne 0) {
-        throw "Falha ao compilar PDFStudioLocal-Setup.exe ($LASTEXITCODE)"
+        throw "Falha ao compilar FolioForge-Setup.exe ($LASTEXITCODE)"
     }
 
     # Copia tambem na raiz do repositorio para acesso imediato
-    $RootExeCopy = Join-Path $WorkspaceRoot "PDFStudioLocal-Setup.exe"
-    Copy-Item -LiteralPath $SetupExe -Destination $RootExeCopy -Force
+    Sign-PackageFile $SetupExe
+    if (!$CandidateOnly) {
+        $RootExeCopy = Join-Path $WorkspaceRoot "FolioForge-Setup.exe"
+        $ready = Join-Path $WorkspaceRoot ("FolioForge-" + [guid]::NewGuid().ToString('N') + ".tmp")
+        try {
+            [IO.File]::Copy($SetupExe, $ready)
+            if ([IO.File]::Exists($RootExeCopy)) { [IO.File]::Replace($ready, $RootExeCopy, [System.Management.Automation.Language.NullString]::Value) }
+            else { [IO.File]::Move($ready, $RootExeCopy) }
+        } finally {
+            if ([IO.File]::Exists($ready)) { [IO.File]::Delete($ready) }
+        }
+
+    }
 
     # Opcional: se Inno Setup estiver disponivel, gera tambem a variante Inno
     $Iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
     if ($null -ne $Iscc) {
-        & $Iscc "/DPublishDir=$PublishFull" "/O$OutFull" (Join-Path $RepoRoot "installer\setup.iss")
+        & $Iscc "/DMyAppVersion=$release" "/DPublishDir=$PublishFull" "/O$OutFull" '/FFolioForge-Setup-Inno' (Join-Path $RepoRoot "installer\setup.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar a variante Inno Setup ($LASTEXITCODE)." }
+        Sign-PackageFile (Join-Path $OutFull 'FolioForge-Setup-Inno.exe')
     }
 
     $SetupMb = [Math]::Round(((Get-Item $SetupExe).Length / 1MB), 2)
@@ -1686,7 +2077,7 @@ namespace PDFStudioSetup
     Write-Host "Instaladores gerados com sucesso:" -ForegroundColor Green
     Write-Host "  - $SetupExe ($SetupMb MB, autossuficiente offline + icone personalizavel)" -ForegroundColor Green
     Write-Host "  - $MiniExe ($MiniKb KB, mini instalador GUI + estudio de icone)" -ForegroundColor Green
-    Write-Host "  - $RootExeCopy ($SetupMb MB)" -ForegroundColor Green
+    if (!$CandidateOnly) { Write-Host "  - $RootExeCopy ($SetupMb MB)" -ForegroundColor Green }
 }
 finally {
     try { Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }

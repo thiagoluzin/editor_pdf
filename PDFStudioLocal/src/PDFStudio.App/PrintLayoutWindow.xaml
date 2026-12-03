@@ -1,0 +1,64 @@
+<Window x:Class="PDFStudio.App.PrintLayoutWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Montagem e prévia de impressão" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+            <TextBlock Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button Name="Previous" Content="◀" ToolTip="Folha anterior" Click="PreviousSheet" Padding="8,4"/>
+                <TextBlock Name="Counter" VerticalAlignment="Center" Margin="8,0" />
+                <Button Name="Next" Content="▶" ToolTip="Próxima folha" Click="NextSheet" Padding="8,4" Margin="0,0,10,0"/>
+                <Button Content="Atualizar prévia" Click="RefreshPreview" Padding="8,4" Margin="0,0,5,0"/>
+                <Button Content="Salvar folhas em PDF…" Click="SaveSheets" Padding="8,4" Margin="0,0,5,0"/>
+                <Button Content="Imprimir" Click="PrintSheets" Padding="8,4" Margin="0,0,5,0"/>
+                <Button Content="Imprimir com opções do Windows…" Click="PrintWithWindows" Padding="8,4" Margin="0,0,5,0"/>
+                <Button Content="Fechar" IsCancel="True" Padding="8,4"/>
+            </WrapPanel>
+        </StackPanel>
+        <Grid Name="Body" SizeChanged="FitLayout">
+            <Grid.RowDefinitions><RowDefinition Name="SettingsRow" Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Name="SettingsColumn" Width="260"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <ScrollViewer Name="Settings" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="Montagem"/><ComboBox Name="Layout" DisplayMemberPath="Label" SelectedValuePath="Value" SelectionChanged="LayoutChanged"/>
+                    <TextBlock Text="Páginas" Margin="0,6,0,0"/><TextBox Name="Pages" ToolTip="Deixe em branco para todas, ou digite um intervalo como 1-3, 7"/>
+                    <CheckBox Name="PhysicalPages" Content="Usar posição física das páginas"/>
+                    <ComboBox Name="Subset" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                    <CheckBox Name="Reverse" Content="Ordem inversa"/>
+                    <TextBlock Text="Papel" Margin="0,6,0,0"/><ComboBox Name="Paper" IsEditable="True" TextSearch.TextPath="Value" SelectedValuePath="Value"
+                            DropDownOpened="LoadPapers" ToolTip="Tamanho de papel da impressora ou dimensões, por exemplo 210x297mm">
+                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <CheckBox Name="TrayBySize" Checked="TrayChanged" Unchecked="TrayChanged">
+                        <TextBlock TextWrapping="Wrap" Text="Escolher a bandeja pelo tamanho de cada página do PDF"/>
+                    </CheckBox>
+                    <TextBlock Text="Orientação"/><ComboBox Name="OrientationBox" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                    <StackPanel Name="Scaled"><TextBlock Text="Escala (%)"/><TextBox Name="Scale" Text="100"/></StackPanel>
+                    <StackPanel Name="Multiple"><TextBlock Text="Páginas por folha"/><ComboBox Name="PerSheet"/><CheckBox Name="BorderBox" Content="Borda de página"/></StackPanel>
+                    <StackPanel Name="Booklet"><TextBlock Text="Encadernação"/><ComboBox Name="BindingBox" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                        <ComboBox Name="BookletSubset" DisplayMemberPath="Label" SelectedValuePath="Value"/></StackPanel>
+                    <StackPanel Name="Poster"><TextBlock Text="Sobreposição (pt)"/><TextBox Name="Overlap" Text="12"/><CheckBox Name="CutMarks" Content="Marcas de corte"/></StackPanel>
+                    <TextBlock Text="Conteúdo" Margin="0,6,0,0"/><ComboBox Name="Comments" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                    <Expander Header="Marcas gráficas e sangria" Margin="0,6,0,4"><StackPanel>
+                        <CheckBox Name="TrimMarks" Content="Marcas de corte da página"/>
+                        <CheckBox Name="BleedMarks" Content="Marcas da caixa de sangria"/>
+                        <CheckBox Name="RegistrationMarks" Content="Marcas de registro"/>
+                        <CheckBox Name="ColorBars" Content="Barras de cor"/>
+                        <CheckBox Name="PageInfo" Content="Identificação da página"/>
+                        <TextBox Name="MarkLabel" IsEnabled="{Binding IsChecked, ElementName=PageInfo}" AutomationProperties.Name="Identificação das marcas"/>
+                        <Label Content="_Espessura do traço (pt)" Target="{Binding ElementName=MarkWeight}"/><ComboBox Name="MarkWeight"/>
+                        <Label Content="_Margem para marcas (pt)" Target="{Binding ElementName=MarkMargin}"/><TextBox Name="MarkMargin" Text="36"/>
+                    </StackPanel></Expander>
+                    <CheckBox Name="AsImage" Content="Imprimir como imagem"/><CheckBox Name="Grayscale" Content="Tons de cinza"/>
+                    <TextBlock Text="Resolução da imagem (dpi)"/><ComboBox Name="Dpi"/>
+                    <TextBlock Text="Impressora" Margin="0,6,0,0"/><ComboBox Name="Printer" DropDownOpened="LoadPrinters" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                    <TextBlock Text="Cópias na impressora"/><TextBox Name="Copies" Text="1"/><CheckBox Name="Collate" Content="Agrupar cópias" IsChecked="True"/>
+                    <TextBlock Text="Frente e verso"/><ComboBox Name="Duplex" DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                </StackPanel>
+            </ScrollViewer>
+            <Border Name="PreviewPanel" Grid.Column="1" Grid.RowSpan="2" Background="{DynamicResource ShellBackgroundBrush}">
+                <Image Name="Preview" Stretch="Uniform" Margin="5" AutomationProperties.Name="Prévia da folha de impressão"/>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

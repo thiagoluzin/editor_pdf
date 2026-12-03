@@ -247,7 +247,7 @@ public static class TextStylePlanner
             return false;
         }
 
-        if (target.FillColorUnresolved)
+        if (target.FillColorUnresolved && !target.CurrentFillColor.HasValue)
         {
             return true;
         }
@@ -285,7 +285,7 @@ public static class TextStylePlanner
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(engine);
 
-        var corNaoResolvida = target.FillColorUnresolved;
+        var corNaoResolvida = target.FillColorUnresolved && !target.CurrentFillColor.HasValue;
 
         if (request.IsEmpty)
         {

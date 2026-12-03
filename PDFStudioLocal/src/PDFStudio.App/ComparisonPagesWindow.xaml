@@ -1,0 +1,22 @@
+<Window x:Class="PDFStudio.App.ComparisonPagesWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Páginas para comparação" Width="470" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="16">
+            <Label x:Name="CurrentLabel" Target="{Binding ElementName=CurrentRange}" Padding="0,0,0,4"/>
+            <TextBox x:Name="CurrentRange" Padding="5" TextChanged="ValidateSelection"/>
+            <Label x:Name="OtherLabel" Target="{Binding ElementName=OtherRange}" Padding="0,10,0,4"/>
+            <TextBox x:Name="OtherRange" Padding="5" TextChanged="ValidateSelection"/>
+            <TextBlock Text="Use números ou intervalos, como 2, 5-8. A primeira página de cada seleção forma o primeiro par." TextWrapping="Wrap" Margin="0,8,0,4"/>
+            <CheckBox x:Name="Scanned" Content="Comparar digitalizações com OCR local" Margin="0,6,0,4" Checked="ValidateSelection" Unchecked="ValidateSelection"/>
+            <ComboBox x:Name="RecognitionLanguage" DisplayMemberPath="Title" AutomationProperties.Name="Idioma do reconhecimento"
+                      IsEnabled="{Binding IsChecked, ElementName=Scanned}" SelectionChanged="ValidateSelection"/>
+            <TextBlock x:Name="Feedback" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button x:Name="CompareButton" Content="Comparar" IsDefault="True" Click="Accept" Padding="12,4"/>
+                <Button Content="Cancelar" IsCancel="True" Padding="10,4" Margin="6,0,0,0"/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

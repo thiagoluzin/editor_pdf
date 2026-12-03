@@ -36,7 +36,10 @@ public readonly record struct EditCapabilityInput(
     string? BaseFont,
     string Encoding,
     string Location,
-    int PageIndex);
+    int PageIndex)
+{
+    public bool HasRecoveredText { get; init; }
+}
 
 /// <summary>
 /// Resultado da avaliacao de editabilidade: o nivel previsto, a confianca, o

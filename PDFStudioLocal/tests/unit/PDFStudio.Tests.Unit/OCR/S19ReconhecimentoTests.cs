@@ -40,6 +40,10 @@ public sealed class PaginaPortuguesFixture : IDisposable
 }
 
 [Collection(OcrCollection.Name)]
+[CollectionDefinition("Tempo de OCR por página", DisableParallelization = true)]
+public sealed class OcrTimingCollection { }
+
+[Collection("Tempo de OCR por página")]
 public sealed class S19ReconhecimentoTests : IClassFixture<PaginaPortuguesFixture>
 {
     private readonly OcrPage _pagina;
@@ -98,6 +102,33 @@ public sealed class S19ReconhecimentoTests : IClassFixture<PaginaPortuguesFixtur
             _pagina.Elapsed < TimeSpan.FromSeconds(30),
             $"Pagina de {_pagina.BitmapWidth}x{_pagina.BitmapHeight} levou " +
             $"{_pagina.Elapsed.TotalSeconds:F1} s (referencia medida: ~4,7 s nesta resolucao).");
+    }
+
+    [Fact]
+    public void LinhaNoCantoMantemCoordenadasNaPaginaBranca()
+    {
+        const string caption = "Folha local";
+        using var bitmap = TestPageFactory.Renderizar(1280, 960, [new(caption, 890, 810, 32)]);
+        var ink = TestPageFactory.CaixaDaTinta(bitmap);
+        var found = Assert.Single(OcrTestSupport.MotorPadrao.Recognize(bitmap).Objects);
+        Assert.Equal(caption, found.Text);
+        Assert.InRange(Math.Abs(found.X + found.Width / 2 - ink.X - ink.Width / 2.0), 0, 4);
+        Assert.InRange(Math.Abs(found.Y + found.Height / 2 - ink.Y - ink.Height / 2.0), 0, 4);
+    }
+
+    [Fact]
+    public void CorDoOcrEmCinzaEBgraMantemOsValoresDosCanais()
+    {
+        using var gray = new OpenCvSharp.Mat(20, 50, OpenCvSharp.MatType.CV_8UC1, OpenCvSharp.Scalar.All(235));
+        OpenCvSharp.Cv2.Rectangle(gray, new OpenCvSharp.Rect(10, 4, 16, 12), OpenCvSharp.Scalar.All(27), -1);
+        var style = OcrStyleEstimator.Estimate(gray);
+        Assert.Equal(new ModelColor(255, 27, 27, 27), style.Ink);
+        Assert.Equal(new ModelColor(255, 235, 235, 235), style.Background);
+        using var bgra = new OpenCvSharp.Mat(20, 50, OpenCvSharp.MatType.CV_8UC4, new OpenCvSharp.Scalar(231, 235, 239, 255));
+        OpenCvSharp.Cv2.Rectangle(bgra, new OpenCvSharp.Rect(10, 4, 16, 12), new OpenCvSharp.Scalar(45, 32, 27, 255), -1);
+        var colored = OcrStyleEstimator.Estimate(bgra);
+        Assert.Equal(new ModelColor(255, 27, 32, 45), colored.Ink);
+        Assert.Equal(new ModelColor(255, 239, 235, 231), colored.Background);
     }
 
     [Fact]

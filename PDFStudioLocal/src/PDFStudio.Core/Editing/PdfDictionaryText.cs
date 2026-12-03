@@ -26,6 +26,10 @@ namespace PDFStudio.Core.Editing;
 /// </remarks>
 internal static class PdfDictionaryText
 {
+    internal static string TextString(string value) => value.All(c => c is >= ' ' and <= '~')
+        ? "(" + Annotations.PdfAnnotationEngine.EscapePdfString(value) + ")"
+        : "<FEFF" + Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(value)) + ">";
+
     /// <summary>
     /// Posicao logo apos o nome de uma chave de primeiro nivel, ou <c>-1</c>.
     /// </summary>
@@ -41,12 +45,7 @@ internal static class PdfDictionaryText
             switch (c)
             {
                 case '%':
-                    // Comentario: vai ate o fim da linha.
-                    while (i < dictText.Length && dictText[i] != '\n')
-                    {
-                        i++;
-                    }
-
+                    i = SkipWhitespace(dictText, i);
                     continue;
 
                 case '(':
@@ -56,6 +55,10 @@ internal static class PdfDictionaryText
                 case '<' when i + 1 < dictText.Length && dictText[i + 1] == '<':
                     depth++;
                     i += 2;
+                    continue;
+
+                case '<':
+                    i = SkipValue(dictText, i);
                     continue;
 
                 case '>' when i + 1 < dictText.Length && dictText[i + 1] == '>':
@@ -72,12 +75,12 @@ internal static class PdfDictionaryText
                         nameEnd++;
                     }
 
-                    if (string.Equals(dictText[nameStart..nameEnd], key, StringComparison.Ordinal))
+                    if (NameEquals(dictText.AsSpan(nameStart, nameEnd - nameStart), key))
                     {
                         return nameEnd;
                     }
 
-                    i = nameEnd;
+                    i = SkipValue(dictText, nameEnd);
                     continue;
                 }
             }
@@ -104,6 +107,11 @@ internal static class PdfDictionaryText
 
         while (i < text.Length)
         {
+            if (text[i] == '%')
+            {
+                i = SkipWhitespace(text, i);
+                continue;
+            }
             if (text[i] == '(')
             {
                 i = SkipLiteralString(text, i);
@@ -114,6 +122,11 @@ internal static class PdfDictionaryText
             {
                 depth++;
                 i += 2;
+                continue;
+            }
+            if (text[i] == '<')
+            {
+                i = SkipValue(text, i);
                 continue;
             }
 
@@ -147,9 +160,14 @@ internal static class PdfDictionaryText
     public static int SkipWhitespace(string text, int start)
     {
         var i = start;
-        while (i < text.Length && char.IsWhiteSpace(text[i]))
+        while (i < text.Length)
         {
-            i++;
+            if (text[i] is '\0' or '\t' or '\n' or '\f' or '\r' or ' ') i++;
+            else if (text[i] == '%')
+            {
+                while (i < text.Length && text[i] is not ('\n' or '\r')) i++;
+            }
+            else break;
         }
 
         return i;
@@ -239,8 +257,10 @@ internal static class PdfDictionaryText
     }
 
     /// <summary>Monta a referencia indireta <c>N 0 R</c>.</summary>
-    public static string Reference(int objectNumber) =>
-        objectNumber.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 0 R";
+    public static string Reference(int objectNumber) => ReferenceWithGeneration(objectNumber, 0);
+
+    public static string ReferenceWithGeneration(int objectNumber, int generation) =>
+        FormattableString.Invariant($"{objectNumber} {generation} R");
 
     /// <summary>
     /// Remove uma entrada de primeiro nivel, devolvendo o dicionario sem ela.
@@ -304,6 +324,11 @@ internal static class PdfDictionaryText
             var j = i;
             while (j < text.Length)
             {
+                if (text[j] == '%')
+                {
+                    j = SkipWhitespace(text, j);
+                    continue;
+                }
                 if (text[j] == '(')
                 {
                     j = SkipLiteralString(text, j);
@@ -409,5 +434,22 @@ internal static class PdfDictionaryText
     }
 
     private static bool IsNameDelimiter(char c) =>
-        c is ' ' or '\n' or '\r' or '\t' or '/' or '[' or ']' or '<' or '>' or '(' or ')' or '%';
+        c is '\0' or '\f' or ' ' or '\n' or '\r' or '\t' or '/' or '[' or ']' or '<' or '>' or '(' or ')' or '%';
+
+    internal static bool NameEquals(ReadOnlySpan<char> encoded, string decoded)
+    {
+        if (!encoded.Contains('#')) return encoded.SequenceEqual(decoded);
+        int j = 0;
+        for (int i = 0; i < encoded.Length; i++)
+        {
+            var ch = encoded[i];
+            if (ch == '#' && i + 2 < encoded.Length && Uri.IsHexDigit(encoded[i + 1]) && Uri.IsHexDigit(encoded[i + 2]))
+            {
+                ch = (char)(16 * Uri.FromHex(encoded[i + 1]) + Uri.FromHex(encoded[i + 2]));
+                i += 2;
+            }
+            if (j == decoded.Length || decoded[j++] != ch) return false;
+        }
+        return j == decoded.Length;
+    }
 }

@@ -38,6 +38,9 @@ public sealed record FontChoice(
     /// Verdadeiro quando ha arquivo para embutir. Sem ele a troca de fonte nao
     /// pode ser gravada — a S14 exige o arquivo para montar o <c>/FontFile2</c>.
     /// </summary>
+    internal Lazy<string?>? CollectionFont { get; init; }
+    public string? GetEmbeddingPath() => CollectionFont is null ? FilePath : CollectionFont.Value;
+
     public bool CanEmbed => !string.IsNullOrEmpty(FilePath) && File.Exists(FilePath);
 }
 
@@ -82,36 +85,36 @@ public interface IFontCatalog
 /// mudaria o desenho inteiro sem o usuario pedir.
 /// </para>
 /// <para>
-/// <b>So <c>.ttf</c>.</b> <c>.ttc</c> (colecao) e <c>.otf</c> (CFF) <b>nao</b>
-/// viram <c>/FontFile2</c>: o leitor de sfnt
-/// (<see cref="TrueTypeFontProgram"/>) devolve <c>null</c> para <c>ttcf</c> e
-/// <c>OTTO</c>. Listar esses arquivos prometeria uma gravacao que falha no fim.
+/// Fontes de coleções TrueType são extraídas individualmente ao escolher uma família para incorporação.
 /// </para>
 /// </remarks>
 public sealed class WindowsFontCatalog : IFontCatalog
 {
-    private static readonly Lazy<IReadOnlyList<FontChoice>> Cache =
-        new(Build, System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+    private sealed record Face(FontChoice Choice, int Weight, int Width, string? PostScriptName);
+    private static readonly Lazy<ILookup<string, Face>> Faces = new(LoadFaces);
+    private static readonly Lazy<ILookup<string?, Face>> PostScriptFaces = new(() =>
+        Faces.Value.SelectMany(group => group).Where(face => !string.IsNullOrEmpty(face.PostScriptName))
+             .ToLookup(face => face.PostScriptName, StringComparer.OrdinalIgnoreCase));
+    private static readonly Lazy<IReadOnlyList<FontChoice>> Cache = new(() =>
+        Faces.Value.Select(group => Closest(group, 400, false)!).ToList());
 
     public IReadOnlyList<FontChoice> Installed => Cache.Value;
 
-    public FontChoice? Find(string family)
-    {
-        if (string.IsNullOrWhiteSpace(family))
-        {
-            return null;
-        }
+    public FontChoice? Find(string family) => Find(family, 400, false);
 
-        foreach (var choice in Installed)
-        {
-            if (string.Equals(choice.Family, family, StringComparison.OrdinalIgnoreCase))
-            {
-                return choice;
-            }
-        }
+    public static FontChoice? Find(string family, int weight, bool italic) =>
+        string.IsNullOrWhiteSpace(family) ? null : Closest(Faces.Value[family], weight, italic);
 
-        return null;
-    }
+    internal static string? FamilyForName(string name) =>
+        PostScriptFaces.Value[name].FirstOrDefault()?.Choice.Family ?? Faces.Value[name].FirstOrDefault()?.Choice.Family;
+
+    private static FontChoice? Closest(IEnumerable<Face> faces, int weight, bool italic) =>
+        faces.OrderBy(face => face.Choice.IsItalic != italic)
+             .ThenBy(face => Math.Abs(face.Width - 5))
+             .ThenBy(face => Math.Abs(face.Weight - weight))
+             .ThenBy(face => face.Choice.FilePath, StringComparer.OrdinalIgnoreCase)
+             .Select(face => face.Choice)
+             .FirstOrDefault();
 
     public IReadOnlyList<FontChoice> BuildChoices(IEnumerable<string>? documentFamilies)
     {
@@ -147,81 +150,52 @@ public sealed class WindowsFontCatalog : IFontCatalog
             .ToList();
     }
 
-    private static IReadOnlyList<FontChoice> Build()
+    private static ILookup<string, Face> LoadFaces()
     {
-        // Uma familia pode ter varios arquivos; guarda o Regular quando existir.
-        var best = new Dictionary<string, FontChoice>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var file in EnumerateFontFiles())
-        {
-            FontChoice? choice;
-            try
-            {
-                using var typeface = SKTypeface.FromFile(file);
-                if (typeface is null || string.IsNullOrEmpty(typeface.FamilyName))
-                {
-                    continue;
-                }
-
-                choice = new FontChoice(
-                    typeface.FamilyName,
-                    file,
-                    IsInstalled: true,
-                    IsFromDocument: false,
-                    typeface.IsBold,
-                    typeface.IsItalic);
-            }
-            catch (Exception)
-            {
-                // Arquivo de fonte ilegivel nao derruba a lista: e uma fonte a
-                // menos para escolher, nao um motivo para o editor nao abrir.
-                continue;
-            }
-
-            if (!best.TryGetValue(choice.Family, out var current))
-            {
-                best[choice.Family] = choice;
-                continue;
-            }
-
-            if (IsPreferredOver(choice, current))
-            {
-                best[choice.Family] = choice;
-            }
-        }
-
-        return best.Values.ToList();
-    }
-
-    /// <summary>
-    /// Ordem de preferencia dentro da familia: Regular &gt; nao-negrito &gt;
-    /// nao-italico &gt; o primeiro que apareceu.
-    /// </summary>
-    private static bool IsPreferredOver(FontChoice candidate, FontChoice current)
-    {
-        static int Score(FontChoice c) => (c.IsBold ? 2 : 0) + (c.IsItalic ? 1 : 0);
-        return Score(candidate) < Score(current);
-    }
-
-    private static IEnumerable<string> EnumerateFontFiles()
-    {
+        var faces = new List<Face>();
         foreach (var dir in FontDirectories())
         {
-            IEnumerable<string> files;
+            string[] files;
             try
             {
-                files = Directory.EnumerateFiles(dir, "*.ttf");
+                files = Directory.GetFiles(dir);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
 
             foreach (var file in files)
             {
-                yield return file;
+                var extension = Path.GetExtension(file);
+                bool collection = extension.Equals(".ttc", StringComparison.OrdinalIgnoreCase);
+                if (!collection && !extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase) &&
+                    !extension.Equals(".otf", StringComparison.OrdinalIgnoreCase)) continue;
+
+                try
+                {
+                    int count = collection ? TrueTypeSubsetter.CollectionCount(file) : FontResolver.HasTrueTypeOutlines(file) ? 1 : 0;
+                    for (int index = 0; index < count; index++)
+                    {
+                        using var face = SKTypeface.FromFile(file, index);
+                        if (face is null || string.IsNullOrWhiteSpace(face.FamilyName) ||
+                            collection && face.GetTableSize(0x676c7966) == 0) continue;
+                        var choice = new FontChoice(face.FamilyName, file, true, false, face.IsBold, face.IsItalic);
+                        if (collection)
+                        {
+                            int selected = index;
+                            choice = choice with { CollectionFont = new(() => TrueTypeSubsetter.ExtractCollectionFace(file, selected)) };
+                        }
+                        faces.Add(new Face(choice, face.FontWeight, face.FontWidth, face.PostScriptName));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Uma fonte ilegível não impede o uso das outras fontes.
+                }
             }
         }
+        return faces.ToLookup(face => face.Choice.Family, StringComparer.OrdinalIgnoreCase);
     }
 
     private static IEnumerable<string> FontDirectories()

@@ -8,7 +8,7 @@ namespace PDFStudio.Core.Editing;
 /// preservando apenas os contornos dos glifos utilizados e respectivos componentes
 /// de glifos compostos, respeitando <c>fsType</c> (<see cref="FontEmbeddingPolicy.NoSubsetting"/>).
 /// </summary>
-public static class TrueTypeSubsetter
+public static partial class TrueTypeSubsetter
 {
     private const ushort FlagArg1And2AreWords = 0x0001;
     private const ushort FlagWeHaveAScale = 0x0008;
@@ -146,7 +146,7 @@ public static class TrueTypeSubsetter
             var tag = Encoding.ASCII.GetString(bytes, rec, 4);
             var offset = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(rec + 8, 4));
             var length = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(rec + 12, 4));
-            if (offset >= 0 && length >= 0 && offset + length <= bytes.Length)
+            if (offset >= 0 && length >= 0 && offset <= bytes.Length - length)
             {
                 tables[tag] = (offset, length);
             }

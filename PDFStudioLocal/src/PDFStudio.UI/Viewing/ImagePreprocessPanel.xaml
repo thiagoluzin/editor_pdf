@@ -1,11 +1,30 @@
 <UserControl x:Class="PDFStudio.UI.Viewing.ImagePreprocessPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             MinWidth="520" MinHeight="320">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
         Preview antes/depois do pré-processamento (S18). Nenhuma lógica aqui:
         tudo vem do ImagePreprocessViewModel (View -> ViewModel -> motor).
     -->
+    <UserControl.Resources>
+        <Style x:Key="PreviewScroll" TargetType="ScrollViewer">
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Disabled"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsChecked, ElementName=ActualPixels}" Value="True">
+                    <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+                    <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PreviewImage" TargetType="Image">
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsChecked, ElementName=ActualPixels}" Value="True">
+                    <Setter Property="Stretch" Value="None"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
     <Grid Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -13,17 +32,18 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="Perfil:" VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <ComboBox Width="280"
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <Label Content="_Perfil" Target="{Binding ElementName=Profile}" DockPanel.Dock="Left"/>
+            <ComboBox x:Name="Profile"
                       ItemsSource="{Binding Profiles}"
                       SelectedItem="{Binding SelectedProfile}"/>
-            <Button Content="Aplicar" Margin="8,0,0,0" Padding="12,2"
-                    Command="{Binding ApplyCommand}"/>
-        </StackPanel>
+        </DockPanel>
 
-        <TextBlock Grid.Row="1" Text="{Binding Report}" Margin="0,0,0,8"
-                   TextWrapping="Wrap" Foreground="Gray"/>
+        <StackPanel Grid.Row="1" Margin="0,0,0,8">
+            <CheckBox x:Name="ActualPixels" Content="Comparar em tamanho real (100%)" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding Report}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
 
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
@@ -38,7 +58,9 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Text="Antes" FontWeight="Bold" Margin="4"/>
-                    <Image Grid.Row="1" Source="{Binding BeforeImage}" Stretch="Uniform" Margin="4"/>
+                    <ScrollViewer x:Name="BeforeScroll" Grid.Row="1" Style="{StaticResource PreviewScroll}" ScrollChanged="SyncPreview">
+                        <Image Source="{Binding BeforeImage}" Style="{StaticResource PreviewImage}"/>
+                    </ScrollViewer>
                 </Grid>
             </Border>
 
@@ -49,7 +71,9 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Text="Depois" FontWeight="Bold" Margin="4"/>
-                    <Image Grid.Row="1" Source="{Binding AfterImage}" Stretch="Uniform" Margin="4"/>
+                    <ScrollViewer x:Name="AfterScroll" Grid.Row="1" Style="{StaticResource PreviewScroll}" ScrollChanged="SyncPreview">
+                        <Image Source="{Binding AfterImage}" Style="{StaticResource PreviewImage}"/>
+                    </ScrollViewer>
                 </Grid>
             </Border>
         </Grid>

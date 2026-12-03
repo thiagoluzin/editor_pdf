@@ -10,6 +10,37 @@ namespace PDFStudio.Tests.Unit;
 public sealed class Fase5FormsAndFillSignTests
 {
     [Fact]
+    public void FillingAndFlatteningSupplementarySymbolsRetainsTheVisibleGlyphsAndSearchableValue()
+    {
+        const string label = "𝑥 + 𝑦";
+        string source = AnalysisTestSupport.CorpusPath("sample-01-texto-1pagina.pdf");
+        string filled = Path.GetTempFileName(), flat = Path.GetTempFileName();
+        try
+        {
+            var page = new PDFStudio.Analysis.PdfAnalyzer().Analyze(source).Pages[0];
+            page.FormFields.Add(new PdfFormField { PageIndex = 0, Name = "Equação", TextFont = "CambriaMath",
+                Kind = PdfFormFieldKind.TextField, Bounds = new ModelBounds(60, 470, 160, 36), Value = label, TextSize = 20 });
+            var writer = new IncrementalPatchWriter();
+            writer.ApplyPageOverlaysAndOutlines(source, filled, [page]);
+            var field = Assert.Single(AcroFormEngine.ReadFields(filled));
+            Assert.Equal(label, field.Value);
+            new CommandStack().Push(new FlattenFormFieldsCommand([field]));
+            page.FormFields.Clear();
+            page.FormFields.Add(field);
+            writer.ApplyPageOverlaysAndOutlines(filled, flat, [page]);
+            Assert.Empty(AcroFormEngine.ReadFields(flat));
+            using var pdf = UglyToad.PdfPig.PdfDocument.Open(flat);
+            Assert.Contains(label, pdf.GetPage(1).Text);
+            using var original = new PDFStudio.Rendering.PdfiumDocumentService().Open(source);
+            using var result = new PDFStudio.Rendering.PdfiumDocumentService().Open(flat);
+            using var before = original.RenderPage(0, 1);
+            using var after = result.RenderPage(0, 1);
+            Assert.False(before.GetPixelSpan().SequenceEqual(after.GetPixelSpan()));
+        }
+        finally { File.Delete(filled); File.Delete(flat); }
+    }
+
+    [Fact]
     public void PrepareFormFields_DetectsCheckboxesBlankBoxesAndColonLabels_WithSingleStepUndo()
     {
         var page = new PageModel
@@ -145,6 +176,8 @@ public sealed class Fase5FormsAndFillSignTests
 
             var raw = Encoding.Latin1.GetString(File.ReadAllBytes(pdfPath));
             Assert.Contains("Jo", raw);
+            using var flattened = UglyToad.PdfPig.PdfDocument.Open(pdfPath);
+            Assert.Contains("João Santos", flattened.GetPage(1).Text);
         }
         finally
         {

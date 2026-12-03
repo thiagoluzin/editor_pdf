@@ -1,0 +1,90 @@
+<Window x:Class="PDFStudio.App.DocumentPropertiesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Propriedades do documento" Width="620" Height="410" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="14">
+        <DockPanel.Resources>
+            <ItemsPanelTemplate x:Key="DetailsPanel"><VirtualizingStackPanel/></ItemsPanelTemplate>
+            <ItemsPanelTemplate x:Key="TilePanel"><WrapPanel/></ItemsPanelTemplate>
+            <DataTemplate x:Key="DetailsTemplate">
+                <StackPanel Margin="3" ToolTip="{Binding Description}">
+                    <TextBlock Text="{Binding Name}"/>
+                    <TextBlock Text="{Binding Relationship, StringFormat='Relação: {0}'}" FontSize="11">
+                        <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                            <DataTrigger Binding="{Binding Relationship}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers></Style></TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding Details}" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock">
+                        <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                    </Style></TextBlock.Style></TextBlock>
+                </StackPanel>
+            </DataTemplate>
+            <DataTemplate x:Key="TileTemplate">
+                <Border BorderThickness="1" BorderBrush="{DynamicResource ShellBorderBrush}" Margin="3" Padding="8" Width="152" MinHeight="42">
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" ToolTip="{Binding Description}" VerticalAlignment="Center"/>
+                </Border>
+            </DataTemplate>
+        </DockPanel.Resources>
+        <Button DockPanel.Dock="Bottom" Content="Fechar" IsCancel="True" HorizontalAlignment="Right" Padding="14,4" Margin="0,10,0,0" />
+        <TabControl x:Name="Sections" SelectionChanged="OnSectionChanged">
+            <TabItem Header="Descrição">
+                <TextBox x:Name="Details" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10" />
+            </TabItem>
+            <TabItem Header="Fontes">
+                <ListBox x:Name="FontList" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="2,3"/></DataTemplate></ListBox.ItemTemplate>
+                </ListBox>
+            </TabItem>
+            <TabItem Header="Avançado">
+                <TextBox x:Name="Advanced" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10"/>
+            </TabItem>
+            <TabItem Header="Impressão">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Name="PrintSettings" Margin="8" IsEnabled="False">
+                        <Label Content="_Frente e verso" Target="{Binding ElementName=PresetDuplex}"/>
+                        <ComboBox Name="PresetDuplex" SelectedValuePath="Tag" SelectedIndex="0">
+                            <ComboBoxItem Content="Padrão da impressora" Tag=""/>
+                            <ComboBoxItem Content="Somente frente" Tag="Simplex"/>
+                            <ComboBoxItem Content="Virar na borda longa" Tag="DuplexFlipLongEdge"/>
+                            <ComboBoxItem Content="Virar na borda curta" Tag="DuplexFlipShortEdge"/>
+                        </ComboBox>
+                        <Label Content="_Cópias" Target="{Binding ElementName=PresetCopies}"/>
+                        <TextBox Name="PresetCopies" ToolTip="Em branco usa o padrão da impressora."/>
+                        <Label Content="_Páginas" Target="{Binding ElementName=PresetPages}"/>
+                        <TextBox Name="PresetPages" ToolTip="Por exemplo, 1-3, 5. Em branco inclui todas as páginas."/>
+                        <CheckBox Name="PresetActual" Content="Imprimir em tamanho real" Margin="0,8,0,3"/>
+                        <CheckBox Name="PresetTray" Content="Selecionar o papel conforme o tamanho da página PDF" Margin="0,3"/>
+                        <TextBlock Name="PresetStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <Button Name="ApplyPreset" Content="Aplicar ao documento" Click="ApplyPrintSettings" HorizontalAlignment="Left" Padding="8,4" Margin="0,6"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="HistoryTab" Header="Revisões">
+                <DockPanel Margin="6">
+                    <TextBlock x:Name="HistoryStatus" DockPanel.Dock="Top" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="ViewHistoryButton" DockPanel.Dock="Bottom" Content="Visualizar revisão"
+                            HorizontalAlignment="Right" Padding="10,4" Margin="0,6,0,0" IsEnabled="False" Click="ShowRevision"/>
+                    <ListBox x:Name="HistoryList" DisplayMemberPath="Label" AutomationProperties.Name="Revisões do PDF em exibição"
+                             SelectionChanged="OnRevisionSelected"/>
+                </DockPanel>
+            </TabItem>
+            <TabItem x:Name="AttachmentsTab" Header="Anexos">
+                <DockPanel Margin="6">
+                    <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,6,0,0">
+                        <Button x:Name="PreviewButton" Content="Visualizar PDF" Click="PreviewAttachment" IsEnabled="False" Padding="10,4" Margin="0,0,6,0"/>
+                        <Button x:Name="ExportButton" Content="Salvar anexo como..." Click="ExportAttachment" IsEnabled="False" Padding="10,4"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="AttachmentStatus" DockPanel.Dock="Top" TextWrapping="Wrap"/>
+                    <ComboBox x:Name="FolderFilter" DockPanel.Dock="Top" Margin="0,0,0,6" Visibility="Collapsed"
+                              AutomationProperties.Name="Pasta do portfólio" SelectionChanged="OnFolderChanged"/>
+                    <CheckBox x:Name="ShowTiles" DockPanel.Dock="Top" Content="Mostrar em mosaico" Margin="0,0,0,6"
+                              Checked="OnViewChanged" Unchecked="OnViewChanged"/>
+                    <ListBox x:Name="AttachmentList" SelectionChanged="OnAttachmentSelected"
+                             ItemTemplate="{StaticResource DetailsTemplate}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             MouseDoubleClick="OnAttachmentDoubleClick" KeyDown="OnAttachmentKeyDown"/>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

@@ -43,6 +43,91 @@ public sealed record BatchOutcome(bool Sucesso, string? Motivo)
 /// </remarks>
 public static class BatchOperations
 {
+    public static Task Mesclar(BatchItem item, string temporary, CancellationToken token) =>
+        Mesclar(item, temporary, token, null);
+
+    public static async Task Mesclar(BatchItem item, string temporary, CancellationToken token,
+        IReadOnlyDictionary<string, string>? pageRanges)
+    {
+        var inputs = new List<FileStream>();
+        var sources = new List<PDFStudio.Core.Editing.PdfFileCombination.Source>();
+        try
+        {
+            foreach (var path in item.MergeSources)
+            {
+                token.ThrowIfCancellationRequested();
+                var input = OpenForProcessing(path, out var count);
+                inputs.Add(input);
+                PDFStudio.Core.Split.PageRangeParseResult? selection = null;
+                if (pageRanges?.TryGetValue(path, out var range) == true && !string.IsNullOrWhiteSpace(range))
+                {
+                    selection = PDFStudio.Core.Split.PageRangeParser.Parse(range, count);
+                    if (selection.HasErrors) throw new InvalidDataException($"{Path.GetFileName(path)} — {string.Join(" ", selection.Errors)}");
+                }
+                sources.Add(new(input, selection));
+            }
+            await PDFStudio.Core.Editing.PdfFileCombination.WriteAsync(sources, temporary, token).ConfigureAwait(false);
+        }
+        finally { foreach (var input in inputs) input.Dispose(); }
+    }
+
+    private static FileStream OpenForProcessing(string path) => OpenForProcessing(path, out _);
+
+    private static FileStream OpenForProcessing(string path, out int pageCount)
+    {
+        var input = File.OpenRead(path);
+        try
+        {
+            using var document = new PDFStudio.Rendering.PdfiumDocumentService().Open(path);
+            if (document.IsEncrypted) throw new InvalidOperationException("Abra o arquivo no editor de PDFs protegidos.");
+            pageCount = document.PageCount;
+            return input;
+        }
+        catch { input.Dispose(); throw; }
+    }
+    public static Func<BatchItem, string, CancellationToken, Task> Otimizar(PDFStudio.Core.Pdf.PdfOptimizationOptions options) =>
+        async (item, temporary, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            using var input = OpenForProcessing(item.SourcePath);
+            await PDFStudio.Core.Pdf.PdfOptimizedCopy.WriteAsync(item.SourcePath, temporary, options, token).ConfigureAwait(false);
+        };
+
+    public static Func<BatchItem, string, CancellationToken, Task> Converter(PDFStudio.Office.OfficeExportFormat format)
+    {
+        var extension = BatchPlanner.OfficeExtension(format);
+        return (item, temporary, token) =>
+        {
+            using var input = OpenForProcessing(item.SourcePath);
+            var dir = Directory.CreateTempSubdirectory("pdfstudio-office-lote-");
+            try
+            {
+                var file = Path.Combine(dir.FullName, "documento" + extension);
+                var result = new PDFStudio.Office.OfficeExportPipeline().Export(item.SourcePath, format, file, cancellationToken: token);
+                if (!result.Success) throw new InvalidDataException(result.Refusal ?? "Falha na conversão para Office.");
+                token.ThrowIfCancellationRequested();
+                File.Copy(file, temporary);
+                return Task.CompletedTask;
+            }
+            finally { dir.Delete(recursive: true); }
+        };
+    }
+    public static Func<BatchItem, string, CancellationToken, Task> TarjarTexto(string texto)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(texto);
+        return (item, temporary, token) =>
+        {
+            // Both inspection and publication must use the same PDF for every mark.
+            using var source = OpenForProcessing(item.SourcePath);
+            var model = new PdfAnalyzer().Analyze(item.SourcePath);
+            PDFStudio.Core.Redaction.RedactedPdfPublication.RequireSearchablePages(model.Pages);
+            var matches = PDFStudio.Rendering.PdfTextRegionSearch.Find(item.SourcePath, texto, 0, false, token);
+            if (matches.Count == 0) throw new InvalidOperationException("Nenhuma ocorrência. Nenhuma cópia foi publicada.");
+            var areas = matches.SelectMany(PDFStudio.Core.Redaction.RedactedPdfPublication.Area.FromMatch).ToArray();
+            PDFStudio.Core.Redaction.RedactedPdfPublication.PublishAreas(item.SourcePath, temporary, areas, token);
+            return Task.CompletedTask;
+        };
+    }
     /// <summary>
     /// Comprime cada PDF, gravando no temporário que o runner entrega.
     /// </summary>
@@ -60,6 +145,7 @@ public static class BatchOperations
         {
             ct.ThrowIfCancellationRequested();
 
+            using var input = OpenForProcessing(item.SourcePath);
             var modelo = new PdfAnalyzer().Analyze(item.SourcePath);
             new CompressionWriter().Write(
                 item.SourcePath,

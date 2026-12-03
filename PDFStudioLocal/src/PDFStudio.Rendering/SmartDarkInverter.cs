@@ -2,6 +2,8 @@ using SkiaSharp;
 
 namespace PDFStudio.Rendering;
 
+public enum PageReadingColors { Original, SmartDark, WhiteOnBlack, YellowOnBlack, BlackOnWhite }
+
 /// <summary>
 /// Aplica inversão inteligente de luminância para leitura em modo escuro,
 /// transformando fundo claro em grafite escuro e texto escuro em texto claro
@@ -9,9 +11,10 @@ namespace PDFStudio.Rendering;
 /// </summary>
 public static class SmartDarkInverter
 {
-    public static void Apply(SKBitmap bitmap)
+    public static void Apply(SKBitmap bitmap, PageReadingColors colors = PageReadingColors.SmartDark)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
+        if (colors == PageReadingColors.Original) return;
         if (bitmap.ColorType != SKColorType.Bgra8888 && bitmap.ColorType != SKColorType.Rgba8888)
         {
             return;
@@ -28,6 +31,14 @@ public static class SmartDarkInverter
 
             // Luminância Rec.601 em escala 0..255 e alvo confortável (#EAECEC .. #202024).
             var y = (299 * r + 587 * g + 114 * b) / 1000;
+            if (colors != PageReadingColors.SmartDark)
+            {
+                byte level = (byte)(colors == PageReadingColors.BlackOnWhite ? y : 255 - y);
+                pixels[isBgra ? i + 2 : i] = level;
+                pixels[i + 1] = level;
+                pixels[isBgra ? i : i + 2] = colors == PageReadingColors.YellowOnBlack ? (byte)0 : level;
+                continue;
+            }
             var targetY = 236 - ((y * 204) / 255);
             var delta = targetY - y;
 

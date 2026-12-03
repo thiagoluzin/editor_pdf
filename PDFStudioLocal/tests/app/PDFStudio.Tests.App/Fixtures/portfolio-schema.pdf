@@ -1,0 +1,55 @@
+%PDF-2.0
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Collection 8 0 R /Names << /EmbeddedFiles << /Names [(<4>a.txt) 4 0 R (<4>b.txt) 5 0 R] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << >> >>
+endobj
+4 0 obj
+<< /Type /Filespec /F (a.txt) /EF << /F 6 0 R >> /CI << /Score 2 >> >>
+endobj
+5 0 obj
+<< /Type /Filespec /F (b.txt) /EF << /F 7 0 R >> /CI << /Score << /D 12 /P (Nota ) >> >> >>
+endobj
+6 0 obj
+<< /Type /EmbeddedFile /Params << /Size 1 >> /Length 1 >>
+stream
+a
+endstream
+endobj
+7 0 obj
+<< /Type /EmbeddedFile /Params << /Size 1 >> /Length 1 >>
+stream
+b
+endstream
+endobj
+8 0 obj
+<< /Type /Collection /Folders 9 0 R /D (<4>b.txt) /Sort << /S /Score /A false >> /Schema << /Score << /Subtype /N /N (Prioridade) >> /Size << /Subtype /Size /N (Bytes) >> >> >>
+endobj
+9 0 obj
+<< /Type /Folder /ID 1 /Name (Root) /Child 10 0 R /Free [0 0 2 3 5 2147483647] >>
+endobj
+10 0 obj
+<< /Type /Folder /ID 4 /Name (Dados) /Parent 9 0 R >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000153 00000 n 
+0000000210 00000 n 
+0000000298 00000 n 
+0000000384 00000 n 
+0000000491 00000 n 
+0000000583 00000 n 
+0000000675 00000 n 
+0000000867 00000 n 
+0000000964 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+1034
+%%EOF

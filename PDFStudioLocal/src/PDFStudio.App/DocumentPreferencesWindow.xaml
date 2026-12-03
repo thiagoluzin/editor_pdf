@@ -1,0 +1,389 @@
+<Window x:Class="PDFStudio.App.DocumentPreferencesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PDFStudio.App"
+        Title="Preferências de documentos" Width="490" MinWidth="300" MinHeight="210"
+        SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        FocusManager.FocusedElement="{Binding ElementName=RecentCount}">
+    <DockPanel Margin="16">
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="Cancelar" IsCancel="True" Padding="12,5"/>
+            <Button x:Name="SavePreferences" Content="Aplicar" IsDefault="True" Click="Apply" Padding="12,5" Margin="8,0,0,0"/>
+        </WrapPanel>
+        <TextBlock x:Name="ValidationMessage" DockPanel.Dock="Bottom" TextWrapping="Wrap" Visibility="Collapsed"
+                   Margin="4,6,4,0" AutomationProperties.LiveSetting="Polite"/>
+        <TabControl x:Name="Categories" AutomationProperties.Name="Categorias de preferências">
+        <TabItem x:Name="GeneralTab" Header="Geral">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <CheckBox x:Name="KeepHistoryCheck" Margin="0,4,0,10" Checked="ToggleHistoryEnabled" Unchecked="ToggleHistoryEnabled">
+                        <TextBlock Text="Guardar lista de documentos recentes e sessão aberta" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="RestoreSessionCheck" Margin="20,0,0,12">
+                        <TextBlock Text="Reabrir as abas da última sessão ao iniciar o aplicativo" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="DefaultHandToolCheck" Margin="0,0,0,10">
+                        <TextBlock Text="Iniciar novos documentos com a ferramenta mão ativada" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="DetectAddressesCheck">
+                        <TextBlock Text="Reconhecer endereços da web e de e-mail escritos no texto da página" TextWrapping="Wrap"/>
+                    </CheckBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="DocumentsTab" Header="Documentos">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="4">
+                <Label Target="{Binding ElementName=LayoutChoice}" Content="Dis_posição das páginas na primeira abertura" Padding="0,0,0,4"/>
+                <ComboBox x:Name="LayoutChoice" SelectedValuePath="Tag">
+                    <ComboBoxItem Tag="OneColumn">Uma página por linha, rolagem contínua</ComboBoxItem>
+                    <ComboBoxItem Tag="SinglePage">Uma página por vez</ComboBoxItem>
+                    <ComboBoxItem Tag="TwoPageLeft">Duas páginas por vez</ComboBoxItem>
+                    <ComboBoxItem Tag="TwoPageRight">Duas páginas por vez, capa separada</ComboBoxItem>
+                    <ComboBoxItem Tag="TwoColumnLeft">Duas páginas, rolagem contínua</ComboBoxItem>
+                    <ComboBoxItem Tag="TwoColumnRight">Duas páginas, rolagem contínua e capa separada</ComboBoxItem>
+                </ComboBox>
+                <Label Target="{Binding ElementName=ZoomChoice}" Content="_Zoom ao abrir um documento" Padding="0,12,0,4"/>
+                <ComboBox x:Name="ZoomChoice" IsEditable="True" IsTextSearchEnabled="False"/>
+                <CheckBox x:Name="OverrideDisplay" Margin="0,10,0,16">
+                    <TextBlock Text="Usar esta disposição e este zoom mesmo quando o PDF indicar outros." TextWrapping="Wrap"/>
+                </CheckBox>
+                <CheckBox x:Name="ShowShadows" Content="Mostrar sombra nas bordas das páginas" Margin="0,0,0,16"/>
+                <Label Target="{Binding ElementName=RecentCount}" Content="_Documentos recentes a mostrar" Padding="0,0,0,4"/>
+                <TextBox x:Name="RecentCount" HorizontalAlignment="Left" MinWidth="76" Padding="5,3"/>
+                <TextBlock Text="De 0 a 50. Com zero, a lista fica vazia. Você ainda pode reabrir as abas da última sessão." TextWrapping="Wrap" Margin="0,5,0,16"/>
+                <Label Target="{Binding ElementName=RecoverySeconds}" Padding="0,0,0,4">
+                    <AccessText Text="_Intervalo máximo entre tentativas de recuperação (segundos)" TextWrapping="Wrap"/>
+                </Label>
+                <TextBox x:Name="RecoverySeconds" HorizontalAlignment="Left" MinWidth="76" Padding="5,3"/>
+                <TextBlock Text="De 1 a 3600 segundos durante edições contínuas. Uma pausa na edição já inicia uma cópia local. Use Salvar para gravar no PDF original." TextWrapping="Wrap" Margin="0,5,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="PrivacyTab" Header="Privacidade">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <CheckBox x:Name="CleanOnClose" Margin="0,4,0,12">
+                        <TextBlock Text="Oferecer uma cópia sem informações ocultas ao fechar cada PDF" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="CleanOnEmail">
+                        <TextBlock Text="Remover informações ocultas do PDF anexado a um e-mail" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="BlockRiskyAttachmentsCheck" Margin="0,12,0,0">
+                        <TextBlock Text="Bloquear abertura de anexos potencialmente perigosos (.exe, .bat, .ps1, scripts)" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <TextBlock Margin="0,10,0,12" TextWrapping="Wrap" Text="A limpeza inclui metadados, comentários, campos e anexos. A cópia contém as edições atuais. No fechamento, você escolhe onde gravá-la."/>
+                    <Label Target="{Binding ElementName=ProtectedViewModeChoice}" Content="Modo de _exibição protegida" Padding="0,0,0,4"/>
+                    <ComboBox x:Name="ProtectedViewModeChoice" SelectedValuePath="Tag" Margin="0,0,0,8">
+                        <ComboBoxItem Tag="Off">Desativado</ComboBoxItem>
+                        <ComboBoxItem Tag="UntrustedOnly">Somente arquivos de locais potencialmente não confiáveis (recomendado)</ComboBoxItem>
+                        <ComboBoxItem Tag="AllFiles">Todos os arquivos fora das pastas confiáveis</ComboBoxItem>
+                    </ComboBox>
+                    <Label Target="{Binding ElementName=TrustedFolderBox}" Content="Pastas _confiáveis (ignoram a exibição protegida)" Padding="0,0,0,4"/>
+                    <DockPanel Margin="0,0,0,6">
+                        <Button x:Name="AddTrustedFolderButton" DockPanel.Dock="Right" Content="Adicionar" Click="AddTrustedFolderClick" Padding="8,3" Margin="6,0,0,0"/>
+                        <TextBox x:Name="TrustedFolderBox" Padding="5,3" AutomationProperties.Name="Caminho da pasta confiável"/>
+                    </DockPanel>
+                    <DockPanel>
+                        <Button x:Name="RemoveTrustedFolderButton" DockPanel.Dock="Right" Content="Remover" Click="RemoveTrustedFolderClick" VerticalAlignment="Top" Padding="8,3" Margin="6,0,0,0"/>
+                        <ListBox x:Name="TrustedFoldersList" MaxHeight="84" AutomationProperties.Name="Lista de pastas confiáveis"/>
+                    </DockPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="AccessibilityTab" Header="Acessibilidade">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=Palette}" Content="_Cores das páginas para leitura" Padding="0,0,0,4"/>
+                    <ComboBox x:Name="Palette" SelectedValuePath="Tag">
+                        <ComboBoxItem Tag="Original">Cores originais</ComboBoxItem>
+                        <ComboBoxItem Tag="SmartDark">Modo escuro inteligente</ComboBoxItem>
+                        <ComboBoxItem Tag="WhiteOnBlack">Branco sobre preto</ComboBoxItem>
+                        <ComboBoxItem Tag="YellowOnBlack">Amarelo sobre preto</ComboBoxItem>
+                        <ComboBoxItem Tag="BlackOnWhite">Preto sobre branco</ComboBoxItem>
+                    </ComboBox>
+                    <CheckBox x:Name="CaretEnabled" Margin="0,14,0,8">
+                        <TextBlock Text="Mostrar o cursor de seleção de texto na página" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <TextBlock Text="Use as setas para percorrer o texto. Segure Shift para selecionar." TextWrapping="Wrap" Margin="20,0,0,10"/>
+                    <CheckBox x:Name="LetterShortcuts">
+                        <TextBlock Text="Usar atalhos de uma tecla quando a página tiver foco" TextWrapping="Wrap"/>
+                    </CheckBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="GridTab" Header="Unidades e guias">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=UnitChoice}" Content="_Unidade das réguas e das coordenadas" Padding="0,0,0,4"/>
+                    <ComboBox x:Name="UnitChoice" SelectedValuePath="Tag">
+                        <ComboBoxItem Tag="Points">Pontos (pt)</ComboBoxItem>
+                        <ComboBoxItem Tag="Millimeters">Milímetros (mm)</ComboBoxItem>
+                        <ComboBoxItem Tag="Centimeters">Centímetros (cm)</ComboBoxItem>
+                        <ComboBoxItem Tag="Inches">Polegadas (pol)</ComboBoxItem>
+                    </ComboBox>
+                    <Label Target="{Binding ElementName=GridInterval}" Content="_Espaçamento da grade" Padding="0,12,0,4"/>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBox x:Name="GridInterval" MinWidth="90"/>
+                        <TextBlock x:Name="IntervalUnit" VerticalAlignment="Center" Margin="6,0"/>
+                    </StackPanel>
+                    <Label Target="{Binding ElementName=GuideChoice}" Content="_Cor das guias" Padding="0,12,0,4"/>
+                    <ComboBox x:Name="GuideChoice" SelectedValuePath="Tag">
+                        <ComboBoxItem Tag="Cyan">Ciano</ComboBoxItem>
+                        <ComboBoxItem Tag="Magenta">Magenta</ComboBoxItem>
+                        <ComboBoxItem Tag="Green">Verde</ComboBoxItem>
+                        <ComboBoxItem Tag="Black">Preto</ComboBoxItem>
+                    </ComboBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="MeasuringTab" Header="Medição">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="4">
+                    <Label Content="_Encaixe inicial ao medir um desenho" Target="{Binding ElementName=MeasureSnap}"/>
+                    <ComboBox x:Name="MeasureSnap"/>
+                    <Label Content="_Alcance do encaixe na tela (1 a 48 px)" Target="{Binding ElementName=SnapRadius}"/>
+                    <TextBox x:Name="SnapRadius" HorizontalAlignment="Left" MinWidth="76" Padding="5,3"/>
+                    <Label Content="_Unidade para novas calibrações" Target="{Binding ElementName=CalibrationUnit}"/>
+                    <ComboBox x:Name="CalibrationUnit" HorizontalAlignment="Left" MinWidth="76"/>
+                    <Label Content="Casas _decimais para novas calibrações (0 a 6)" Target="{Binding ElementName=CalibrationPrecision}"/>
+                    <TextBox x:Name="CalibrationPrecision" HorizontalAlignment="Left" MinWidth="76" Padding="5,3"/>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="SearchTab" Header="Pesquisa">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="4">
+                    <CheckBox x:Name="SearchWhole" Content="Pesquisar palavras inteiras" Margin="0,3"/>
+                    <CheckBox x:Name="SearchCase" Content="Diferenciar maiúsculas e minúsculas" Margin="0,3"/>
+                    <Label Content="Máximo de _ocorrências na busca rápida (Ctrl+F)" Target="{Binding ElementName=SearchLimit}" Padding="0,8,0,3"/>
+                    <TextBox x:Name="SearchLimit" HorizontalAlignment="Left" MinWidth="76" Padding="5,3"/>
+                    <TextBlock Text="Na pesquisa avançada do documento, incluir" Margin="0,12,0,3"/>
+                    <CheckBox x:Name="SearchComments" Content="Comentários e respostas" Margin="0,3"/>
+                    <CheckBox x:Name="SearchBookmarks" Content="Marcadores" Margin="0,3"/>
+                    <CheckBox x:Name="SearchSubfolders" Content="Incluir subpastas ao pesquisar em uma pasta" Margin="0,12,0,12"/>
+                    <Separator Margin="0,4,0,10"/>
+                    <TextBlock Text="Catálogo e índice local" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <CheckBox x:Name="CatalogAutoUpdateCheck" Content="Atualizar o índice local automaticamente após edições" Margin="0,3"/>
+                    <CheckBox x:Name="CatalogIncludeNumbersCheck" Content="Incluir números no índice de busca" Margin="0,3"/>
+                    <CheckBox x:Name="CatalogIgnoreShortWordsCheck" Content="Ignorar palavras muito curtas ao indexar" Margin="0,3"/>
+                    <Label Content="_Máximo de palavras indexadas por página (500 a 100000)" Target="{Binding ElementName=CatalogMaxWordsBox}" Padding="0,8,0,3"/>
+                    <TextBox x:Name="CatalogMaxWordsBox" HorizontalAlignment="Left" MinWidth="90" Padding="5,3"/>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="SpellingTab" Header="Ortografia">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="4">
+                    <Label Content="_Idioma da revisão" Target="{Binding ElementName=SpellingChoice}" Padding="0,0,0,4"/>
+                    <ComboBox x:Name="SpellingChoice" DisplayMemberPath="Title" SelectedValuePath="Code"/>
+                    <Button x:Name="PersonalWords" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="8,4"
+                            Content="Editar dicionário _pessoal…" Click="EditPersonalDictionary"/>
+                    <CheckBox x:Name="UnderlineSpelling" Margin="0,12,0,6" Content="Sublinhar palavras durante a digitação"/>
+                    <TextBlock TextWrapping="Wrap" Text="Use F7 para revisar o texto, consultar sugestões ou adicionar uma palavra ao dicionário do idioma."/>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="CommentingTab" Header="Comentários">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=CommentAuthorBox}" Content="_Autor dos novos comentários" Padding="0,0,0,4"/>
+                    <TextBox x:Name="CommentAuthorBox" Padding="5,3" Margin="0,0,0,12"/>
+                    <CheckBox x:Name="KeepCommentToolCheck" Margin="0,0,0,10">
+                        <TextBlock Text="Manter a ferramenta de anotação selecionada após cada marcação" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="ShowConnectorLinesCheck">
+                        <TextBlock Text="Mostrar linhas conectoras entre marcações e janelas de comentário" TextWrapping="Wrap"/>
+                    </CheckBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="ReadingTab" Header="Leitura">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=ReadingSize}" Content="_Tamanho do texto na janela de leitura" Padding="0,0,0,4"/>
+                    <DockPanel Margin="0,0,0,12">
+                        <TextBlock DockPanel.Dock="Right" Width="30" TextAlignment="Right" Text="{Binding ElementName=ReadingSize,Path=Value}"/>
+                        <Slider x:Name="ReadingSize" Minimum="14" Maximum="56" IsSnapToTickEnabled="True" AutomationProperties.Name="Tamanho do texto de leitura"/>
+                    </DockPanel>
+                    <local:SpeechOptionsControl x:Name="SpeechOptions"/>
+                    <CheckBox x:Name="ContentOrder" Margin="0,8,0,4">
+                        <TextBlock Text="Ler linhas sem tags na sequência gravada no PDF" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <TextBlock Margin="20,0,0,0" TextWrapping="Wrap" Text="Desmarque para seguir a disposição das colunas. A janela de leitura e as exportações em texto e XML usam esta escolha."/>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="IdentityTab" Header="Identidade">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=IdentityNameBox}" Content="_Nome completo" Padding="0,0,0,3"/>
+                    <TextBox x:Name="IdentityNameBox" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=IdentityTitleBox}" Content="_Cargo ou título" Padding="0,0,0,3"/>
+                    <TextBox x:Name="IdentityTitleBox" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=IdentityOrgBox}" Content="_Organização" Padding="0,0,0,3"/>
+                    <TextBox x:Name="IdentityOrgBox" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=IdentityUnitBox}" Content="_Unidade organizacional" Padding="0,0,0,3"/>
+                    <TextBox x:Name="IdentityUnitBox" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=IdentityEmailBox}" Content="Endereço de _e-mail" Padding="0,0,0,3"/>
+                    <TextBox x:Name="IdentityEmailBox" Padding="5,3"/>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="SignaturesTab" Header="Assinaturas">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <CheckBox x:Name="SignatureVerifyOnOpenCheck" Margin="0,4,0,12">
+                        <TextBlock Text="Verificar assinaturas digitais automaticamente ao abrir um PDF" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <Label Target="{Binding ElementName=SignatureDigestChoice}" Content="_Algoritmo de hash padrão" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="SignatureDigestChoice" Margin="0,0,0,10"/>
+                    <Label Target="{Binding ElementName=SignatureFormatChoice}" Content="_Formato padrão da assinatura" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="SignatureFormatChoice" SelectedValuePath="Tag" Margin="0,0,0,10">
+                        <ComboBoxItem Tag="PAdES" Content="PAdES (CAdES destacado, recomendado)"/>
+                        <ComboBoxItem Tag="PKCS7" Content="PKCS#7 compatível"/>
+                    </ComboBox>
+                    <Label Target="{Binding ElementName=SignatureDefaultReasonBox}" Content="_Motivo padrão ao assinar" Padding="0,0,0,3"/>
+                    <TextBox x:Name="SignatureDefaultReasonBox" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=SignatureDefaultLocationBox}" Content="_Local padrão ao assinar" Padding="0,0,0,3"/>
+                    <TextBox x:Name="SignatureDefaultLocationBox" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=VerificationTimeChoice}" Content="Hora de _verificação das assinaturas" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="VerificationTimeChoice" SelectedValuePath="Tag" Margin="0,0,0,8">
+                        <ComboBoxItem Tag="CurrentTime">Hora atual do sistema</ComboBoxItem>
+                        <ComboBoxItem Tag="Timestamp">Hora do carimbo de tempo (se disponível)</ComboBoxItem>
+                        <ComboBoxItem Tag="SigningTime">Hora declarada da assinatura</ComboBoxItem>
+                    </ComboBox>
+                    <CheckBox x:Name="IncludeTimestampOnSignCheck" Margin="0,0,0,8">
+                        <TextBlock Text="Incluir carimbo de tempo RFC 3161 ao assinar (PAdES B-T)" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <Label Target="{Binding ElementName=SignatureTimestampUrlBox}" Content="Servidor de _carimbo de tempo (URL HTTP/HTTPS, opcional)" Padding="0,0,0,3"/>
+                    <TextBox x:Name="SignatureTimestampUrlBox" Padding="5,3" Margin="0,0,0,6"/>
+                    <Label Target="{Binding ElementName=TimestampServerNameBox}" Content="_Nome do servidor de carimbo de tempo (para salvar na lista)" Padding="0,0,0,3"/>
+                    <DockPanel Margin="0,0,0,6">
+                        <Button x:Name="AddTimestampServerButton" DockPanel.Dock="Right" Content="Adicionar servidor" Click="AddTimestampServerClick" Padding="8,3" Margin="6,0,0,0"/>
+                        <TextBox x:Name="TimestampServerNameBox" Padding="5,3" AutomationProperties.Name="Nome do servidor de carimbo de tempo"/>
+                    </DockPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0">
+                            <Button x:Name="SetDefaultTimestampServerButton" Content="Definir padrão" Click="SetDefaultTimestampServerClick" Padding="8,3" Margin="0,0,0,4"/>
+                            <Button x:Name="RemoveTimestampServerButton" Content="Remover" Click="RemoveTimestampServerClick" Padding="8,3"/>
+                        </StackPanel>
+                        <ListBox x:Name="TimestampServerList" MaxHeight="96" AutomationProperties.Name="Servidores de carimbo de tempo">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DisplayLabel}" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="FullScreenTab" Header="Tela cheia">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=FullScreenAdvanceBox}" Content="_Avançar automaticamente na apresentação a cada (segundos)" Padding="0,0,0,4"/>
+                    <TextBox x:Name="FullScreenAdvanceBox" HorizontalAlignment="Left" MinWidth="76" Padding="5,3"/>
+                    <TextBlock Text="Informe 0 para avançar apenas manualmente, ou entre 1 e 3600 segundos." TextWrapping="Wrap" Margin="0,4,0,12"/>
+                    <CheckBox x:Name="FullScreenLoopCheck" Margin="0,0,0,8">
+                        <TextBlock Text="Recomeçar após a última página na apresentação" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="FullScreenClickCheck" Margin="0,0,0,8">
+                        <TextBlock Text="Avançar para a próxima página ao clicar" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <CheckBox x:Name="FullScreenEscapeCheck">
+                        <TextBlock Text="Permitir que a tecla Esc saia do modo tela cheia" TextWrapping="Wrap"/>
+                    </CheckBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="ColorManagementTab" Header="Cores">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=WorkingRgbChoice}" Content="Espaço de trabalho _RGB" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="WorkingRgbChoice" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=WorkingCmykChoice}" Content="Espaço de trabalho _CMYK" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="WorkingCmykChoice" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=WorkingGrayChoice}" Content="Espaço de _tons de cinza" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="WorkingGrayChoice" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=RenderingIntentChoice}" Content="Intenção de _renderização na impressão/conversão" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="RenderingIntentChoice" SelectedValuePath="Tag" Margin="0,0,0,10">
+                        <ComboBoxItem Tag="RelativeColorimetric" Content="Colorimétrico relativo (recomendado)"/>
+                        <ComboBoxItem Tag="Perceptual" Content="Perceptual"/>
+                        <ComboBoxItem Tag="Saturation" Content="Saturação"/>
+                        <ComboBoxItem Tag="AbsoluteColorimetric" Content="Colorimétrico absoluto"/>
+                    </ComboBox>
+                    <CheckBox x:Name="BlackPointCompCheck">
+                        <TextBlock Text="Usar compensação do ponto preto ao converter cores" TextWrapping="Wrap"/>
+                    </CheckBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="LanguageTab" Header="Idioma">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=UiLanguageChoice}" Content="Idioma da _interface do aplicativo" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="UiLanguageChoice" SelectedValuePath="Tag" Margin="0,0,0,8">
+                        <ComboBoxItem Tag="pt-BR" Content="Português (Brasil)"/>
+                        <ComboBoxItem Tag="en-US" Content="English (United States)"/>
+                        <ComboBoxItem Tag="es-ES" Content="Español"/>
+                        <ComboBoxItem Tag="ar" Content="العربية (RTL)"/>
+                        <ComboBoxItem Tag="he" Content="עברית (RTL)"/>
+                    </ComboBox>
+                    <Label Target="{Binding ElementName=UiDirectionChoice}" Content="_Direção da interface" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="UiDirectionChoice" SelectedValuePath="Tag" Margin="0,0,0,8">
+                        <ComboBoxItem Tag="Auto" Content="Automática conforme idioma (RTL para árabe/hebraico)"/>
+                        <ComboBoxItem Tag="LTR" Content="Esquerda para a direita (LTR)"/>
+                        <ComboBoxItem Tag="RTL" Content="Direita para a esquerda (RTL)"/>
+                    </ComboBox>
+                    <Label Target="{Binding ElementName=DefaultDocLanguageChoice}" Content="Idioma _padrão de acessibilidade para novos documentos" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="DefaultDocLanguageChoice" SelectedValuePath="Tag" Margin="0,0,0,8">
+                        <ComboBoxItem Tag="pt-BR" Content="pt-BR (Português - Brasil)"/>
+                        <ComboBoxItem Tag="en-US" Content="en-US (Inglês - EUA)"/>
+                        <ComboBoxItem Tag="es-ES" Content="es-ES (Espanhol)"/>
+                        <ComboBoxItem Tag="fr-FR" Content="fr-FR (Francês)"/>
+                        <ComboBoxItem Tag="de-DE" Content="de-DE (Alemão)"/>
+                        <ComboBoxItem Tag="ar" Content="ar (Árabe)"/>
+                        <ComboBoxItem Tag="he" Content="he (Hebraico)"/>
+                    </ComboBox>
+                    <Label Target="{Binding ElementName=DefaultOcrLanguageChoice}" Content="Idioma padrão do _OCR local" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="DefaultOcrLanguageChoice" SelectedValuePath="Tag">
+                        <ComboBoxItem Tag="por" Content="Português (por)"/>
+                        <ComboBoxItem Tag="eng" Content="Inglês (eng)"/>
+                        <ComboBoxItem Tag="spa" Content="Espanhol (spa)"/>
+                        <ComboBoxItem Tag="por+eng" Content="Português + Inglês (por+eng)"/>
+                    </ComboBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="ConvertTab" Header="Conversão">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <Label Target="{Binding ElementName=ConvertImageFormatChoice}" Content="_Formato padrão ao exportar páginas como imagem" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="ConvertImageFormatChoice" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=ConvertImageDpiBox}" Content="_Resolução padrão de exportação de imagens (72 a 1200 dpi)" Padding="0,0,0,3"/>
+                    <TextBox x:Name="ConvertImageDpiBox" HorizontalAlignment="Left" MinWidth="76" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=ConvertJpegQualityBox}" Content="_Qualidade JPEG padrão (10 a 100)" Padding="0,0,0,3"/>
+                    <TextBox x:Name="ConvertJpegQualityBox" HorizontalAlignment="Left" MinWidth="76" Padding="5,3" Margin="0,0,0,8"/>
+                    <Label Target="{Binding ElementName=ConvertOfficeModeChoice}" Content="Modo padrão ao converter para _Word / PowerPoint" Padding="0,0,0,3"/>
+                    <ComboBox x:Name="ConvertOfficeModeChoice" SelectedValuePath="Tag" Margin="0,0,0,10">
+                        <ComboBoxItem Tag="Fidelity" Content="Alta fidelidade visual"/>
+                        <ComboBoxItem Tag="Editable" Content="Texto e parágrafos editáveis"/>
+                    </ComboBox>
+                    <CheckBox x:Name="ConvertPreserveBookmarksCheck">
+                        <TextBlock Text="Preservar marcadores e estrutura ao combinar ou converter documentos" TextWrapping="Wrap"/>
+                    </CheckBox>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="SchemaTab" Header="Esquema">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8">
+                    <TextBlock x:Name="AdminPolicyBanner" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <StackPanel x:Name="SchemaFieldsHost"/>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

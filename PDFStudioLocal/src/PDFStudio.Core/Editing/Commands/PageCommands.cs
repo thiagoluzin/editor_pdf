@@ -139,15 +139,7 @@ public sealed class MovePageCommand : PageCommandBase
             ? $"Mover pagina para {_targetVisibleIndex + 1}"
             : $"Mover {_orderedIds.Count} paginas para {_targetVisibleIndex + 1}";
 
-    public override void Execute()
-    {
-        // Insere na ordem inversa para que o conjunto chegue na ordem relativa
-        // original: cada insercao empurra as anteriores para baixo.
-        for (var i = _orderedIds.Count - 1; i >= 0; i--)
-        {
-            Sequence.ApplyMove(_orderedIds[i], _targetVisibleIndex + i);
-        }
-    }
+    public override void Execute() => Sequence.ApplyMove(_orderedIds, _targetVisibleIndex);
 
     public override CommandRecord Serialize() =>
         Record(string.Join(',', _orderedIds), new Payload(_orderedIds, _targetVisibleIndex));
@@ -163,24 +155,38 @@ public sealed class MovePageCommand : PageCommandBase
 /// </remarks>
 public sealed class DuplicatePageCommand : PageCommandBase
 {
-    private readonly int _sourceId;
-    private int _newId;
+    private readonly int[] _sources;
+    private int[] _copies = [];
+    private IReadOnlyList<PageEntry>? _after;
 
-    public DuplicatePageCommand(PageSequence sequence, int sourceId)
+    public DuplicatePageCommand(PageSequence sequence, int sourceId) : this(sequence, [sourceId]) { }
+
+    public DuplicatePageCommand(PageSequence sequence, IReadOnlyList<int> sourceIds)
         : base(sequence)
     {
-        _sourceId = sourceId;
+        var selected = sourceIds.ToHashSet();
+        _sources = sequence.Visible.Where(page => selected.Contains(page.Id)).Select(page => page.Id).ToArray();
+        if (_sources.Length == 0 || _sources.Length != sourceIds.Count)
+            throw new ArgumentException("Seleção de páginas inválida.", nameof(sourceIds));
     }
 
     /// <summary>Id da copia. So tem significado depois de <see cref="Execute"/>.</summary>
-    public int NewId => _newId;
+    public int NewId => _copies.FirstOrDefault();
 
-    public override string Description => "Duplicar pagina";
+    public override string Description => _sources.Length == 1 ? "Duplicar pagina" : $"Duplicar {_sources.Length} páginas";
 
-    public override void Execute() => _newId = Sequence.ApplyDuplicate(_sourceId);
+    public override void Execute()
+    {
+        if (_after is not null) { Sequence.Restore(_after); return; }
+        var position = Sequence.Visible.ToList().FindIndex(page => page.Id == _sources[^1]) + 1;
+        _copies = _sources.Select(Sequence.ApplyDuplicate).ToArray();
+        if (_copies.Length > 1) Sequence.ApplyMove(_copies, position);
+        _after = Sequence.Snapshot();
+    }
 
     public override CommandRecord Serialize() =>
-        Record(_sourceId.ToString(CultureInfo.InvariantCulture), new Payload(_sourceId, _newId));
+        _sources.Length == 1 ? Record(_sources[0].ToString(CultureInfo.InvariantCulture), new Payload(_sources[0], NewId))
+            : Record(string.Join(',', _sources), new { SourceIds = _sources, NewIds = _copies });
 
     private sealed record Payload(int SourceId, int NewId);
 }
@@ -190,6 +196,7 @@ public sealed class InsertBlankPageCommand : PageCommandBase
 {
     private readonly int _afterId;
     private int _newId;
+    private IReadOnlyList<PageEntry>? _after;
 
     public InsertBlankPageCommand(PageSequence sequence, int afterId)
         : base(sequence)
@@ -202,7 +209,12 @@ public sealed class InsertBlankPageCommand : PageCommandBase
 
     public override string Description => "Inserir pagina em branco";
 
-    public override void Execute() => _newId = Sequence.ApplyInsertBlank(_afterId);
+    public override void Execute()
+    {
+        if (_after is not null) { Sequence.Restore(_after); return; }
+        _newId = Sequence.ApplyInsertBlank(_afterId);
+        _after = Sequence.Snapshot();
+    }
 
     public override CommandRecord Serialize() =>
         Record(_afterId.ToString(CultureInfo.InvariantCulture), new Payload(_afterId, _newId));

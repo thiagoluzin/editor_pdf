@@ -1,3 +1,4 @@
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -20,6 +21,171 @@ namespace PDFStudio.Tests.App;
 
 public sealed class Fase0UiTests
 {
+    [Fact]
+    public Task SplittingPagesInANarrowWindowKeepsFileNamesAndBothListsReachable() => SessionTests.Sta(async () =>
+    {
+        using var scope = new TempScope();
+        var qpdf = new QpdfTool();
+        var vm = new SplitViewModel(new SplitPipeline(qpdf), qpdf, new StubSplitDialog(scope.OutputDir));
+        var window = new SplitWindow(vm) { Width = 345, Height = 400, Left = -16000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.Inicializar(scope.Sample3Pages);
+            window.Show();
+            vm.OutputDirectory = scope.OutputDir;
+            vm.IsFixedSizeMode = true;
+            vm.PagesPerFileText = "1";
+            vm.NamePattern = "folha-{n}.pdf";
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var panel = (SplitPanel)window.Content;
+            var settings = (ScrollViewer)panel.FindName("Settings");
+            var split = (Button)panel.FindName("Split");
+            var results = (GroupBox)panel.FindName("Results");
+            var preview = (GroupBox)panel.FindName("PartsPreview");
+            var pattern = (TextBox)panel.FindName("Pattern");
+            Assert.True(settings.ScrollableHeight > 0);
+            Assert.True(pattern.ActualWidth > 100);
+            Assert.Equal(1, Grid.GetRow(results));
+            Assert.Equal(3, Grid.GetColumnSpan(preview));
+            Assert.True(preview.ActualHeight > 50 && results.ActualHeight > 50);
+            var corner = new System.Windows.Point(split.ActualWidth, split.ActualHeight);
+            var position = split.TranslatePoint(corner, panel);
+            Assert.InRange(position.X, split.ActualWidth, panel.ActualWidth);
+            Assert.InRange(position.Y, split.ActualHeight, panel.ActualHeight);
+            settings.ScrollToEnd();
+            window.UpdateLayout();
+            Assert.True(settings.VerticalOffset > 0);
+            Assert.Equal(position, split.TranslatePoint(corner, panel));
+            await vm.SplitCommand.ExecuteAsync(null);
+            var files = Directory.GetFiles(scope.OutputDir, "folha-*.pdf");
+            Assert.Equal(3, files.Length);
+            Assert.All(files, file => Assert.Equal(1, qpdf.PageCount(file)));
+            window.Width = 810;
+            window.Height = 660;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Equal(0, Grid.GetRow(results));
+            Assert.Equal(2, Grid.GetColumn(results));
+            Assert.Equal(1, Grid.GetColumnSpan(preview));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public async Task BookmarkSplitUsesTitlesAndPrintedPageRangesAndKeepsExistingFiles()
+    {
+        using var scope = new TempScope();
+        static byte[] B(string value) => System.Text.Encoding.ASCII.GetBytes(value);
+        var source = Path.Combine(scope.Folder, "livro.pdf");
+        byte[] pdf = PDFStudio.Tests.Unit.Support.SyntheticPdf.Write([
+            (1,B("<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>")),
+            (2,B("<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] /MediaBox [0 0 100 100] /Resources <<>> >>")),
+            (3,B("<< /Type /Page /Parent 2 0 R >>")), (4,B("<< /Type /Page /Parent 2 0 R >>")),
+            (5,B("<< /Type /Page /Parent 2 0 R >>")), (6,B("<< /Type /Outlines /First 7 0 R /Last 8 0 R /Count 2 >>")),
+            (7,B("<< /Title (Ata {n}) /Parent 6 0 R /Next 8 0 R /Dest [3 0 R /Fit] >>")),
+            (8,B("<< /Title (Anexo) /Parent 6 0 R /Prev 7 0 R /Dest [5 0 R /Fit] >>"))
+        ]);
+        await File.WriteAllBytesAsync(source, pdf);
+        var qpdf = new QpdfTool();
+        using var vm = new SplitViewModel(new SplitPipeline(qpdf), qpdf, new StubSplitDialog(scope.OutputDir));
+        vm.Initialize(source, source);
+        vm.OutputDirectory = scope.OutputDir;
+        vm.IsBookmarkMode = true;
+        vm.NamePattern = "{n}_{titulo}_{inicio}-{fim}.pdf";
+        string[] names = ["01_Ata {n}_1-2.pdf", "02_Anexo_3-3.pdf"];
+        Assert.Equal(names, vm.PreviewParts.Select(part => part.FileName));
+        var existing = Path.Combine(scope.OutputDir, names[1]);
+        await File.WriteAllTextAsync(existing, "reservado");
+        await vm.SplitCommand.ExecuteAsync(null);
+        Assert.Equal("reservado", await File.ReadAllTextAsync(existing));
+        Assert.False(File.Exists(Path.Combine(scope.OutputDir, names[0])));
+        File.Delete(existing);
+        vm.NamePattern = "{n}_{titulo}_{inicio}-{fim}.pdf";
+        await vm.SplitCommand.ExecuteAsync(null);
+        Assert.Equal(new[] { 2, 1 }, names.Select(name => qpdf.PageCount(Path.Combine(scope.OutputDir, name))));
+        Assert.Equal(pdf, await File.ReadAllBytesAsync(source));
+    }
+
+    [Fact]
+    public async Task SplittingSeveralPdfsWithTheSameNameKeepsBothSourcesAndPublishesTheWholeBatch()
+    {
+        using var scope = new TempScope();
+        string left = Directory.CreateDirectory(Path.Combine(scope.Folder, "esq")).FullName;
+        string right = Directory.CreateDirectory(Path.Combine(scope.Folder, "dir")).FullName;
+        string a = Path.Combine(left, "Contrato.pdf"), b = Path.Combine(right, "Contrato.pdf");
+        File.Copy(scope.Sample1Page, a);
+        File.Copy(scope.Sample3Pages, b);
+        var dialog = new StubSplitDialog(scope.OutputDir, [a, b]);
+        var qpdf = new QpdfTool();
+        using var vm = new SplitViewModel(new SplitPipeline(qpdf), qpdf, dialog);
+        vm.Initialize(a);
+        vm.IsFixedSizeMode = true;
+        vm.PagesPerFileText = "2";
+        vm.NamePattern = "parte_{n}.pdf";
+        var old = Directory.CreateDirectory(Path.Combine(scope.OutputDir, "PDFs divididos"));
+        await File.WriteAllTextAsync(Path.Combine(old.FullName, "manter.txt"), "anterior");
+        await vm.SplitSeveralCommand.ExecuteAsync(null);
+        Assert.True(vm.ReportItems.Count > 0, vm.StatusText);
+        Assert.Equal(new[] { 1, 2, 1 }, vm.ReportItems.Select(p => qpdf.PageCount(p.FullPath)));
+        Assert.Contains(Path.Combine("PDFs divididos (2)", "Contrato (2)"), vm.ReportItems[1].FullPath);
+        Assert.Equal("anterior", File.ReadAllText(Path.Combine(old.FullName, "manter.txt")));
+        vm.IsRangeMode = true;
+        vm.RangeSpec = "2";
+        await vm.SplitSeveralCommand.ExecuteAsync(null);
+        Assert.Contains("Falha", vm.StatusText);
+        Assert.Empty(vm.ReportItems);
+        Assert.Equal(2, Directory.GetDirectories(scope.OutputDir).Length);
+    }
+
+    [Fact]
+    public void DividingAPdfReadsAndWritesLongWindowsPaths()
+    {
+        using var scope = new TempScope();
+        var folder = scope.Folder;
+        while (folder.Length < 260)
+            folder = Path.Combine(folder, "documentos-arquivados");
+        Directory.CreateDirectory(folder);
+        var source = Path.Combine(folder, "contrato.pdf");
+        var output = Path.Combine(folder, "folhas.pdf");
+        File.Copy(scope.Sample3Pages, source);
+        var qpdf = new QpdfTool();
+        var result = qpdf.ExtractPages(source, output, [1, 3]);
+        Assert.True(result.Success, result.StandardError);
+        Assert.Equal(2, qpdf.PageCount(output));
+        Assert.Equal(3, qpdf.PageCount(source));
+    }
+
+    [Fact]
+    public async Task SplittingByMegabytesPreviewsTheGroupsAndWritesOnlyPartsUnderTheLimit()
+    {
+        using var scope = new TempScope();
+        var qpdf = new QpdfTool();
+        var measurements = SplitPipeline.MeasurePageFiles(qpdf, scope.Sample3Pages, 3, default);
+        long limit = measurements.Sum() - 1;
+        using var vm = new SplitViewModel(new SplitPipeline(qpdf), qpdf, new StubSplitDialog(scope.OutputDir));
+        vm.Initialize(scope.Sample3Pages, scope.Sample3Pages);
+        vm.OutputDirectory = scope.OutputDir;
+        vm.NamePattern = "contrato_{n}.pdf";
+        vm.Megabytes = (limit / 1000000m).ToString(System.Globalization.CultureInfo.GetCultureInfo("pt-BR"));
+        vm.IsFileSizeMode = true;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (vm.CurrentPlan is null) await Task.Delay(20, timeout.Token);
+        Assert.Equal(new[] { 2, 1 }, vm.PreviewParts.Select(p => p.PageCount));
+        await vm.SplitCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.ReportItems.Count);
+        var text = new List<string>();
+        foreach (var part in vm.ReportItems)
+        {
+            Assert.InRange(new FileInfo(part.FullPath).Length, 1, limit);
+            using var pdf = PdfDocument.Open(part.FullPath);
+            text.AddRange(pdf.GetPages().Select(p => p.Text));
+        }
+        using var original = PdfDocument.Open(scope.Sample3Pages);
+        Assert.Equal(original.GetPages().Select(p => p.Text), text);
+        vm.Megabytes = "0,000001";
+        Assert.False(vm.SplitCommand.CanExecute(null));
+        Assert.Contains(vm.ValidationMessages, message => message.Contains("página 1"));
+    }
+
     [Fact]
     public async Task SplitViewModel_PlansAndSplitsThreePagePdf()
     {
@@ -48,6 +214,26 @@ public sealed class Fase0UiTests
         Assert.All(vm.ReportItems, part => Assert.True(part.Success, part.FailureReason));
         Assert.Equal(2, qpdf.PageCount(vm.ReportItems[0].FullPath));
         Assert.Equal(1, qpdf.PageCount(vm.ReportItems[1].FullPath));
+    }
+
+    [Fact]
+    public async Task ProtectCurrentRevisionUsesVisibleNameAndEncryptsTheSnapshot()
+    {
+        using var scope = new TempScope();
+        var unprotect = new PdfUnprotector();
+        var vm = new ProtectPdfViewModel(new PdfProtector(), unprotect, new StubAppDialogs(scope.Folder));
+        vm.Initialize(scope.Sample1Page, currentRevisionPath: scope.Sample3Pages);
+        Assert.Equal(scope.Sample1Page, vm.SourcePath);
+        Assert.Equal(Path.GetFileNameWithoutExtension(scope.Sample1Page) + "_protegido.pdf", Path.GetFileName(vm.DestinationPath));
+        var protectedFile = Path.Combine(scope.Folder, "tres-protegidas.pdf");
+        vm.DestinationPath = scope.Sample1Page;
+        Assert.False((await vm.ProtectAsync("abrir", "permissoes")).Sucesso);
+        vm.DestinationPath = protectedFile;
+        Assert.True((await vm.ProtectAsync("abrir", "permissoes")).Sucesso);
+        var output = Path.Combine(scope.Folder, "aberto.pdf");
+        Assert.True(unprotect.RemoverSenha(protectedFile, output, "abrir").Sucesso);
+        Assert.Equal(3, new QpdfTool().PageCount(output));
+        Assert.Equal(1, new QpdfTool().PageCount(scope.Sample1Page));
     }
 
     [Fact]
@@ -125,7 +311,7 @@ public sealed class Fase0UiTests
         using var scope = new TempScope();
         var dialogs = new StubAppDialogs(scope.Folder);
         var export = new RecordingOfficeExport();
-        using var vm = new MainViewModel(
+        await using var vm = new MainViewModel(
             new PdfiumDocumentService(),
             dialogs,
             dialogs,
@@ -326,13 +512,14 @@ public sealed class Fase0UiTests
         }
     }
 
-    private sealed class StubSplitDialog(string outputDir) : ISplitFileDialog
+    private sealed class StubSplitDialog(string outputDir, IReadOnlyList<string>? files = null) : ISplitFileDialog
     {
         public string? OpenSourcePdf() => null;
+        public IReadOnlyList<string>? SelectPdfs() => files;
         public string? SelectOutputFolder() => outputDir;
     }
 
-    private sealed class StubAppDialogs(string folder) : IFileDialogService, IImageFileDialogs, IPasswordPrompt, IUserDialogs
+    private sealed class StubAppDialogs(string folder) : IFileDialogService, IImageFileDialogs, IProtectedDocumentEditor, IUserDialogs
     {
         public string? OpenPdf() => null;
         public string? SavePdfAs(string? initialPath) => Path.Combine(folder, "destino.pdf");
@@ -340,7 +527,7 @@ public sealed class Fase0UiTests
             Path.Combine(folder, $"export_{Guid.NewGuid():N}.{format}");
         public string? OpenImage() => null;
         public string? SaveImageAs(string suggestedFileName) => null;
-        public string? PedirSenha(string arquivo, string? motivo) => null;
+        public bool OpenProtectedDocument(string path) => false;
         public System.Windows.MessageBoxResult Show(
             string text,
             string caption,

@@ -184,7 +184,7 @@ public sealed class ScannedEditStore
                 sessao.Aplicar();
             }
 
-            patches.Add(sessao.MontarPatch(allowShared)!);
+            patches.Add(sessao.MontarPatch(allowShared)! with { DisplayToPage = estado.Camada.DisplayToPage });
         }
 
         return patches;
@@ -192,6 +192,14 @@ public sealed class ScannedEditStore
 
     /// <summary>Descarta tudo (documento fechado/reaberto — salvar cristaliza).</summary>
     public void LimparTudo() => _porPagina.Clear();
+
+    public IReadOnlyList<ScannedPageEditState> Snapshot() => [.. _porPagina.Values];
+
+    public void Restore(IReadOnlyList<ScannedPageEditState> states)
+    {
+        _porPagina.Clear();
+        foreach (var state in states) _porPagina.Add(state.Ocr.PageIndex, state);
+    }
 
     /// <summary>Descarta o estado de uma página (o re-OCR substitui pelo
     /// Registrar; este método existe para os ganchos de invalidação).</summary>

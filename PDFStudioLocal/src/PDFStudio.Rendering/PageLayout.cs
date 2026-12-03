@@ -39,8 +39,10 @@ public sealed class PageLayout
     private readonly double[] _tops;
     private readonly double[] _heights;
     private readonly double[] _widths;
+    private readonly bool _facing, _cover;
 
-    public PageLayout(IReadOnlyList<PdfSize> pageSizes, double zoom, double pageMargin = DefaultPageMargin)
+    public PageLayout(IReadOnlyList<PdfSize> pageSizes, double zoom, double pageMargin = DefaultPageMargin,
+        bool facing = false, bool cover = false)
     {
         ArgumentNullException.ThrowIfNull(pageSizes);
         if (double.IsNaN(zoom) || zoom <= 0)
@@ -51,6 +53,8 @@ public sealed class PageLayout
         PageSizes = pageSizes;
         Zoom = zoom;
         PageMargin = pageMargin;
+        _facing = facing;
+        _cover = cover;
 
         var count = pageSizes.Count;
         _tops = new double[count];
@@ -73,7 +77,13 @@ public sealed class PageLayout
                 maxWidth = width;
             }
 
-            y += height + pageMargin;
+            if (i == SpreadEnd(i))
+            {
+                int first = SpreadStart(i);
+                double leftWidth = i != first || _facing && _cover ? _widths[first] : 0;
+                MaxSpreadWidth = Math.Max(MaxSpreadWidth, width + leftWidth);
+                y += Math.Max(height, _heights[SpreadStart(i)]) + pageMargin;
+            }
         }
 
         // A margem e somada entre paginas; depois da ultima ela nao existe.
@@ -90,11 +100,18 @@ public sealed class PageLayout
 
     public int PageCount => _tops.Length;
 
+    public int SpreadStart(int index) => !_facing || _cover && index == 0 ? index :
+        index - ((index - (_cover ? 1 : 0)) % 2);
+    public int SpreadEnd(int index) => !_facing || _cover && index == 0 ? index :
+        Math.Min(PageCount - 1, SpreadStart(index) + 1);
+
     /// <summary>Altura total do conteudo rolavel, em DIPs.</summary>
     public double TotalHeight { get; }
 
     /// <summary>Largura da pagina mais larga, em DIPs.</summary>
     public double MaxPageWidth { get; }
+
+    public double MaxSpreadWidth { get; private set; }
 
     public double GetPageTop(int pageIndex) => _tops[pageIndex];
 
@@ -138,7 +155,7 @@ public sealed class PageLayout
             }
         }
 
-        return lo;
+        return SpreadStart(lo);
     }
 
     /// <summary>
@@ -161,9 +178,9 @@ public sealed class PageLayout
 
         var margin = Math.Max(0, marginPages);
         var start = Math.Max(0, first - margin);
-        var end = Math.Min(_tops.Length - 1, last + margin);
+        var end = Math.Min(_tops.Length - 1, SpreadEnd(last) + margin);
 
-        return new PageRange(start, end);
+        return new PageRange(SpreadStart(start), SpreadEnd(end));
     }
 
     /// <summary>
@@ -182,13 +199,15 @@ public sealed class PageLayout
 
         // Se o centro cai na margem entre duas paginas, fica com a que ocupa
         // mais da janela — evita "pular" ao rolar devagar.
-        if (index + 1 < _tops.Length && center > _tops[index] + _heights[index])
+        var next = SpreadEnd(index) + 1;
+        var rowBottom = _tops[index] + Math.Max(_heights[index], _heights[next - 1]);
+        if (next < _tops.Length && center > rowBottom)
         {
-            var distanceToNext = _tops[index + 1] - center;
-            var distanceToCurrent = center - (_tops[index] + _heights[index]);
+            var distanceToNext = _tops[next] - center;
+            var distanceToCurrent = center - rowBottom;
             if (distanceToNext < distanceToCurrent)
             {
-                return index + 1;
+                return next;
             }
         }
 

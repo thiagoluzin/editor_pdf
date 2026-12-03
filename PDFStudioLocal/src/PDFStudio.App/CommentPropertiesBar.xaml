@@ -1,0 +1,17 @@
+<UserControl x:Class="PDFStudio.App.CommentPropertiesBar" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI" Background="{DynamicResource ShellSurfaceBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="145">
+        <StackPanel Margin="6,3">
+            <WrapPanel VerticalAlignment="Center">
+                <ComboBox Name="PropertyBox" Margin="2" VerticalAlignment="Center" MinWidth="95"
+                          AutomationProperties.Name="Propriedade do comentário" SelectionChanged="ChooseProperty"/>
+                <viewing:TextColorPalette Name="Swatches" SwatchSelected="ApplySwatch" Margin="2" VerticalAlignment="Center"/>
+                <TextBox Name="ValueBox" Width="83" Margin="2" Padding="3" VerticalAlignment="Center" KeyDown="ValueKey"
+                         AutomationProperties.Name="Valor da propriedade"/>
+                <Button Name="ApplyButton" Content="Aplicar" Margin="2" Padding="8,2" VerticalAlignment="Center" Click="ApplyValue"/>
+            </WrapPanel>
+            <TextBlock Name="ErrorText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

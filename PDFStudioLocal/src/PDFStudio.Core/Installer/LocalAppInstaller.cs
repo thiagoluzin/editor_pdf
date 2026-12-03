@@ -66,6 +66,7 @@ public static class LocalAppInstaller
         ".vs",
         "tmp",
         "temp",
+        "PdfCraftData",
     ];
 
     public static string GetDefaultInstallDirectory()
@@ -124,7 +125,7 @@ public static class LocalAppInstaller
 
             var sourceFile = sourceFiles[i];
             var relativePath = Path.GetRelativePath(sourceRoot, sourceFile);
-            var destFile = Path.Combine(targetRoot, relativePath);
+            var destFile = GetPackagePath(targetRoot, relativePath);
             var destDir = Path.GetDirectoryName(destFile);
             if (!string.IsNullOrEmpty(destDir))
             {
@@ -214,7 +215,7 @@ public static class LocalAppInstaller
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var rel = manifest.Files[i].RelativePath.Replace('/', Path.DirectorySeparatorChar);
-                    var candidate = Path.Combine(targetRoot, rel);
+                    var candidate = GetPackagePath(targetRoot, rel);
                     TryDeleteFile(candidate);
 
                     var pct = (int)Math.Round(((i + 1) * 85.0) / manifest.Files.Count);
@@ -313,10 +314,24 @@ public static class LocalAppInstaller
         }
     }
 
+    private static string GetPackagePath(string root, string relativePath)
+    {
+        var path = Path.GetFullPath(Path.Combine(root, relativePath));
+        var prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+        if (Path.IsPathRooted(relativePath) || !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("O manifesto contém um caminho fora da pasta de instalação.");
+        for (string? current = path; current?.Length >= prefix.Length; current = Path.GetDirectoryName(current))
+        {
+            if ((File.Exists(current) || Directory.Exists(current)) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("O caminho de instalação contém um link: " + current);
+        }
+        return path;
+    }
+
     private static List<string> EnumerateInstallableFiles(string sourceRoot)
     {
         var result = new List<string>();
-        foreach (var file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(sourceRoot, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
         {
             var rel = Path.GetRelativePath(sourceRoot, file);
             var segments = rel.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
@@ -455,7 +470,7 @@ public static class LocalAppInstaller
 
     private static void RemoveEmptySubdirectories(string root)
     {
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
                      .OrderByDescending(d => d.Length))
         {
             try
@@ -508,13 +523,29 @@ function New-ShortcutFile {
 
 function Invoke-LocalInstall {
     param([string]$DestDir, [bool]$Desk, [bool]$Menu, [scriptblock]$OnProgress)
+    if (-not (Test-Path $PayloadDir)) { throw "Payload 'app' nao encontrado em $BundleRoot" }
+    $root = [IO.Path]::GetFullPath($DestDir).TrimEnd('\','/')
+    if ($root.Length -le [IO.Path]::GetPathRoot($root).TrimEnd('\','/').Length) { throw 'Escolha uma pasta para o programa.' }
+    $files = @(Get-ChildItem -LiteralPath $PayloadDir -File -Recurse)
     if ($Uninstall) {
-        if (Test-Path $DestDir) { Remove-Item -Recurse -Force $DestDir }
+        foreach ($source in $files) {
+            $rel = $source.FullName.Substring($PayloadDir.Length).TrimStart('\','/')
+            $item = [IO.Path]::GetFullPath((Join-Path $root $rel))
+            if (!$item.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Caminho inválido no pacote.' }
+            for ($part = $item; $part.Length -gt $root.Length; $part = [IO.Path]::GetDirectoryName($part)) {
+                if ((Test-Path -LiteralPath $part) -and ((Get-Item -LiteralPath $part -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'O destino contém um link.' }
+            }
+            if ([IO.File]::Exists($item)) { [IO.File]::Delete($item) }
+            for ($folder = [IO.Path]::GetDirectoryName($item); $folder.Length -gt $root.Length; $folder = [IO.Path]::GetDirectoryName($folder)) {
+                if (![IO.Directory]::Exists($folder) -or [IO.Directory]::GetFileSystemEntries($folder).Length) { break }
+                [IO.Directory]::Delete($folder)
+            }
+        }
+        [IO.File]::Delete((Join-Path $root 'appicon.ico'))
+        if ([IO.Directory]::Exists($root) -and ![IO.Directory]::GetFileSystemEntries($root).Length) { [IO.Directory]::Delete($root) }
         return
     }
-    if (-not (Test-Path $PayloadDir)) { throw "Payload 'app' nao encontrado em $BundleRoot" }
     New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-    $files = Get-ChildItem -Path $PayloadDir -File -Recurse
     $total = [Math]::Max(1, $files.Count)
     $idx = 0
     foreach ($f in $files) {

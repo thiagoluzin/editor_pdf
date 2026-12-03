@@ -52,7 +52,8 @@ public sealed record EmbeddedSimpleFont(
     int BBoxYMax,
     byte[] FontFile,
     int GlyphCount,
-    int CoveredCodes)
+    int CoveredCodes,
+    int FontWeight = 400)
 {
     /// <summary>
     /// Dicionario da fonte (<c>/Font</c>), com o descritor como referencia
@@ -91,6 +92,7 @@ public sealed record EmbeddedSimpleFont(
         var sb = new StringBuilder();
         sb.Append("<< /Type /FontDescriptor /FontName /").Append(BaseFontName);
         sb.Append(" /Flags ").Append(Flags);
+        sb.Append(" /FontWeight ").Append(FontWeight);
         sb.Append(" /FontBBox [").Append(BBoxXMin).Append(' ').Append(BBoxYMin).Append(' ')
             .Append(BBoxXMax).Append(' ').Append(BBoxYMax).Append(']');
         sb.Append(" /ItalicAngle ").Append(Num(ItalicAngle));
@@ -167,6 +169,9 @@ public static class SimpleFontEmbedder
         return Build(family, subsetBytes);
     }
 
+    internal static int PdfWidth(TrueTypeFontProgram program, int glyph) =>
+        glyph == 0 ? 0 : (int)Math.Round(program.GetAdvanceWidth(glyph) * (1000.0 / program.UnitsPerEm));
+
     public static EmbeddedSimpleFont? Build(string family, byte[]? fontFileBytes)
     {
         var program = TrueTypeFontProgram.Load(fontFileBytes);
@@ -193,7 +198,7 @@ public static class SimpleFontEmbedder
                 if (glyph != 0)
                 {
                     var advance = program.GetAdvanceWidth(glyph);
-                    width = (int)Math.Round(advance * scale);
+                    width = PdfWidth(program, glyph);
                     covered++;
 
                     if (firstAdvance < 0)
@@ -229,12 +234,12 @@ public static class SimpleFontEmbedder
         }
 
         return new EmbeddedSimpleFont(
-            BaseFontName: SanitizeName(family),
+            BaseFontName: program.PostScriptName ?? SanitizeName(family),
             FirstChar: WinAnsiEncoding.FirstChar,
             LastChar: WinAnsiEncoding.LastChar,
             Widths: widths,
             Flags: flags,
-            ItalicAngle: program.IsItalic ? -12 : 0,
+            ItalicAngle: program.ItalicAngle,
             Ascent: (int)Math.Round(program.Ascender * scale),
             Descent: (int)Math.Round(program.Descender * scale),
             CapHeight: (int)Math.Round(program.CapHeight * scale),
@@ -245,7 +250,8 @@ public static class SimpleFontEmbedder
             BBoxYMax: (int)Math.Round(program.YMax * scale),
             FontFile: fontFileBytes,
             GlyphCount: program.GlyphCount,
-            CoveredCodes: covered);
+            CoveredCodes: covered,
+            FontWeight: Math.Clamp((int)Math.Round(program.WeightClass / 100.0) * 100, 100, 900));
     }
 
     /// <summary>

@@ -33,8 +33,8 @@ namespace PDFStudio.Core.Editing;
 /// <c>NextSequence</c>); a imagem segue o mesmo caminho, e nao um paralelo.
 /// </para>
 /// <para>
-/// <b>O comando valida no construtor.</b> Arquivo ausente, JPEG CMYK, JPEG com
-/// EXIF orientado, PNG com alfa, caixa sem area: <see cref="InsertImageCommand"/>
+/// <b>O comando valida no construtor.</b> Para um arquivo ausente, JPEG CMYK
+/// ou caixa sem área, <see cref="InsertImageCommand"/>
 /// lanca com o motivo legivel e o bloco <b>nao chega a existir</b>. Quem chama
 /// mostra a mensagem — a mesma divisao da S11d.
 /// </para>

@@ -339,23 +339,27 @@ public sealed class ReplaceImageCommandTests : IDisposable
     }
 
     [Fact]
-    public void Imagem_com_alfa_e_recusada()
+    public void Substituir_por_uma_imagem_transparente_remove_a_tinta_anterior()
     {
-        var (page, image, _) = SourcePage();
+        var (page, image, pdf) = SourcePage();
         var path = Path.Combine(_dir, "transparente.png");
 
         var info = new SKImageInfo(8, 4, SKColorType.Bgra8888, SKAlphaType.Unpremul);
         using (var bitmap = new SKBitmap(info))
         {
+            bitmap.Erase(SKColors.Transparent);
             using var skImage = SKImage.FromBitmap(bitmap);
             using var data = skImage.Encode(SKEncodedImageFormat.Png, 100);
             File.WriteAllBytes(path, data.ToArray());
         }
 
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => new ReplaceImageCommand(image, new ImageReplacement(path)));
-
-        Assert.Contains("alfa", ex.Message, StringComparison.Ordinal);
+        new ReplaceImageCommand(image, new ImageReplacement(path)).Execute();
+        var plans = EditPlanBuilder.CollectDirtyPlans([page], new TextEngine());
+        new IncrementalPatchWriter().Apply(pdf, pdf, plans);
+        using var document = new PDFStudio.Rendering.PdfiumDocumentService().Open(pdf);
+        using var rendered = document.RenderPage(0, 1);
+        var box = image.BoundingBox;
+        Assert.Equal(SKColors.White, rendered.GetPixel((int)(box.Left + box.Width / 2), rendered.Height - (int)(box.Bottom + box.Height / 2)));
     }
 
     // ======================================== E. aviso ----

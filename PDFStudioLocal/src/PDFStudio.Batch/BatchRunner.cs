@@ -48,7 +48,9 @@ public static class BatchRunner
         var opcoes = options ?? new BatchOptions();
         var total = items.Count;
         var concluidos = 0;
+        var processados = 0;
         var falhas = new List<(string, string)>();
+        var publicados = new List<string>();
 
         // A lista e escrita por varias threads ao mesmo tempo: um item que
         // falha nao pode corromper a contagem nem a lista do vizinho. Sem o
@@ -92,8 +94,11 @@ public static class BatchRunner
                             return;
                         }
 
-                        File.Move(temporario, item.OutputPath, overwrite: true);
+                        token.ThrowIfCancellationRequested();
+                        File.Move(temporario, item.OutputPath, overwrite: false);
                         temporario = string.Empty;
+                        Interlocked.Increment(ref concluidos);
+                        lock (trava) publicados.Add(item.OutputPath);
                     }
                     catch (OperationCanceledException)
                     {
@@ -117,7 +122,7 @@ public static class BatchRunner
                             Apagar(temporario);
                         }
 
-                        var feitos = Interlocked.Increment(ref concluidos);
+                        var feitos = Interlocked.Increment(ref processados);
                         progress?.Report(new BatchProgress(feitos, total, item.SourcePath));
                     }
                 }).ConfigureAwait(false);
@@ -130,7 +135,7 @@ public static class BatchRunner
         // `falhas` e `concluidos` sao escritos de varias threads; o
         // Parallel.ForEachAsync so retorna quando todos terminaram, entao a
         // leitura aqui acontece depois da ultima escrita.
-        return new BatchReport(concluidos - falhas.Count, falhas, cancelado);
+        return new BatchReport(concluidos, falhas, cancelado) { Publicados = publicados.Order(StringComparer.OrdinalIgnoreCase).ToArray() };
     }
 
     private static void Apagar(string caminho)

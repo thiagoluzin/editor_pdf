@@ -109,17 +109,52 @@
                             Padding="6,5"
                             Margin="0,8,0,0">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal">
+                            <WrapPanel>
                                 <Button Content="Editar texto"
+                                        ToolTip="Com o texto selecionado na página, pressione Enter para editar."
                                         Command="{Binding EditSelectedTextCommand}"
                                         Padding="8,3"
                                         FontSize="12" />
+                                <Button Content="Editar parágrafo" Command="{Binding EditParagraphCommand}" Padding="8,3" Margin="6,0,0,0" FontSize="12" />
                                 <Button Content="Remover texto"
                                         Command="{Binding DeleteSelectedTextCommand}"
                                         Padding="8,3"
                                         Margin="6,0,0,0"
                                         FontSize="12" />
-                            </StackPanel>
+                            </WrapPanel>
+                            <CheckBox Content="Mover o parágrafo inteiro" Margin="0,5,0,0"
+                                      IsChecked="{Binding MoveParagraphTogether, Mode=TwoWay}" />
+                            <WrapPanel Margin="0,4,0,0">
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock x:Name="LeftLabel" Text="{Binding GridSettings.Suffix, StringFormat='Esquerda ({0})'}" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox x:Name="TextLeft" Text="{Binding TextLeftPosition, UpdateSourceTrigger=PropertyChanged}" MinWidth="62" AutomationProperties.LabeledBy="{Binding ElementName=LeftLabel}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock x:Name="TopLabel" Text="{Binding GridSettings.Suffix, StringFormat='Topo ({0})'}" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox x:Name="TextTop" Text="{Binding TextTopPosition, UpdateSourceTrigger=PropertyChanged}" MinWidth="62" AutomationProperties.LabeledBy="{Binding ElementName=TopLabel}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="Página (opcional)" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox x:Name="MoveToPage" Text="{Binding TextDestinationPage, UpdateSourceTrigger=PropertyChanged}" MinWidth="45"
+                                             AutomationProperties.Name="Página de destino" ToolTip="Em branco, move na página atual. Use a numeração do organizador."/>
+                                </StackPanel>
+                                <Button x:Name="MoveTextTo" Content="Mover" VerticalAlignment="Bottom" Padding="8,2" Command="{Binding PositionSelectedTextCommand}"/>
+                            </WrapPanel>
+                            <WrapPanel Margin="0,4,0,0" Visibility="{Binding CanResizeTextBox, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <StackPanel Margin="0,0,6,0">
+                                    <Label Content="{Binding GridSettings.Suffix}" ContentStringFormat="Largura ({0})" Target="{Binding ElementName=BoxWidth}" Padding="0"/>
+                                    <TextBox x:Name="BoxWidth" Text="{Binding TextBoxWidth, UpdateSourceTrigger=PropertyChanged}" MinWidth="62"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0" Visibility="{Binding CanSetTextBoxHeight, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <Label Content="{Binding GridSettings.Suffix}" ContentStringFormat="Altura ({0})" Target="{Binding ElementName=BoxHeight}" Padding="0"/>
+                                    <TextBox x:Name="BoxHeight" Text="{Binding TextBoxHeight, UpdateSourceTrigger=PropertyChanged}" MinWidth="62"
+                                             ToolTip="Em branco, a altura acompanha as linhas de texto."/>
+                                </StackPanel>
+                                <Button x:Name="ApplyBoxSize" Content="Ajustar caixa" VerticalAlignment="Bottom" Padding="8,2" Command="{Binding ResizeTextBoxCommand}"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="EditFeedback" Text="{Binding EditMessage}" TextWrapping="Wrap"
+                                       Foreground="#264664" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Text="Na página, arraste o texto ou use as setas para movê-lo 1 pt. Shift + seta move 10 pt."/>
                             <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                                 <Button Content="Unir c/ linha abaixo"
                                         Command="{Binding MergeSelectedWithNextLineCommand}"
@@ -135,7 +170,7 @@
                                        Foreground="#54637A"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0"
-                                       Text="Duplo clique no objeto abre a edição (Delete remove)." />
+                                       Text="Clique duas vezes para editar. Para mover vários objetos juntos, use Ctrl+clique e arraste a seleção." />
                         </StackPanel>
                     </Border>
 
@@ -282,13 +317,21 @@
                     <TextBlock Text="Tamanho" Style="{StaticResource FieldLabel}" />
                     <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.FontSize}" />
 
-                    <TextBlock Text="Encoding" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Text="Codificação no arquivo" Style="{StaticResource FieldLabel}" />
                     <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Encoding}" />
 
                     <!-- Cor (armadilha nº 10): quando nao ha RGB, mostra o
                          operador original em vez de um hexadecimal inventado. -->
                     <TextBlock Text="Cor de preenchimento" Style="{StaticResource FieldLabel}" />
                     <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Description.Color}" />
+                    <TextBlock Text="Espaço de cor do preenchimento" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock x:Name="TextColorSpace" Style="{StaticResource FieldValue}" Text="{Binding Description.ColorSpace}"/>
+                    <WrapPanel Margin="0,3,0,0">
+                        <Button Content="Para cinza" Command="{Binding ConvertTextColorCommand}" CommandParameter="DeviceGray" Padding="5,2" Margin="0,0,4,2"/>
+                        <Button Content="Para RGB" Command="{Binding ConvertTextColorCommand}" CommandParameter="DeviceRGB" Padding="5,2" Margin="0,0,4,2"/>
+                        <Button Content="Para CMYK" Command="{Binding ConvertTextColorCommand}" CommandParameter="DeviceCMYK" Padding="5,2" Margin="0,0,4,2"
+                                ToolTip="Converter para CMYK de dispositivo, sem perfil de impressora"/>
+                    </WrapPanel>
 
                     <StackPanel Visibility="{Binding Description.IsColorUnresolved,
                                              Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -336,6 +379,14 @@
 
                     <TextBlock Text="Espaço de cor" Style="{StaticResource FieldLabel}" />
                     <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageColorSpaceText}" />
+                    <WrapPanel Margin="0,3,0,0" IsEnabled="{Binding CanReplaceSelectedImage}">
+                        <Button Content="Para cinza" CommandParameter="DeviceGray" Padding="5,2" Margin="0,0,4,2"
+                                Command="{Binding DataContext.ConvertImageColorCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <Button Content="Para RGB" CommandParameter="DeviceRGB" Padding="5,2" Margin="0,0,4,2"
+                                Command="{Binding DataContext.ConvertImageColorCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <Button Content="Para CMYK" CommandParameter="DeviceCMYK" Padding="5,2" Margin="0,0,4,2" ToolTip="CMYK de dispositivo, sem perfil de impressora"
+                                Command="{Binding DataContext.ConvertImageColorCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                    </WrapPanel>
 
                     <TextBlock Text="Filtros" Style="{StaticResource FieldLabel}" />
                     <TextBlock Style="{StaticResource FieldValue}" Text="{Binding ImageFiltersText}" />
@@ -425,6 +476,16 @@
                               Margin="0,6,0,0"
                               FontSize="11" />
 
+                    <WrapPanel Margin="0,6,0,0">
+                        <Button Content="Trazer à frente" Padding="6,3" Margin="0,0,3,3" CommandParameter="bring_to_front"
+                                Command="{Binding DataContext.ImagePaintOrderCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <Button Content="Avançar um nível" Padding="6,3" Margin="0,0,3,3" CommandParameter="bring_forward"
+                                Command="{Binding DataContext.ImagePaintOrderCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <Button Content="Recuar um nível" Padding="6,3" Margin="0,0,3,3" CommandParameter="send_backward"
+                                Command="{Binding DataContext.ImagePaintOrderCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <Button Content="Enviar ao fundo" Padding="6,3" Margin="0,0,3,3" CommandParameter="send_to_back"
+                                Command="{Binding DataContext.ImagePaintOrderCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                    </WrapPanel>
                     <CheckBox IsChecked="{Binding AllowSharedImageReplacement, Mode=TwoWay}"
                               Margin="0,4,0,0">
                         <TextBlock FontSize="11"

@@ -1,0 +1,50 @@
+<Window x:Class="PDFStudio.App.FlatFormWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}" Foreground="{DynamicResource ShellForegroundBrush}">
+    <DockPanel Margin="12">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <ComboBox Name="Kind" MinWidth="120" Margin="0,0,6,3" SelectedIndex="0" SelectionChanged="KindChanged" AutomationProperties.Name="Tipo de preenchimento">
+                <ComboBoxItem Tag="text">Texto</ComboBoxItem><ComboBoxItem Tag="check">Visto ✓</ComboBoxItem>
+                <ComboBoxItem Tag="cross">Cruz ×</ComboBoxItem><ComboBoxItem Tag="dot">Ponto</ComboBoxItem>
+                <ComboBoxItem Tag="line">Linha</ComboBoxItem><ComboBoxItem Tag="date">Data de hoje</ComboBoxItem>
+                <ComboBoxItem Tag="signature">Assinatura visual</ComboBoxItem><ComboBoxItem Tag="initials">Rubrica</ComboBoxItem>
+            </ComboBox>
+            <TextBox Name="Value" MinWidth="180" MaxWidth="380" Margin="0,0,6,3" AutomationProperties.Name="Texto a inserir"/>
+            <StackPanel Name="SizeField" Orientation="Horizontal" Margin="0,0,6,3">
+                <TextBlock VerticalAlignment="Center" Text="Corpo (pt)" Margin="0,0,4,0"/>
+                <TextBox Name="FontSizeBox" MinWidth="36" Text="12" AutomationProperties.Name="Corpo em pontos"/>
+            </StackPanel>
+            <Button Name="PictureButton" Content="Escolher imagem…" Click="PickImage" Margin="0,0,4,3"/>
+            <ToggleButton Name="DrawButton" Content="Desenhar" Checked="DrawingChanged" Unchecked="DrawingChanged" Margin="0,0,4,3"/>
+            <CheckBox Name="Scan" Content="Remover papel da foto" VerticalAlignment="Center" Margin="0,0,6,3"/>
+        </WrapPanel>
+        <DockPanel Name="DrawingPanel" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,6">
+            <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0">
+                <Button Content="Desfazer traço" Click="UndoStroke" Margin="0,0,0,4"/>
+                <Button Content="Limpar desenho" Click="ClearDrawing"/>
+            </StackPanel>
+            <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1">
+                <InkCanvas Name="Ink" Height="84" Background="White" ClipToBounds="True" AutomationProperties.Name="Desenhe sua assinatura ou rubrica"/>
+            </Border>
+        </DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
+            <WrapPanel>
+                <TextBlock Text="Esquerda (pt)" VerticalAlignment="Center" Margin="0,0,4,0"/><TextBox Name="X" Width="54" Margin="0,0,7,0" AutomationProperties.Name="Posição horizontal"/>
+                <TextBlock Text="Topo (pt)" VerticalAlignment="Center" Margin="0,0,4,0"/><TextBox Name="Y" Width="54" Margin="0,0,7,0" AutomationProperties.Name="Posição vertical"/>
+                <Button Content="Adicionar no ponto" Click="AddAtCoordinates" Margin="0,0,7,0"/>
+                <ComboBox Name="Existing" MinWidth="120" MaxWidth="220" AutomationProperties.Name="Marcas nesta página" Margin="0,0,6,0"/>
+                <Button Name="MoveButton" Content="Mover selecionada" Click="MoveAtCoordinates" Margin="0,0,6,0"/>
+                <Button Name="RemoveButton" Content="Excluir selecionada" Click="RemoveSelected"/>
+            </WrapPanel>
+            <CheckBox Name="Flatten" Content="Fixar as marcas de Preencher e assinar no PDF" Margin="0,7,0,4"/>
+            <TextBlock Name="Status" Text="Clique na página para inserir, ou informe a posição em pontos." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button Content="Cancelar" IsCancel="True" Padding="10,4" Margin="0,0,8,0"/>
+                <Button Name="Accept" Content="Concluir" Click="Finish" IsEnabled="False" Padding="10,4"/>
+            </WrapPanel>
+        </StackPanel>
+        <Border BorderBrush="{DynamicResource ShellBorderBrush}" BorderThickness="1">
+            <Viewbox Stretch="Uniform"><Canvas Name="Surface" Background="White" ClipToBounds="True" MouseLeftButtonDown="OnPageClick"/></Viewbox>
+        </Border>
+    </DockPanel>
+</Window>

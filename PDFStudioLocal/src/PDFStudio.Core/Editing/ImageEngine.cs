@@ -45,6 +45,9 @@ public sealed record ImageEditPlan(
     bool CanApply,
     string? Warning)
 {
+    public bool WrapOriginalDraw { get; init; }
+    public bool IsolateOccurrence { get; init; }
+    public ModelMatrix? LocalToPage { get; init; }
     /// <summary>Imagem nova (Replace e Insert).</summary>
     public ImageXObjectStream? Stream { get; init; }
 
@@ -169,7 +172,8 @@ public static class ImageEngine
             return ImageEditPlan.Refuse(image, ImageEditKind.Replace, why);
         }
 
-        if (sharedReferenceCount > 1 && !replacement.AllowShared)
+        bool isolate = sharedReferenceCount > 1 && replacement.IsolateOccurrence && image.Range.IsValid && !image.InsideFormXObject;
+        if (sharedReferenceCount > 1 && !replacement.AllowShared && !isolate)
         {
             return ImageEditPlan.Refuse(
                 image,
@@ -178,7 +182,7 @@ public static class ImageEngine
                 "trocar aqui troca em todas. Confirme para prosseguir.");
         }
 
-        var stream = ImageStreamBuilder.Build(replacement.SourceFilePath);
+        var stream = replacement.SelectedImage ?? ImageStreamBuilder.Build(replacement.SourceFilePath);
         if (!stream.CanApply)
         {
             return ImageEditPlan.Refuse(image, ImageEditKind.Replace, stream.Warning ?? "imagem de origem invalida.");
@@ -213,7 +217,7 @@ public static class ImageEngine
             }
         }
 
-        return new ImageEditPlan(image, ImageEditKind.Replace, true, null) { Stream = stream };
+        return new ImageEditPlan(image, ImageEditKind.Replace, true, null) { Stream = stream, IsolateOccurrence = isolate };
     }
 
     /// <summary>
@@ -251,7 +255,7 @@ public static class ImageEngine
         // vazio, e "sem arquivo" e uma recusa, nao um erro de programacao.
         var stream = string.IsNullOrWhiteSpace(image.SourceFilePath)
             ? ImageXObjectStream.Refuse("o bloco novo nao tem arquivo de imagem.")
-            : ImageStreamBuilder.Build(image.SourceFilePath);
+            : image.SelectedImage ?? ImageStreamBuilder.Build(image.SourceFilePath);
 
         return PlanInsertion(image, stream);
     }
@@ -468,6 +472,18 @@ public static class ImageEngine
         if (!image.Ctm.TryInvert(out var inverseCtm))
         {
             return ImageEditPlan.Refuse(image, ImageEditKind.Transform, "a CTM da pagina e degenerada.");
+        }
+
+        if (image.HasLocalizedDraw && image.DisplayToPage is { } displayToPage && !image.BoundingBox.IsEmpty)
+        {
+            var local = image.DisplayTransform(newBounds).Multiply(displayToPage).Multiply(inverseCtm);
+            static byte[] MatrixBytes(ModelMatrix m) => Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture,
+                $"{m.A:0.##########} {m.B:0.##########} {m.C:0.##########} {m.D:0.##########} {m.E:0.##########} {m.F:0.##########} cm"));
+            if (image.IsolatedDrawMatrix)
+                return new(image, ImageEditKind.Transform, true, null) { ReplaceRange = image.MatrixRange,
+                    ReplacementOperator = MatrixBytes(local.Multiply(image.DrawMatrix)) };
+            return new(image, ImageEditKind.Transform, true, null) { ReplaceRange = image.Range,
+                WrapOriginalDraw = true, ReplacementOperator = MatrixBytes(local) };
         }
 
         // Tres fatores, na ordem do comentario do metodo: destino x inverso(CTM)

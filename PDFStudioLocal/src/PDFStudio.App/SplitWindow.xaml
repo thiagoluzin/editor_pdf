@@ -5,8 +5,8 @@
         Title="Dividir PDF"
         Width="860"
         Height="680"
-        MinWidth="720"
-        MinHeight="540"
+        MinWidth="320"
+        MinHeight="300"
         WindowStartupLocation="CenterOwner">
     <split:SplitPanel />
 </Window>

@@ -122,15 +122,16 @@ public sealed class PageSequence
 
     /// <summary>Move a pagina para a posicao <paramref name="targetVisibleIndex"/> da ordem visivel.</summary>
     public void ApplyMove(int id, int targetVisibleIndex)
-    {
-        var entry = ById(id) ?? throw new ArgumentOutOfRangeException(nameof(id));
-        var clamped = Math.Clamp(targetVisibleIndex, 0, VisibleCount - 1);
+        => ApplyMove([id], targetVisibleIndex);
 
-        // A posicao tem de ser calculada DEPOIS de retirar a pagina: antes, o
-        // ultimo lugar visivel pode cair exatamente no fim da lista cheia e o
-        // insert estouraria por um.
-        _entries.Remove(entry);
-        _entries.Insert(IndexOfVisiblePosition(clamped), entry);
+    public void ApplyMove(IReadOnlyList<int> orderedIds, int targetVisibleIndex)
+    {
+        var selected = orderedIds.ToHashSet();
+        var visible = _entries.Where(e => !e.IsDeleted && selected.Contains(e.Id)).ToDictionary(e => e.Id);
+        if (visible.Count != orderedIds.Count) throw new ArgumentException("Seleção de páginas inválida.", nameof(orderedIds));
+        _entries.RemoveAll(e => selected.Contains(e.Id));
+        var position = IndexOfVisiblePosition(Math.Clamp(targetVisibleIndex, 0, VisibleCount));
+        _entries.InsertRange(position, orderedIds.Select(id => visible[id]));
     }
 
     /// <summary>Marca paginas como excluidas.</summary>
@@ -179,6 +180,7 @@ public sealed class PageSequence
             Id = ++_nextId,
             SourceIndex = source.SourceIndex,
             RotationDelta = source.RotationDelta,
+            CropBoxOverride = source.CropBoxOverride,
             DuplicateOf = source.Id,
         };
 

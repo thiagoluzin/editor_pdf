@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using PDFStudio.Core.Pdf;
 using PDFStudio.Rendering;
 using PDFStudio.Tests.Unit.Support;
 using SkiaSharp;
@@ -21,6 +22,16 @@ namespace PDFStudio.Tests.Unit.Rendering;
 /// </remarks>
 public sealed class PageRenderTests
 {
+    [Fact]
+    public void LayoutKeepsValidPagesWhenDimensionsOfAnotherPageAreUnreadable()
+    {
+        var landscape = new PdfSize(550, 350);
+        using var document = new FakeDocument(3, size: i => i == 1 ? landscape : throw new PdfCorruptedException("Página indisponível"));
+        Assert.Equal(new[] { PdfSize.A4, landscape, landscape }, PdfPageSizes.Read(document));
+        using var locked = new FakeDocument(size: _ => throw new PdfPasswordException("Senha necessária"));
+        Assert.Throws<PdfPasswordException>(() => PdfPageSizes.Read(locked));
+    }
+
     private readonly ITestOutputHelper _output;
 
     public PageRenderTests(ITestOutputHelper output)

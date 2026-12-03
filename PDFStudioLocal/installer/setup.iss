@@ -1,4 +1,4 @@
-; S26 — instalador do PDFStudioLocal (Inno Setup 6).
+﻿; S26 — instalador do PDFStudioLocal (Inno Setup 6).
 ;
 ; Compilar:  ISCC.exe /DPublishDir=<candidato> /O<saida-nova> installer\setup.iss
 ; Antes:     pwsh tools\publish.ps1 -OutputDirectory <candidato-novo>
@@ -13,9 +13,11 @@
 ; Os modelos de OCR vao JUNTOS (nao baixados no primeiro uso) porque o DoD
 ; exige que o app funcione com a internet desligada.
 
-#define MyAppName "PDFStudioLocal"
-#define MyAppVersion "2.0.0"
-#define MyAppPublisher "PDFStudioLocal"
+#define MyAppName "FolioForge"
+#ifndef MyAppVersion
+  #define MyAppVersion "2.1.0"
+#endif
+#define MyAppPublisher "FolioForge"
 #define MyAppExeName "PDFStudio.App.exe"
 #ifndef PublishDir
   #define PublishDir "..\artifacts\publish"
@@ -59,10 +61,10 @@ WizardStyle=modern
 ; virou obsoleta); SizePercent 120 deixa o wizard maior e legivel em 4K.
 WizardSizePercent=120,120
 OutputDir=..\artifacts\installer
-OutputBaseFilename=PDFStudioLocal-Setup
+OutputBaseFilename=FolioForge-Setup
 ; Metadados do exe/ARP (sem URL de proposito: nenhuma URL neste arquivo).
-AppCopyright=(c) 2026 PDFStudioLocal
-AppComments=Editor de PDF local: leitura, edicao, OCR offline e lote.
+AppCopyright=(c) 2026 FolioForge
+AppComments=FolioForge - Editor de PDF local: leitura, edicao, OCR offline, assinaturas e lote.
 AppContact={#MyAppPublisher}
 Compression=lzma2/max
 SolidCompression=yes

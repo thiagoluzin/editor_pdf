@@ -33,7 +33,7 @@ internal sealed class OrtModel : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
         ArgumentNullException.ThrowIfNull(options);
 
-        var sessionOptions = new SessionOptions
+        using var sessionOptions = new SessionOptions
         {
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
             EnableCpuMemArena = options.EnableCpuMemArena,
@@ -60,6 +60,8 @@ internal sealed class OrtModel : IDisposable
 
     /// <summary>Nome do primeiro tensor de saida do grafo.</summary>
     public string OutputName => _outputNames[0];
+    public int OutputClasses => _session.OutputMetadata[OutputName].Dimensions[^1];
+    public string? CharacterDictionary => _session.ModelMetadata.CustomMetadataMap.GetValueOrDefault("character");
 
     /// <summary>
     /// Roda o modelo e devolve o primeiro tensor de saida, ja copiado.
@@ -79,7 +81,8 @@ internal sealed class OrtModel : IDisposable
 
         var primeiro = resultados.First(v => string.Equals(v.Name, OutputName, StringComparison.Ordinal));
         var tensor = primeiro.AsTensor<float>();
-        var dados = tensor.ToArray();
+        var dados = tensor is DenseTensor<float> dense && !dense.IsReversedStride
+            ? dense.Buffer.ToArray() : tensor.ToArray();
         return new OrtOutput(tensor.Dimensions.ToArray(), dados);
     }
 

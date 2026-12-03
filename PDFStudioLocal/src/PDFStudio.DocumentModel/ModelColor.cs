@@ -2,6 +2,8 @@ using System.Globalization;
 
 namespace PDFStudio.DocumentModel;
 
+public enum PdfDeviceColorSpace { DeviceGray, DeviceRGB, DeviceCMYK }
+
 /// <summary>
 /// Cor do modelo de documento, ja normalizada em RGBA de 8 bits.
 /// </summary>
@@ -43,6 +45,33 @@ public readonly record struct ModelColor(byte A, byte R, byte G, byte B)
 
     /// <summary>Cinza quando os tres canais sao iguais (util para decidir reuso de cor).</summary>
     public bool IsGray => R == G && G == B;
+
+    public ModelColor ToGray() => FromGray((.299 * R + .587 * G + .114 * B) / 255) with { A = A };
+
+    public (double C, double M, double Y, double K) DeviceCmyk()
+    {
+        double max = Math.Max(R, Math.Max(G, B));
+        return max == 0 ? (0, 0, 0, 1) : (1 - R / max, 1 - G / max, 1 - B / max, 1 - max / 255);
+    }
+
+    internal PdfDeviceColorSpace DefaultSpace => IsGray ? PdfDeviceColorSpace.DeviceGray : PdfDeviceColorSpace.DeviceRGB;
+
+    public string FillOperator(PdfDeviceColorSpace? space = null)
+    {
+        static string N(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+        double r = R / 255d, g = G / 255d, b = B / 255d;
+        if (space == PdfDeviceColorSpace.DeviceCMYK)
+        {
+            var (c, m, y, k) = DeviceCmyk();
+            return $"{N(c)} {N(m)} {N(y)} {N(k)} k";
+        }
+        return (space ?? DefaultSpace) switch
+        {
+            PdfDeviceColorSpace.DeviceGray => $"{N(ToGray().R / 255d)} g",
+            PdfDeviceColorSpace.DeviceRGB => $"{N(r)} {N(g)} {N(b)} rg",
+            _ => throw new ArgumentOutOfRangeException(nameof(space))
+        };
+    }
 
     private static byte ToByte(double value) =>
         (byte)Math.Clamp(Math.Round(value * 255.0, 0, MidpointRounding.AwayFromZero), 0, 255);

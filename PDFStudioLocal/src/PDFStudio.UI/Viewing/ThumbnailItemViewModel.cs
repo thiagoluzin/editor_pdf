@@ -12,6 +12,8 @@ public sealed class ThumbnailItemViewModel : ObservableObject
     private double _width;
     private double _height;
     private int _displayNumber;
+    public string? PageLabel { get; init; }
+    public string Caption => PageLabel is { Length: > 0 } label && label != DisplayNumber.ToString() ? $"{label} ({DisplayNumber})" : DisplayNumber.ToString();
     private int _rotation;
 
     /// <param name="pageIndex">
@@ -42,7 +44,7 @@ public sealed class ThumbnailItemViewModel : ObservableObject
     public int DisplayNumber
     {
         get => _displayNumber;
-        set => SetProperty(ref _displayNumber, value);
+        set { if (SetProperty(ref _displayNumber, value)) OnPropertyChanged(nameof(Caption)); }
     }
 
     /// <summary>Rotacao em graus (0/90/180/270) para girar a miniatura na tela.</summary>

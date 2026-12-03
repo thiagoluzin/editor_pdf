@@ -58,8 +58,6 @@ public sealed class S26bSuporteDeGravacaoTests
     [InlineData("/Type/XRef", RecusaDeGravacao.XRefStream, true)]
     [InlineData("/Linearized", RecusaDeGravacao.Linearizado, true)]
     [InlineData("/Encrypt 6 0 R", RecusaDeGravacao.Criptografado, false)]
-    [InlineData("/Type /Sig", RecusaDeGravacao.Assinado, false)]
-    [InlineData("/Type/Sig", RecusaDeGravacao.Assinado, false)]
     public void Marcador_DefineORotuloESeHaCopiaEditavel(
         string marcador, RecusaDeGravacao esperada, bool temCopia)
     {
@@ -85,6 +83,18 @@ public sealed class S26bSuporteDeGravacaoTests
         {
             Assert.Null(suporte.PerguntaDeCopiaEditavel("laudo.pdf"));
         }
+    }
+
+    [Fact]
+    public void SignatureMustBelongToCurrentRevisionBeforeNormalizationIsOffered()
+    {
+        Assert.True(SuporteDeGravacao.Avaliar(ComMarcador("/Type/Sig /Type /Sig")).PodeGravar);
+        var signed = SyntheticPdf.BuildSignedPage();
+        Assert.Equal(RecusaDeGravacao.Assinado, SuporteDeGravacao.Avaliar(signed).Recusa);
+        byte[] packed = [.. signed, .. "\n% /Type /ObjStm\n"u8];
+        Assert.False(SuporteDeGravacao.Avaliar(packed).TemCopiaEditavel);
+        Assert.Equal(RecusaDeGravacao.ObjetosComprimidos,
+            SuporteDeGravacao.Avaliar(packed, permitirPerdaDeAssinatura: true).Recusa);
     }
 
     /// <summary>
@@ -154,7 +164,7 @@ public sealed class S26bSuporteDeGravacaoTests
     {
         var writer = SemComentarios(LerFonte("src/PDFStudio.Core/Editing/IncrementalPatchWriter.cs"));
 
-        Assert.Contains("SuporteDeGravacao.Avaliar(bytes)", writer, StringComparison.Ordinal);
+        Assert.Contains("SuporteDeGravacao.Avaliar(bytes.Stream, permitirPerdaDeAssinatura)", writer, StringComparison.Ordinal);
         Assert.Contains("NotSupportedException(suporte.Mensagem)", writer, StringComparison.Ordinal);
     }
 

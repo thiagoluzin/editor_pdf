@@ -169,44 +169,40 @@ public sealed class FontResolver : IFontResolver
 
         // Armadilha 5: comparar por glifo, com o texto normalizado para NFC.
         var normalized = neededText.Normalize(NormalizationForm.FormC);
-        var needed = normalized.Where(c => !char.IsWhiteSpace(c)).Distinct().ToArray();
+        var needed = normalized.EnumerateRunes().Where(rune => !Rune.IsWhiteSpace(rune)).Distinct().ToArray();
         if (needed.Length == 0)
         {
             return null;
         }
 
         var originalFamily = TextEngine.FamilyFromBaseFont(original?.BaseFont);
-        var originalTypeface = Installed(originalFamily);
+        var weight = original?.Weight ?? 400;
+        var italic = original?.IsItalic == true;
+        using var style = new SKFontStyle(weight, 5, italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright);
+        using var originalTypeface = Installed(originalFamily, style);
         var originalMetrics = originalTypeface is null ? null : Measure(originalTypeface);
 
         FontSubstitution? best = null;
 
-        foreach (var family in CandidatesFor(originalFamily))
+        foreach (var family in CandidatesFor(originalFamily, needed).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var typeface = Installed(family);
-            if (typeface is null || !HasAllGlyphs(typeface, needed))
-            {
-                continue;
-            }
-
-            // Uma candidata que cobre os glifos mas nao pode ser embutida como
-            // /FontFile2 (contornos CFF em 'OTTO', ou colecao 'ttcf') nao serve
-            // para esta sessao: seguir para a proxima e melhor que escolher a
-            // melhor metrica e depois recusar a edicao.
-            if (!HasTrueTypeOutlines(_locator.Locate(family)))
-            {
-                continue;
-            }
+            var path = _locator.Locate(family, weight, italic);
+            if (!HasTrueTypeOutlines(path)) continue;
+            using var typeface = path is null ? Installed(family, style) : SKTypeface.FromFile(path);
+            if (typeface is null || !HasAllGlyphs(typeface, needed)) continue;
 
             var metrics = Measure(typeface);
             var distance = originalMetrics is null ? 0.0 : originalMetrics.DistanceTo(metrics);
 
             var substitution = Build(
-                originalFamily, family, metrics, originalMetrics, distance, _locator);
+                originalFamily, family, metrics, originalMetrics, distance, path);
 
             // Prefere a de menor distância métrica; em empate, a que aparece
             // primeiro na lista de candidatas (ordem estável = reprodutível).
-            if (best is null || substitution.MetricDistance < best.MetricDistance)
+            if (substitution.EmbeddingAllowed && substitution.Source == FontSubstitutionSource.OriginalInstalled &&
+                distance <= 0.000001) return substitution;
+            if (best is null || substitution.EmbeddingAllowed && !best.EmbeddingAllowed ||
+                substitution.EmbeddingAllowed == best.EmbeddingAllowed && substitution.MetricDistance < best.MetricDistance)
             {
                 best = substitution;
             }
@@ -219,16 +215,18 @@ public sealed class FontResolver : IFontResolver
     /// A família original primeiro (se instalada), depois as candidatas fixas —
     /// ordem estável para a escolha ser reprodutível.
     /// </summary>
-    private static IEnumerable<string> CandidatesFor(string originalFamily)
+    private static IEnumerable<string> CandidatesFor(string originalFamily, Rune[] needed)
     {
         if (!string.IsNullOrEmpty(originalFamily))
         {
             yield return originalFamily;
         }
 
-        foreach (var family in CandidateFamilies)
+        foreach (var family in CandidateFamilies) yield return family;
+        foreach (var rune in needed.Where(r => r.Value > 255))
         {
-            yield return family;
+            using var matching = SKFontManager.Default.MatchCharacter(rune.Value);
+            if (matching is not null) yield return matching.FamilyName;
         }
     }
 
@@ -238,7 +236,7 @@ public sealed class FontResolver : IFontResolver
         FontMetrics usedMetrics,
         FontMetrics? originalMetrics,
         double distance,
-        IFontFileLocator locator)
+        string? fontFilePath)
     {
         var sameFamily = string.Equals(originalFamily, usedFamily, StringComparison.OrdinalIgnoreCase);
 
@@ -278,7 +276,6 @@ public sealed class FontResolver : IFontResolver
                      $"({distance * 100:0.##}%): substituir reflui a linha";
         }
 
-        var fontFilePath = locator.Locate(usedFamily);
         var verdict = FontEmbeddingPolicy.Evaluate(fontFilePath);
 
         return new FontSubstitution(
@@ -296,14 +293,14 @@ public sealed class FontResolver : IFontResolver
     }
 
     /// <summary>Typeface instalada com esse nome, ou nula.</summary>
-    private static SKTypeface? Installed(string family)
+    private static SKTypeface? Installed(string family, SKFontStyle style)
     {
         if (string.IsNullOrWhiteSpace(family) || !TextEngine.IsFamilyInstalled(family))
         {
             return null;
         }
 
-        return SKTypeface.FromFamilyName(family);
+        return SKTypeface.FromFamilyName(family, style);
     }
 
     /// <summary>
@@ -316,7 +313,7 @@ public sealed class FontResolver : IFontResolver
     /// devolve <c>true</c>: "nao ha arquivo" e uma decisao da politica de
     /// licenca, nao do formato, e misturar as duas esconderia o motivo real.
     /// </remarks>
-    private static bool HasTrueTypeOutlines(string? path)
+    internal static bool HasTrueTypeOutlines(string? path)
     {
         if (string.IsNullOrEmpty(path))
         {
@@ -348,7 +345,7 @@ public sealed class FontResolver : IFontResolver
     /// GID 0 é <c>.notdef</c> — o quadrado vazio. É exatamente o que a
     /// armadilha nº 10 manda evitar: nunca digitar com glifo faltando.
     /// </remarks>
-    internal static bool HasAllGlyphs(SKTypeface typeface, char[] needed)
+    internal static bool HasAllGlyphs(SKTypeface typeface, Rune[] needed)
     {
         // SKTypeface.GetGlyph esta obsoleto no SkiaSharp 4: a API viva e a do
         // SKFont. ContainsGlyph ja devolve "tem glifo != .notdef", que e
@@ -362,7 +359,7 @@ public sealed class FontResolver : IFontResolver
 
         foreach (var c in needed)
         {
-            if (!font.ContainsGlyph(c))
+            if (!font.ContainsGlyph(c.Value))
             {
                 return false;
             }

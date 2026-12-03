@@ -12,6 +12,8 @@ $models = @(
     @('onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx', 'e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c'),
     @('paddle/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile/latin_dict.txt', '8e6d4e3629788c35c31f7e530287d6147b549bb7a265bd6708bb281134429e2c')
 )
+$profiles = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src/PDFStudio.OCR/recognition-models.json') -Encoding UTF8 -Raw | ConvertFrom-Json
+foreach ($profile in $profiles) { $models += ,@("onnx/PP-OCRv5/rec/$($profile.File)", $profile.Sha256) }
 foreach ($model in $models) {
     $name = Split-Path $model[0] -Leaf
     $target = Join-Path $destination $name

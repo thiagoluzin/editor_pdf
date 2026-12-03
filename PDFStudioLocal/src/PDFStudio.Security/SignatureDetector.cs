@@ -1,5 +1,6 @@
-using System.Text;
 using System.Text.Json;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Tokens;
 
 namespace PDFStudio.Security;
 
@@ -10,8 +11,7 @@ namespace PDFStudio.Security;
 /// <param name="Assinado">Existe assinatura no documento.</param>
 /// <param name="CamposAssinatura">Quantos campos de assinatura foram achados.</param>
 /// <param name="Origem">
-/// Como se chegou à resposta: <c>qpdf --json</c>, <c>varredura</c> (bytes) ou
-/// <c>indisponivel</c>. Explicito porque as duas fontes têm confiança diferente.
+/// Origem da inspeção estrutural ou indicação de que o arquivo estava indisponível.
 /// </param>
 /// <param name="Detalhe">Complemento (erro de leitura, método usado).</param>
 public sealed record SignatureInfo(
@@ -36,9 +36,8 @@ public sealed record SignatureInfo(
     /// garantia que o usuário imagina ter.
     /// </remarks>
     public string? AvisoAntesDeEditar => Assinado
-        ? "Este documento é assinado digitalmente. Qualquer edição invalida a " +
-          "assinatura atual, e não há como preservá-la nem revalidá-la sem a " +
-          "chave de quem assinou."
+        ? "Este documento contém uma assinatura digital. Ela cobre a revisão assinada. " +
+          "Salvar alterações pode invalidar a assinatura ou fazer o verificador indicar alterações posteriores."
         : null;
 }
 
@@ -58,44 +57,14 @@ public interface ISignatureDetector
 }
 
 /// <inheritdoc cref="ISignatureDetector"/>
-/// <remarks>
-/// <para>
-/// <b>Por que o <c>--json</c> do qpdf é a fonte preferida.</b> A alternativa
-/// óbvia é varrer os bytes à procura de <c>/Type /Sig</c>. Funciona no arquivo
-/// simples e falha no real: objetos dentro de <c>/ObjStm</c> estão comprimidos,
-/// então a assinatura simplesmente não aparece no texto cru — exatamente o caso
-/// de um PDF moderno. O <c>--json</c> devolve o formulário já interpretado, com
-/// <c>"fieldtype": "/Sig"</c> por campo, e não se importa com compressão.
-/// Medido nesta sessão com um PDF assinado montado à mão.
-/// </para>
-/// <para>
-/// <b>A varredura continua existindo como plano B</b> para quando o qpdf não
-/// está instalado. Ela enxerga menos, não enxerga errado: um <c>/Type /Sig</c>
-/// no arquivo cru é assinatura. O que ela não pode é garantir a ausência.
-/// </para>
-/// <para>
-/// <b>Nenhuma validação de certificado.</b> Conferir se a cadeia é confiável
-/// exigiria rede (OCSP/CRL) ou um repositório de autoridades, e a sessão
-/// proíbe chamada de rede sem consentimento. Detectamos a <b>presença</b>, que
-/// é local e suficiente para avisar antes de editar.
-/// </para>
-/// </remarks>
+/// <remarks>O qpdf lê os valores atuais dos campos de assinatura. O PdfPig resolve as assinaturas de certificação do catálogo e permite ler os campos quando o qpdf está indisponível.</remarks>
 public sealed class SignatureDetector : ISignatureDetector
 {
-    /// <summary>Marcações procuradas no arquivo cru, em ordem de confiança.</summary>
-    private static readonly string[] Marcacoes =
-    [
-        "/Type/Sig",
-        "/Type /Sig",
-        "/SigFlags",
-    ];
-
     private readonly QpdfSecurityRunner _runner;
 
     /// <param name="executablePath">
     /// Caminho do qpdf. Nulo (o padrão): procura em <c>PDFSTUDIO_QPDF</c> e
-    /// depois em <c>native/qpdf/</c>. Sem o qpdf, a detecção cai na varredura
-    /// de bytes — enxerga menos, não enxerga errado.
+    /// depois em <c>native/qpdf/</c>. O catálogo PDF também pode ser inspecionado diretamente.
     /// </param>
     /// <param name="timeout">Teto de execução.</param>
     public SignatureDetector(string? executablePath = null, TimeSpan? timeout = null)
@@ -124,17 +93,8 @@ public sealed class SignatureDetector : ISignatureDetector
             return porJson;
         }
 
-        // O --json enxerga dentro de ObjStm; a varredura enxerga o que sobrou
-        // em claro. Quando o --json respondeu e não achou nada, ainda assim
-        // vale olhar os bytes: um /Type /Sig fora de AcroForm (DocMDP em /Perms,
-        // por exemplo) não aparece como campo de formulário.
-        var porBytes = PorVarredura(pdfPath, _runner.IsAvailable
-            ? "o --json não acusou campo de assinatura"
-            : "qpdf ausente");
-
-        // Ninguém achou nada: devolve a leitura do método melhor, porque é ele
-        // que sustenta o "não é assinado" — a varredura não garante ausência.
-        return porBytes.Assinado ? porBytes : porJson ?? porBytes;
+        var catalog = ReadCatalog(pdfPath, senha, inspectFields: porJson is null);
+        return catalog.Assinado ? catalog : porJson ?? catalog;
     }
 
     /// <summary>
@@ -151,7 +111,9 @@ public sealed class SignatureDetector : ISignatureDetector
             arguments.Add("--password=" + senha);
         }
 
+        arguments.Add("--warning-exit-0");
         arguments.Add("--json");
+        arguments.Add("--json-key=acroform");
         arguments.Add(QpdfSecurityRunner.Normalize(pdfPath));
 
         QpdfSecurityResult resultado;
@@ -212,7 +174,8 @@ public sealed class SignatureDetector : ISignatureDetector
             {
                 if (campo.TryGetProperty("fieldtype", out var tipo)
                     && tipo.ValueKind == JsonValueKind.String
-                    && string.Equals(tipo.GetString(), "/Sig", StringComparison.Ordinal))
+                    && string.Equals(tipo.GetString(), "/Sig", StringComparison.Ordinal)
+                    && campo.TryGetProperty("value", out var value) && value.ValueKind is JsonValueKind.Object or JsonValueKind.String)
                 {
                     contador++;
                 }
@@ -227,39 +190,59 @@ public sealed class SignatureDetector : ISignatureDetector
     }
 
     /// <summary>
-    /// Plano B: procura as marcações no arquivo cru.
+    /// Lê os campos e as assinaturas do catálogo sem decodificar o conteúdo das páginas.
     /// </summary>
     /// <param name="pdfPath">Caminho do PDF.</param>
-    /// <param name="detalhe">Por que está varrendo.</param>
+    /// <param name="password">Senha de abertura, quando fornecida.</param>
+    /// <param name="inspectFields">Percorre os campos quando o qpdf está indisponível.</param>
     /// <returns>A informação encontrada.</returns>
-    private static SignatureInfo PorVarredura(string pdfPath, string detalhe)
+    private static SignatureInfo ReadCatalog(string pdfPath, string? password, bool inspectFields)
     {
-        byte[] bytes;
         try
         {
-            bytes = File.ReadAllBytes(pdfPath);
+            using var stream = File.OpenRead(pdfPath);
+            var count = CountCurrentSignatures(stream, password, inspectFields);
+            return count.HasValue ? new(pdfPath, count > 0, count.Value, "catálogo PDF") :
+                new(pdfPath, false, 0, "indisponivel", "Não foi possível ler as assinaturas do catálogo PDF.");
         }
-        catch (IOException)
-        {
-            return new SignatureInfo(pdfPath, false, 0, "indisponivel", "Não foi possível ler o arquivo.");
-        }
+        catch (IOException ex) { return new(pdfPath, false, 0, "indisponivel", ex.Message); }
+    }
 
-        var texto = Encoding.Latin1.GetString(bytes);
-        var achou = false;
-        foreach (var marcacao in Marcacoes)
+    public static int? CountCurrentSignatures(Stream stream, string? password = null, bool inspectFields = true)
+    {
+        try
         {
-            if (texto.Contains(marcacao, StringComparison.Ordinal))
+            using var pdf = PdfDocument.Open(stream, PdfReadOptions.Create(password));
+            var catalog = pdf.Structure.Catalog.CatalogDictionary;
+            var signatures = new HashSet<IToken>();
+            var visited = new HashSet<IToken>();
+            if (Value(catalog, "Perms") is DictionaryToken permissions)
+                foreach (var item in permissions.Data.Values) AddSignature(item);
+            if (inspectFields && Value(catalog, "AcroForm") is DictionaryToken form && Value(form, "Fields") is ArrayToken fields)
+                foreach (var field in fields.Data) Visit(field, null, 0);
+
+            return signatures.Count;
+
+            IToken? Resolve(IToken? item) => item is IndirectReferenceToken reference
+                ? pdf.Structure.GetObject(reference.Data)?.Data : item;
+            IToken? Value(DictionaryToken dict, string name) => Resolve(dict.Data.GetValueOrDefault(NameToken.Create(name)));
+            void AddSignature(IToken value)
             {
-                achou = true;
-                break;
+                if (Resolve(value) is DictionaryToken signature && Value(signature, "ByteRange") is ArrayToken &&
+                    signature.Data.ContainsKey(NameToken.Create("Contents"))) signatures.Add(value);
+            }
+            void Visit(IToken entry, string? type, int depth)
+            {
+                if (depth > 128 || !visited.Add(entry) || Resolve(entry) is not DictionaryToken field) return;
+                type = (Value(field, "FT") as NameToken)?.Data ?? type;
+                if (type == "Sig" && field.Data.TryGetValue(NameToken.Create("V"), out var value)) AddSignature(value);
+                if (Value(field, "Kids") is ArrayToken kids)
+                    foreach (var kid in kids.Data) Visit(kid, type, depth + 1);
             }
         }
-
-        return new SignatureInfo(
-            pdfPath,
-            Assinado: achou,
-            CamposAssinatura: achou ? 1 : 0,
-            Origem: "varredura",
-            Detalhe: detalhe);
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+        {
+            return null;
+        }
     }
 }

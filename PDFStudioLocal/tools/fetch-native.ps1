@@ -383,6 +383,7 @@ try {
     Write-Log "Destino: $NativeDir"
     Install-Pdfium
     Install-Qpdf
+    & (Join-Path $PSScriptRoot 'fetch-pdfcraft.ps1')
     Remove-StagingDirectory $StagingDir
 
     Write-Log ''

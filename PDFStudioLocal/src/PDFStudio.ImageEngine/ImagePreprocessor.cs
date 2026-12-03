@@ -10,7 +10,35 @@ public readonly record struct PreprocessReport(
     double SkewAngle,
     bool PerspectiveCorrected,
     int Width,
-    int Height);
+    int Height)
+{
+    internal int SourceWidth { get; init; }
+    internal int SourceHeight { get; init; }
+    internal double[]? InversePerspective { get; init; }
+
+    public Point2d ToSource(Point2d point)
+    {
+        double x = point.X, y = point.Y;
+        if (Math.Abs(SkewAngle) > 1e-6)
+        {
+            double cx = Width / 2.0, cy = Height / 2.0;
+            var (sin, cos) = Math.SinCos(SkewAngle * Math.PI / 180);
+            (x, y) = (cx + cos * (x - cx) - sin * (y - cy), cy + sin * (x - cx) + cos * (y - cy));
+        }
+        if (InversePerspective is { } m)
+        {
+            double w = m[6] * x + m[7] * y + m[8];
+            (x, y) = ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w);
+        }
+        return Orientation.Orientation switch
+        {
+            Imaging.Orientation.Rotate90 => new(SourceWidth - 1 - y, x),
+            Imaging.Orientation.Rotate180 => new(SourceWidth - 1 - x, SourceHeight - 1 - y),
+            Imaging.Orientation.Rotate270 => new(y, SourceHeight - 1 - x),
+            _ => new(x, y)
+        };
+    }
+}
 
 /// <summary>
 /// Orquestrador do pré-processamento (S18). Aplica as etapas ligadas em
@@ -73,8 +101,8 @@ public static class ImagePreprocessor
 
             if (options.CorrectPerspective)
             {
-                var p = PerspectiveStep.Correct(current, ct);
-                report = report with { PerspectiveCorrected = p.Corrected };
+                var p = PerspectiveStep.Correct(current, out var inverse, ct);
+                report = report with { PerspectiveCorrected = p.Corrected, InversePerspective = inverse };
                 current.Dispose();
                 current = p.Image;
             }
@@ -84,6 +112,11 @@ public static class ImagePreprocessor
                 var c = ContrastStep.NormalizeContrast(current, ct: ct);
                 current.Dispose();
                 current = c;
+            }
+
+            if (options.HasScanCleanup)
+            {
+                ScanCleanup.Apply(current, options, ct);
             }
 
             if (options.Deskew)
@@ -112,7 +145,7 @@ public static class ImagePreprocessor
                 current = b;
             }
 
-            report = report with { Width = current.Width, Height = current.Height };
+            report = report with { Width = current.Width, Height = current.Height, SourceWidth = src.Width, SourceHeight = src.Height };
             return current;
         }
         catch

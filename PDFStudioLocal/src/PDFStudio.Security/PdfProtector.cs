@@ -112,7 +112,47 @@ public sealed class PdfProtector : IPdfProtector
             return falha;
         }
 
-        var temporario = CaminhoTemporario(destino);
+        var temporario = QpdfSecurityRunner.TemporaryOutput(destino);
+        if (options.SomenteAnexos)
+        {
+            try
+            {
+                AttachmentOnlyEncryption.Encrypt(
+                    origem,
+                    temporario,
+                    plano.SenhaUsuario,
+                    plano.SenhaProprietario,
+                    plano.Permissoes,
+                    _runner,
+                    cancellationToken);
+
+                var effStatus = _inspector.Inspect(temporario);
+                if (!effStatus.IsEncrypted || !effStatus.SomenteAnexosCriptografados || effStatus.ExigeSenhaParaAbrir)
+                {
+                    return SecurityOperationResult.Falha(
+                        destino,
+                        "Falha ao confirmar a criptografia exclusiva de arquivos anexados (/EFF).");
+                }
+
+                File.Move(temporario, destino, overwrite: true);
+                return new SecurityOperationResult(
+                    Sucesso: true,
+                    Arquivo: destino,
+                    Mensagem: "Arquivo protegido apenas nos anexos (/EFF): páginas abrem sem senha.",
+                    Avisos: plano.Avisos,
+                    EstadoFinal: effStatus);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _audit?.Registrar(new SecurityEvent("proteger-anexos", origem, false, ex.Message));
+                return SecurityOperationResult.Falha(destino, Limpar(ex.Message));
+            }
+            finally
+            {
+                Apagar(temporario);
+            }
+        }
+
         var arguments = new List<string>(10) { "--encrypt" };
         arguments.AddRange(plano.Argumentos());
         arguments.Add("--");
@@ -159,19 +199,6 @@ public sealed class PdfProtector : IPdfProtector
         {
             Apagar(temporario);
         }
-    }
-
-    /// <summary>
-    /// Temporário <b>na mesma pasta</b> do destino: o <see cref="File.Move"/>
-    /// atômico não funciona entre volumes.
-    /// </summary>
-    /// <param name="destino">Caminho final.</param>
-    /// <returns>Caminho do temporário.</returns>
-    private static string CaminhoTemporario(string destino)
-    {
-        var pasta = Path.GetDirectoryName(Path.GetFullPath(destino)) ?? ".";
-        var nome = Path.GetFileName(destino);
-        return Path.Combine(pasta, ".pdfstudio-" + nome + ".tmp");
     }
 
     private static void Apagar(string caminho)

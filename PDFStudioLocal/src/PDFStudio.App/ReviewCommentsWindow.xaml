@@ -1,0 +1,42 @@
+<Window x:Class="PDFStudio.App.ReviewCommentsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:viewing="clr-namespace:PDFStudio.UI.Viewing;assembly=PDFStudio.UI"
+        Title="Filtrar comentários" Width="820" Height="490"
+        MinWidth="320" MinHeight="300" WindowStartupLocation="CenterOwner" PreviewKeyDown="FindShortcut">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+            <Label Content="_Pesquisar por texto, autor ou tipo" Target="{Binding ElementName=SearchText}" Padding="0,0,0,3"/>
+            <TextBox Name="SearchText" TextChanged="QueryChanged" Padding="5,3" AutomationProperties.Name="Pesquisar nos comentários e respostas"/>
+        </StackPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <StackPanel Margin="0,0,6,3"><Label Content="_Tipo" Target="{Binding ElementName=Kind}"/><ComboBox Name="Kind" MinWidth="100" SelectionChanged="ApplyFilters"/></StackPanel>
+            <StackPanel Margin="0,0,6,3"><Label Content="_Autor" Target="{Binding ElementName=Author}"/><ComboBox Name="Author" MinWidth="100" MaxWidth="190" SelectionChanged="ApplyFilters"/></StackPanel>
+            <StackPanel Margin="0,0,6,3"><Label Content="_Estado" Target="{Binding ElementName=State}"/><ComboBox Name="State" MinWidth="100" SelectionChanged="ApplyFilters"/></StackPanel>
+            <StackPanel Margin="0,0,6,3"><Label Content="_Cor" Target="{Binding ElementName=Color}"/><ComboBox Name="Color" MinWidth="90" SelectionChanged="ApplyFilters"/></StackPanel>
+            <StackPanel Margin="0,0,6,3"><Label Content="Con_ferência" Target="{Binding ElementName=Checkmark}"/><ComboBox Name="Checkmark" MinWidth="100" SelectionChanged="ApplyFilters"/></StackPanel>
+        </WrapPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Content="Fechar" IsCancel="True" Padding="8,3" Margin="5,0,0,0"/>
+            <Button DockPanel.Dock="Right" Name="OpenPage" Content="Ir para a página" IsDefault="True" Padding="8,3" Click="Go" IsEnabled="False"/>
+            <Button DockPanel.Dock="Left" Name="ClearFilters" Content="Limpar filtros" Padding="8,3" Click="Reset" Margin="0,0,8,0"/>
+            <TextBlock Name="Message" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+        <DataGrid Name="Results" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single"
+                  SelectionChanged="SelectComment" MouseDoubleClick="OpenRow" ClipboardCopyMode="None">
+            <DataGrid.InputBindings>
+                <KeyBinding Key="C" Modifiers="Ctrl" Command="{x:Static viewing:CommentTextClipboard.Copy}"
+                            CommandParameter="{Binding SelectedItem.Text, ElementName=Results}"/>
+            </DataGrid.InputBindings>
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow"><Setter Property="viewing:CommentTextClipboard.Text" Value="{Binding Text}"/></Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Página" Binding="{Binding Page}" Width="55"/>
+                <DataGridTextColumn Header="Tipo" Binding="{Binding Type}" Width="100"/>
+                <DataGridTextColumn Header="Autor" Binding="{Binding Author}" Width="105"/>
+                <DataGridTextColumn Header="Comentário" Binding="{Binding Text}" Width="*" MinWidth="120"/>
+                <DataGridTextColumn Header="Estado" Binding="{Binding Status}" Width="90"/>
+                <DataGridCheckBoxColumn Header="Conferido" Binding="{Binding Marked}" Width="75"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</Window>

@@ -20,6 +20,10 @@ using Serilog;
 
 namespace PDFStudio.UI.Viewing;
 
+public enum PdfPageDisplay { Continuous, Single, Facing, FacingContinuous }
+
+public sealed record PdfPageSpread(PdfPageViewModel? Left, PdfPageViewModel? Right, bool PadRight);
+
 /// <summary>Como o zoom foi escolhido.</summary>
 public enum PdfZoomMode
 {
@@ -31,6 +35,8 @@ public enum PdfZoomMode
 
     /// <summary>Cabe a pagina inteira na janela.</summary>
     FitPage,
+
+    FitHeight,
 }
 
 /// <summary>
@@ -50,7 +56,7 @@ public enum PdfZoomMode
 /// certo e o numero de <c>_generation</c> comparado antes de aplicar.
 /// </para>
 /// </remarks>
-public sealed class PdfViewerViewModel : ObservableObject, IDisposable
+public sealed partial class PdfViewerViewModel : ObservableObject, IDisposable, IAsyncDisposable
 {
     /// <summary>Paginas renderizadas alem das visiveis, de cada lado.</summary>
     public const int DefaultPreRenderMargin = 2;
@@ -61,23 +67,27 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     private const int MaxConcurrentRenders = 4;
 
     private RenderTarget _renderTarget;
+    private readonly RenderTarget _baseline;
     private long _renderRevision;
     private readonly PageBitmapCache _cache;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _zoomTimer;
     private readonly PriorityQueue<int, double> _queue = new();
-    private readonly HashSet<int> _queued = new();
+    private readonly HashSet<(int Page, long Generation)> _rendering = new();
     private readonly HashSet<int> _desired = new();
     private readonly object _gate = new();
 
     private CancellationTokenSource _cancellation = new();
     private long _generation;
     private int _activeRenders;
+    private int _activeDetailRenders;
+    private TaskCompletionSource? _rendersDrained;
     private bool _disposed;
 
     private PageLayout? _layout;
-    private PdfZoomMode _zoomMode = PdfZoomMode.FitWidth;
+    private PdfZoomMode _zoomMode = PdfZoomMode.FitPage;
     private double _zoom = 1.0;
+    private (int Page, double FractionY, double ViewportY, Action Refine)? _pointerZoom;
     private double _dpiScale = 1.0;
     private double _viewportTop;
     private double _viewportHeight;
@@ -92,6 +102,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     private bool _hasSelection;
     private TextAnchor? _selectionStart;
     private TextAnchor? _selectionEnd;
+    private (int Page, PdfPoint Origin)? _columnSelection;
+    private double _selectionZoom = 1;
+    private SelectionResolver.DocumentSelection? _allText;
+    private CancellationTokenSource? _selectingAll;
+    private PageRange _allHighlightRange = PageRange.Empty;
     private SelectionResult? _selection;
     private readonly HashSet<int> _pagesNeedingOverlay = new();
     private readonly HashSet<int> _pagesWithOverlays = new();
@@ -102,10 +117,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     private string? _selectedObjectId;
     private string? _hoveredObjectId;
     private string? _hoveredTooltip;
+    private string? _pageHover;
     private readonly HashSet<int> _pagesWithObjectOverlays = new();
 
     // --- S11: edicao no lugar ---
-    private ITextEngine _textEngine = new TextEngine();
+    private ITextEngine _textEngine;
     private InlineTextEdit? _activeEdit;
     private int _activeEditPage = -1;
     private string? _editMessage;
@@ -152,9 +168,19 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         ArgumentNullException.ThrowIfNull(renderService);
 
         _renderTarget = new RenderTarget(document, renderService);
+        _textEngine = new TextEngine(null, null, complexLayout: new WindowsTextShaper(),
+            originalFace: text => DraftFonts.OriginalFontFile(SourcePath, text));
+        // Thumbnails, OCR and the analysis pipeline use the opening snapshot throughout the tab's lifetime.
+        _baseline = _renderTarget;
+        _baseline.AddRef();
         _cache = new PageBitmapCache();
         _dispatcher = Dispatcher.CurrentDispatcher;
+        PreviousViewCommand = new RelayCommand(() => RestoreView(_pastViews, _futureViews), () => _pastViews.Count > 0);
+        NextViewCommand = new RelayCommand(() => RestoreView(_futureViews, _pastViews), () => _futureViews.Count > 0);
         TextStyle = new TextStylePanelViewModel(_fontCatalog);
+        ConvertTextColorCommand = new RelayCommand<string>(ConvertTextColor, CanConvertTextColor);
+        PositionSelectedTextCommand = new AsyncRelayCommand(PositionSelectedText, () => IsEditMode && Stack != null && SelectedObject?.CanMove == true);
+        ResizeTextBoxCommand = new AsyncRelayCommand(ResizeTextBox, () => CanResizeTextBox);
         Insertion = new TextInsertionPanelViewModel(_fontCatalog);
         Insertion.PropertyChanged += (_, _) => OnPropertyChanged(nameof(HasUnsavedEdits));
 
@@ -170,6 +196,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // como duplo clique (ver o remarks da propriedade).
         EditSelectedTextCommand = new RelayCommand(
             () => EditSelectedText(), () => CanEditSelectedText);
+        EditParagraphCommand = new RelayCommand(() => EditSelectedText(paragraph: true), () => CanEditSelectedText);
         DeleteSelectedTextCommand = new RelayCommand(
             () => DeleteSelectedText(), () => CanDeleteSelectedText);
         MergeSelectedWithNextLineCommand = new RelayCommand(
@@ -195,7 +222,19 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     public string FilePath => CurrentRenderDocument.FilePath;
     public string SourcePath => CurrentRenderDocument.SourcePath;
+    internal DocumentFontFamilies DraftFonts { get; } = new();
     public string SourceSha256 => CurrentRenderDocument.SourceSha256;
+    public string BaselineSha256 => _baseline.Document.SourceSha256;
+
+    public IDisposable RetainCurrentRevision()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _renderTarget.AddRef();
+            return new RevisionLease(_renderTarget);
+        }
+    }
 
     /// <summary>Incrementado toda vez que um bitmap renderizado é aplicado em uma página.</summary>
     public long RenderRevision => Interlocked.Read(ref _renderRevision);
@@ -229,10 +268,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
     }
 
+    public const double ActualSizeScale = 96d / 72;
     public const double MinZoom = 0.10;
-    public const double MaxZoom = 8.00;
+    public const double MaxZoom = 32 * ActualSizeScale;
 
-    public int ZoomPercent => (int)Math.Round(_zoom * 100);
+    public double ExactZoomPercent => _zoom * 100 / ActualSizeScale;
+    public int ZoomPercent => (int)Math.Round(ExactZoomPercent);
 
     public PdfZoomMode ZoomMode
     {
@@ -258,10 +299,220 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     /// <summary>Pagina atual (1-based) para a barra de status.</summary>
     public int CurrentPage => _currentPageIndex + 1;
+    private void NotifyCurrentPage()
+    {
+        OnPropertyChanged(nameof(CurrentPage));
+        OnPropertyChanged(nameof(CurrentPageLabel));
+    }
+    public IReadOnlyDictionary<int, string> PageLabels { get; private set; } = new Dictionary<int, string>();
+    public string CurrentPageLabel => PageLabels.TryGetValue(_currentPageIndex, out var label) ? label : CurrentPage.ToString(CultureInfo.CurrentCulture);
+    internal long PageNavigationSerial { get; private set; }
 
-    public Thickness PageMargin => new(0, 0, 0, PageLayout.DefaultPageMargin);
+    private PdfPageDisplay _displayMode;
+    public PdfPageDisplay DisplayMode
+    {
+        get => _displayMode;
+        set
+        {
+            if (value == _displayMode) return;
+            RememberView();
+            _displayMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsFacingPages));
+            OnPropertyChanged(nameof(DisplayedPages));
+            OnPropertyChanged(nameof(PageMargin));
+            RefreshSpreads();
+            RebuildLayout(_viewportTop);
+            if (Pages.Count > 0) ScrollToPage(_currentPageIndex);
+        }
+    }
+    public bool IsFacingPages => _displayMode is PdfPageDisplay.Facing or PdfPageDisplay.FacingContinuous;
+    public bool IsContinuous => _displayMode is PdfPageDisplay.Continuous or PdfPageDisplay.FacingContinuous;
+    public IReadOnlyList<PdfPageSpread> DisplayedSpreads { get; private set; } = [];
+    private void RefreshSpreads()
+    {
+        var rows = new List<PdfPageSpread>();
+        if (_displayMode == PdfPageDisplay.FacingContinuous && Pages.Count > 0)
+        {
+            if (ShowCoverPage) rows.Add(new(null, Pages[0], false));
+            for (int i = ShowCoverPage ? 1 : 0; i < Pages.Count; i += 2)
+                rows.Add(new(Pages[i], i + 1 < Pages.Count ? Pages[i + 1] : null, ShowCoverPage && i + 1 == Pages.Count));
+        }
+        DisplayedSpreads = rows;
+        OnPropertyChanged(nameof(DisplayedSpreads));
+    }
+    private bool _showCoverPage;
+    public bool ShowCoverPage
+    {
+        get => _showCoverPage;
+        set
+        {
+            if (_showCoverPage == value) return;
+            RememberView();
+            SetProperty(ref _showCoverPage, value);
+            RefreshSpreads();
+            if (_displayMode == PdfPageDisplay.FacingContinuous) RebuildLayout(_viewportTop);
+            OnPropertyChanged(nameof(DisplayedPages));
+            OnPropertyChanged(nameof(PageMargin));
+            if (IsFacingPages && Pages.Count > 0) ScrollToPage(_currentPageIndex);
+        }
+    }
+    private int _viewRotation;
+    public int ViewRotation
+    {
+        get => _viewRotation;
+        set
+        {
+            if (value % 90 != 0) return;
+            int angle = (value % 360 + 360) % 360;
+            if (angle == _viewRotation) return;
+            RememberView();
+            SetProperty(ref _viewRotation, angle);
+            RefreshTextProperties();
+            var page = _currentPageIndex;
+            _pointerZoom = null;
+            RebuildLayout(0);
+            ApplyZoomMode();
+            ScrollToPage(page);
+        }
+    }
+    private PdfSize RotatedSize(PdfSize page) => ViewRotation is 90 or 270 ? new(page.Height, page.Width) : page;
+    internal Point RotateFraction(double x, double y) => ViewRotation switch
+    {
+        90 => new(1 - y, x), 180 => new(1 - x, 1 - y), 270 => new(y, 1 - x), _ => new(x, y)
+    };
+    public PageGridSettings GridSettings
+    {
+        get;
+        set
+        {
+            var previous = field.Unit;
+            if (!SetProperty(ref field, value) || previous == value.Unit) return;
+            TextLeftPosition = ConvertCoordinate(TextLeftPosition, previous, value.Unit);
+            TextTopPosition = ConvertCoordinate(TextTopPosition, previous, value.Unit);
+            TextBoxWidth = ConvertCoordinate(TextBoxWidth, previous, value.Unit);
+            TextBoxHeight = ConvertCoordinate(TextBoxHeight, previous, value.Unit);
+        }
+    } = new();
+    private bool _showGrid, _snapToGrid, _showRulers, _showPointerCoordinates;
+    public IReadOnlyList<PageGuide> Guides { get; private set => SetProperty(ref field, value); } = [];
+    public bool ShowGuides { get; set => SetProperty(ref field, value); } = true;
+    public bool SnapToGuides { get; set => SetProperty(ref field, value); } = true;
+    public void SetGuides(IEnumerable<PageGuide> guides) =>
+        Guides = guides.Where(g => double.IsFinite(g.Position) && g.Position >= 0).Distinct().ToArray();
+    public bool ShowGrid { get => _showGrid; set => SetProperty(ref _showGrid, value); }
+    public bool ShowRulers { get => _showRulers; set => SetProperty(ref _showRulers, value); }
+    public bool ShowPointerCoordinates { get => _showPointerCoordinates; set => SetProperty(ref _showPointerCoordinates, value); }
+    public bool SnapToGrid
+    {
+        get => _snapToGrid;
+        set { if (SetProperty(ref _snapToGrid, value) && value) ShowGrid = true; }
+    }
+    private double OnGrid(double points) => Math.Round(points / GridSettings.SpacingPt, MidpointRounding.AwayFromZero) * GridSettings.SpacingPt;
+    public ModelBounds SnapPlacement(ModelBounds bounds, double pageHeight)
+    {
+        double Snap(double position, bool vertical)
+        {
+            var target = SnapToGrid ? OnGrid(position) : position;
+            if (!ShowGuides || !SnapToGuides) return target;
+            var nearest = Guides.Where(g => g.Vertical == vertical && Math.Abs(g.Position - position) <= 6 / Zoom)
+                .OrderBy(g => Math.Abs(g.Position - position)).FirstOrDefault(new PageGuide(vertical, target));
+            return nearest.Position;
+        }
+        return bounds.Offset(Snap(bounds.Left, true) - bounds.Left, pageHeight - Snap(pageHeight - bounds.Top, false) - bounds.Top);
+    }
+    private bool _useHandTool;
+    public bool ShowLoupe { get; set => SetProperty(ref field, value); }
+    public bool UseHandTool
+    {
+        get => _useHandTool;
+        set
+        {
+            if (value && IsEditMode)
+            {
+                if (!CommitPendingText()) return;
+                IsEditMode = false;
+            }
+            SetProperty(ref _useHandTool, value);
+        }
+    }
+    internal void FocusDisplayedPage(int index)
+    {
+        if (!IsFacingPages || index == _currentPageIndex) return;
+        var spread = DisplayedRange();
+        if (!IsContinuous && (index < spread.Start || index > spread.End)) return;
+        _currentPageIndex = index;
+        NotifyCurrentPage();
+    }
+    public IEnumerable<PdfPageViewModel> DisplayedPages
+    {
+        get
+        {
+            if (IsContinuous) return Pages;
+            var range = DisplayedRange();
+            if (range.End < range.Start || Pages.Count <= range.End) return [];
+            return range.End == range.Start ? [Pages[range.Start]] : [Pages[range.Start], Pages[range.End]];
+        }
+    }
+    private bool _showPageGaps = true;
+    public bool ShowPageGaps
+    {
+        get => _showPageGaps;
+        set
+        {
+            if (!SetProperty(ref _showPageGaps, value)) return;
+            OnPropertyChanged(nameof(PageMargin));
+            ApplyZoomMode();
+            ScheduleLayoutRebuild();
+        }
+    }
+    public Thickness PageMargin
+    {
+        get
+        {
+            double gap = IsFacingPages && ShowPageGaps ? 6 : 0;
+            double bottom = ShowPageGaps ? PageLayout.DefaultPageMargin : 0;
+            if (_displayMode == PdfPageDisplay.FacingContinuous) return new(0, 0, gap, bottom);
+            var spread = DisplayedRange();
+            if (!IsFacingPages || !ShowCoverPage || (uint)_currentPageIndex >= PageSizes.Count ||
+                spread.Start != spread.End) return new(0, 0, gap, bottom);
+            double blank = RotatedSize(PageSizes[_currentPageIndex]).Width * _zoom + gap;
+            return _currentPageIndex == 0 ? new(blank, 0, gap, bottom) : new(0, 0, blank + gap, bottom);
+        }
+    }
 
-    private bool _isSmartDarkMode;
+    private PageRange DisplayedRange()
+    {
+        if (!IsFacingPages || ShowCoverPage && _currentPageIndex == 0) return new(_currentPageIndex, Math.Min(_currentPageIndex, PageCount - 1));
+        int start = ShowCoverPage ? 1 : 0;
+        int first = start + (_currentPageIndex - start) / 2 * 2;
+        return new PageRange(first, Math.Min(first + 1, PageCount - 1));
+    }
+    private PageRange RenderRange() => !IsContinuous ? DisplayedRange() :
+        _viewportKnown && _layout is not null ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, EffectivePreRenderMargin) :
+        new PageRange(0, Math.Min(PageCount - 1, 3));
+
+    private PageReadingColors _readingColors;
+    private bool _showLineWeights = true;
+    private bool _showComments = true;
+    public bool ShowComments
+    {
+        get => _showComments;
+        set
+        {
+            if (!SetProperty(ref _showComments, value)) return;
+            ClearHover();
+            RefreshPageAppearance();
+            MarkPaintedPagesDirty();
+            MarkVisiblePagesDirty();
+            RefreshOverlays();
+        }
+    }
+    public bool ShowLineWeights
+    {
+        get => _showLineWeights;
+        set { if (SetProperty(ref _showLineWeights, value)) RefreshPageAppearance(); }
+    }
 
     /// <summary>Margem efetiva de pré-renderização (0 em zoom >= 300% para preservar memória).</summary>
     public int EffectivePreRenderMargin => _zoom >= 3.0 ? 0 : DefaultPreRenderMargin;
@@ -269,20 +520,29 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Inverte inteligentemente páginas claras para leitura confortável em modo escuro.</summary>
     public bool IsSmartDarkMode
     {
-        get => _isSmartDarkMode;
+        get => ReadingColors == PageReadingColors.SmartDark;
+        set => ReadingColors = value ? PageReadingColors.SmartDark : PageReadingColors.Original;
+    }
+
+    public PageReadingColors ReadingColors
+    {
+        get => _readingColors;
         set
         {
-            if (SetProperty(ref _isSmartDarkMode, value))
+            if (SetProperty(ref _readingColors, value))
             {
-                CancelPending();
-                _cache.Clear();
-                foreach (var page in Pages)
-                {
-                    page.Image = null;
-                }
-                RequestVisibleRange();
+                OnPropertyChanged(nameof(IsSmartDarkMode));
+                RefreshPageAppearance();
             }
         }
+    }
+
+    private void RefreshPageAppearance()
+    {
+        CancelPending();
+        _cache.Clear();
+        foreach (var page in Pages) page.Image = null;
+        RequestVisibleRange();
     }
 
     /// <summary>
@@ -290,6 +550,47 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// do monitor, para que a pagina saia nítida em telas de alta densidade.
     /// </summary>
     private double RenderScale => _zoom * _dpiScale;
+    internal const int OverviewPixels = 2560;
+    internal long RenderGeneration => Interlocked.Read(ref _generation);
+    internal bool SupportsDetail => !_disposed && CurrentRenderDocument.SupportsRegionRendering;
+
+    internal async Task<BitmapSource?> RenderDetailAsync(int page, SkiaSharp.SKRectI region, CancellationToken token, double magnification = 1)
+    {
+        RenderTarget target;
+        lock (_gate)
+        {
+            if (_disposed) return null;
+            target = _layerView ?? _renderTarget;
+            target.AddRef();
+            _activeDetailRenders++;
+        }
+        try
+        {
+            // The region uses displayed pixels, including while a zoom change awaits layout.
+            double displayedWidth = Pages[page].Width;
+            var scale = (displayedWidth > 0 && PageSizes[page].Width > 0
+                ? displayedWidth / PageSizes[page].Width * DpiScale : RenderScale) * magnification;
+            var colors = ReadingColors;
+            var weights = ShowLineWeights;
+            var comments = ShowComments;
+            return await Task.Run(() =>
+            {
+                using var bitmap = target.Document.RenderForDisplay(page, scale, region, comments, !weights, token);
+                token.ThrowIfCancellationRequested();
+                SmartDarkInverter.Apply(bitmap, colors);
+                return SkiaBitmapConverter.ToBitmapSource(bitmap);
+            }, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            target.Release();
+            lock (_gate)
+            {
+                _activeDetailRenders--;
+                SignalRenderDrain();
+            }
+        }
+    }
 
     /// <summary>Pedido para a view rolar ate um offset vertical (em DIPs).</summary>
     public event EventHandler<double>? ScrollToOffsetRequested;
@@ -307,6 +608,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _textProvider, value))
             {
+                ClearSelection();
+                ResetCursorToPage();
                 OnPropertyChanged(nameof(CanSelectText));
             }
         }
@@ -332,7 +635,38 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Texto selecionado, pronto para a area de transferencia.</summary>
-    public string SelectedText => _selection?.Text ?? string.Empty;
+    public string SelectedText => _allText?.Text ?? _selection?.Text ?? string.Empty;
+
+    public IReadOnlyDictionary<int, HashSet<PdfRect>>? SelectedWordBounds() => _allText is not null ? null :
+        (_selection?.Highlights ?? []).GroupBy(h => h.Page).ToDictionary(g => g.Key, g => g.Select(h => h.SourceBounds).ToHashSet());
+
+    public async Task SelectAllTextAsync(string path)
+    {
+        ClearSelection();
+        using var pending = new CancellationTokenSource();
+        _selectingAll = pending;
+        try
+        {
+            var all = await Task.Run(() => SelectionResolver.ReadDocument(path, pending.Token), pending.Token);
+            if (pending.IsCancellationRequested || _disposed || all.Text.Length == 0) return;
+            _allText = all;
+            HasSelection = true;
+            OnPropertyChanged(nameof(SelectedText));
+            UpdateAllTextOverlays();
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        finally { if (ReferenceEquals(_selectingAll, pending)) _selectingAll = null; }
+    }
+
+    private void UpdateAllTextOverlays()
+    {
+        var range = _allText is null ? PageRange.Empty : RenderRange();
+        if (range == _allHighlightRange) return;
+        for (int i = _allHighlightRange.Start; i <= _allHighlightRange.End; i++) _pagesNeedingOverlay.Add(i);
+        for (int i = range.Start; i <= range.End; i++) _pagesNeedingOverlay.Add(i);
+        _allHighlightRange = range;
+        RefreshOverlays();
+    }
 
     /// <summary>
     /// Geometria de uma pagina: o unico caminho entre pontos PDF e o controle.
@@ -365,18 +699,25 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         var text = _textProvider?.GetPageText(pageIndex);
         if (text is not null && text.HasGeometry)
         {
-            return new PageGeometry(text.PageWidthPt, text.PageHeightPt, text.Rotation, _zoom);
+            return ExtractedTextGeometry(text, _zoom);
         }
 
         var displayed = PageSizes[pageIndex];
         return new PageGeometry(displayed.Width, displayed.Height, 0, _zoom);
     }
 
+    private static PageGeometry ExtractedTextGeometry(PageText text, double scale) =>
+        new PageGeometry(text.PageWidthPt, text.PageHeightPt, text.Rotation, scale);
+
+    public PageGeometry GetRenderedPageGeometry(PdfSize pageSize) =>
+        new PageGeometry(pageSize.Width, pageSize.Height, ViewRotation, 1);
+
     /// <summary>
     /// Publica o resultado de uma busca e pinta os destaques.
     /// </summary>
     public void SetSearchResults(IReadOnlyList<SearchHit> hits)
     {
+        MarkAllSearchPagesDirty();
         _searchHits = hits ?? Array.Empty<SearchHit>();
         _currentMatchIndex = _searchHits.Count > 0 ? 0 : -1;
 
@@ -457,8 +798,17 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     // ----------------------------------------------------- S06: selecao ----
 
     /// <summary>Começa uma selecao a partir do ponto clicado (DIPs na pagina).</summary>
-    public void BeginSelection(int pageIndex, double x, double y)
+    public void BeginSelection(int pageIndex, double x, double y, bool column = false)
     {
+        if (_allText is not null || _selectingAll is not null) ClearSelection();
+        if (column && _textProvider is not null && pageIndex >= 0 && pageIndex < PageSizes.Count)
+        {
+            ClearSelection();
+            _columnSelection = (pageIndex, GetGeometry(pageIndex).ToPoints(x, y));
+            return;
+        }
+        _columnSelection = null;
+        if (PointCursor(pageIndex,x,y,false)) return;
         var anchor = AnchorAt(pageIndex, x, y);
         if (anchor is null)
         {
@@ -474,6 +824,16 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Arrasta a selecao ate o ponto (mouse move com botao pressionado).</summary>
     public void ExtendSelection(int pageIndex, double x, double y)
     {
+        if (_columnSelection is { } column && _textProvider is not null)
+        {
+            if (pageIndex != column.Page) return;
+            var geometry = GetGeometry(pageIndex);
+            var end = geometry.ToPoints(x, y);
+            var bounds = PdfRect.FromEdges(column.Origin.X, column.Origin.Y, end.X, end.Y);
+            ShowSelection(SelectionResolver.ResolveColumn(_textProvider.GetPageText(pageIndex), geometry, bounds));
+            return;
+        }
+        if (_cursorAnchor != null && PointCursor(pageIndex,x,y,true)) return;
         if (_selectionStart is null)
         {
             return;
@@ -503,15 +863,20 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     public void ClearSelection()
     {
-        if (_selectionStart is null && _selectionEnd is null)
+        _cursorAnchor = null;
+        _selectingAll?.Cancel();
+        if (_selectionStart is null && _selectionEnd is null && _columnSelection is null && _selection is null && _allText is null)
         {
             return;
         }
 
         MarkSelectionPagesDirty();
+        _columnSelection = null;
         _selectionStart = null;
         _selectionEnd = null;
         _selection = null;
+        _allText = null;
+        UpdateAllTextOverlays();
         HasSelection = false;
         OnPropertyChanged(nameof(SelectedText));
         RefreshOverlays();
@@ -549,14 +914,18 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        MarkSelectionPagesDirty();
-
-        _selection = SelectionResolver.Resolve(
+        ShowSelection(SelectionResolver.Resolve(
             _textProvider,
             GetGeometry,
             _selectionStart.Value,
-            _selectionEnd.Value);
+            _selectionEnd.Value));
+    }
 
+    private void ShowSelection(SelectionResult result)
+    {
+        MarkSelectionPagesDirty();
+        _selection = result;
+        _selectionZoom = Zoom;
         HasSelection = !_selection.IsEmpty;
         OnPropertyChanged(nameof(SelectedText));
 
@@ -577,8 +946,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _objectProvider, value))
             {
+                SetFocusedFormField(null);
                 OnPropertyChanged(nameof(CanInspectObjects));
                 _pagesNeedingOverlay.UnionWith(_pagesWithObjectOverlays);
+                _pagesNeedingOverlay.UnionWith(_pagesWithCommentPopups);
                 MarkVisiblePagesDirty();
                 RefreshOverlays();
 
@@ -610,16 +981,24 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// mexe so nas colecoes de overlay.
     /// </para>
     /// </remarks>
+    public string? ArchiveReadLevel { get; init; }
+    public string? ProtectedViewReason { get; init; }
+    public bool IsProtectedView => ProtectedViewReason is not null;
+    public bool IsRestrictedReadOnly => ArchiveReadLevel is not null || ProtectedViewReason is not null;
     public bool IsEditMode
     {
         get => _isEditMode;
         set
         {
+            if (value && IsRestrictedReadOnly) return;
+            if (_isEditMode && !value && !CommitPendingText()) { OnPropertyChanged(); return; }
             if (!SetProperty(ref _isEditMode, value))
             {
                 return;
             }
 
+            ResetCursorToPage();
+            if (value) UseHandTool = false;
             if (!value)
             {
                 // Desligar tambem precisa limpar o que ja foi construido.
@@ -736,7 +1115,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// poligonos, o que quebraria essa identidade. Entao o tooltip vem do
     /// objeto que o <b>hit-test do modelo</b> apontou.
     /// </remarks>
-    public string? HoverTooltip => _hoveredTooltip;
+    public string? HoverTooltip => _pageHover ?? _hoveredTooltip;
 
     /// <summary>
     /// Objeto sob um ponto, em pixels de dispositivo relativos a pagina.
@@ -753,7 +1132,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         var page = _objectProvider?.GetPageModel(pageIndex);
         return page is null
             ? null
-            : TextObjectHitTester.HitTest(page, TextObjectHitTester.DisplayGeometry(page, _zoom), xPx, yPx);
+            : TextObjectHitTester.HitTest(page, TextObjectHitTester.DisplayGeometry(page, _zoom), xPx, yPx,WrittenTextShapes);
     }
 
     /// <summary>
@@ -773,10 +1152,119 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         var page = _objectProvider?.GetPageModel(pageIndex);
         return page is null
             ? PageObjectHit.Empty
-            : PageObjectHitTester.Pick(page, TextObjectHitTester.DisplayGeometry(page, _zoom), xPx, yPx);
+            : PageObjectHitTester.Pick(page, TextObjectHitTester.DisplayGeometry(page, _zoom), xPx, yPx,WrittenTextShapes);
     }
 
     public event EventHandler<(int PageIndex, double NormalizedX, double NormalizedY)>? ScannedPagePointClicked;
+    public ScannedRegionPanelViewModel? ScannedRegions { get; set; }
+    public event EventHandler<(PdfFormField Field, bool Activate)>? FormFieldInvoked;
+    private PdfFormField? _focusedFormField;
+    public PdfFormField? FocusedFormField => _focusedFormField;
+    private bool _highlightFormFields;
+    private bool _showFormTabNumbers;
+    private PageRange? _formOverlayRange;
+    public bool HighlightFormFields
+    {
+        get => _highlightFormFields;
+        set
+        {
+            if (!SetProperty(ref _highlightFormFields, value)) return;
+            RefreshFormOverlays();
+        }
+    }
+
+    public bool ShowFormTabNumbers
+    {
+        get => _showFormTabNumbers;
+        set { if (SetProperty(ref _showFormTabNumbers, value)) RefreshFormOverlays(); }
+    }
+
+    private void RefreshFormOverlays()
+    {
+        _formOverlayRange = null;
+        MarkPaintedPagesDirty();
+        MarkVisiblePagesDirty();
+        RefreshOverlays();
+    }
+
+    private void SetFocusedFormField(PdfFormField? field)
+    {
+        if (_focusedFormField == field) return;
+        if (_focusedFormField is not null) _pagesNeedingOverlay.Add(_focusedFormField.PageIndex);
+        _focusedFormField = field;
+        OnPropertyChanged(nameof(FocusedFormField));
+        if (field is not null) _pagesNeedingOverlay.Add(field.PageIndex);
+        RefreshOverlays();
+    }
+
+    public bool InvokeFormFieldAt(int pageIndex, double pixelX, double pixelY)
+    {
+        if (IsRestrictedReadOnly || FormFieldInvoked is null || IsEditMode || GetPageModel(pageIndex) is not { } page) return false;
+        var transform = page.DisplayToPage;
+        var (x, y) = transform.Transform(pixelX / Zoom, page.HeightPt - pixelY / Zoom);
+        var field = page.FormFields.LastOrDefault(f => f.CanFill && f.IsVisibleOnPage && x >= f.Bounds.Left && x <= f.Bounds.Right &&
+            y >= f.Bounds.Bottom && y <= f.Bounds.Top);
+        SetFocusedFormField(field);
+        if (field is null) return false;
+        FormFieldInvoked.Invoke(this, (field, true));
+        return true;
+    }
+
+    public bool NavigateFormFields(bool backwards, PdfFormField? from = null)
+    {
+        if (FormFieldInvoked is null || IsEditMode || CanInsertText || CanInsertImage || _objectProvider is null) return false;
+        var current = from ?? _focusedFormField;
+        for (int pageIndex = current?.PageIndex ?? CurrentPage - 1; pageIndex >= 0 && pageIndex < PageCount;
+            pageIndex += backwards ? -1 : 1)
+        {
+            if (GetPageModel(pageIndex) is not { } page) continue;
+            var order = PDFStudio.Core.Forms.AcroFormEngine.NavigationOrder(page);
+            var sequence = backwards ? order.Reverse() : order;
+            if (current?.PageIndex == pageIndex && order.Contains(current)) sequence = sequence.SkipWhile(f => f != current).Skip(1);
+            if (sequence.FirstOrDefault() is not { } next) continue;
+            SetFocusedFormField(next);
+            GoToPage(pageIndex + 1);
+            FormFieldInvoked.Invoke(this, (next, false));
+            return true;
+        }
+        SetFocusedFormField(null);
+        return false;
+    }
+
+    public bool ActivateFocusedFormField()
+    {
+        if (IsRestrictedReadOnly || IsEditMode || FormFieldInvoked is null || _focusedFormField?.CanFill != true ||
+            CurrentPage != _focusedFormField.PageIndex + 1) return false;
+        FormFieldInvoked.Invoke(this, (_focusedFormField, true));
+        return true;
+    }
+
+    public void ActivateFormButton(PdfFormField field)
+    {
+        if (!field.CanFill || !field.IsActionButton || GetPageModel(field.PageIndex)?.FormFields.Contains(field) != true) return;
+        switch (field.ButtonAction)
+        {
+            case PdfFormActionKind.FirstPage: GoToFirstPage(); break;
+            case PdfFormActionKind.PreviousPage: GoToPreviousPage(); break;
+            case PdfFormActionKind.NextPage: GoToNextPage(); break;
+            case PdfFormActionKind.LastPage: GoToLastPage(); break;
+            case PdfFormActionKind.GoToPage: GoToPage(field.DestinationPageIndex + 1); break;
+            case PdfFormActionKind.ResetForm: ResetFormFields(field.ResetFieldNames, field.ExcludeResetFields); break;
+        }
+    }
+
+    public void ResetFormFields(IReadOnlyList<string>? names = null, bool exclude = false)
+    {
+        if (_stack is null || _objectProvider is null) return;
+        var selected = Enumerable.Range(0, PageCount).SelectMany(i => GetPageModel(i)?.FormFields ?? [])
+            .Where(f => f.CanFill && (names is null || names.Any(name => f.Name == name ||
+                f.Name.StartsWith(name + ".", StringComparison.Ordinal)) != exclude)).ToArray();
+        foreach (var field in selected.Where(f => f.IsPassword)) field.ClearTransientInput();
+        var reset = new ResetFormFieldsCommand(selected);
+        if (!reset.HasChanges) return;
+        _stack.Push(reset);
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+    }
 
     /// <summary>Seleciona o objeto sob o ponto, ou limpa a selecao se nao houver.</summary>
     public void SelectObjectAt(int pageIndex, double xPx, double yPx)
@@ -934,6 +1422,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Descricao da imagem selecionada, para o inspetor.</summary>
     public string ImageSamplesText => _selectedImage is null
         ? "-"
+        : _selectedImage.Replacement?.SelectedImage is { } replacement
+        ? $"{replacement.Width} x {replacement.Height} px (8 bpc)"
         : string.Create(
             System.Globalization.CultureInfo.InvariantCulture,
             $"{_selectedImage.WidthInSamples} x {_selectedImage.HeightInSamples} px " +
@@ -947,12 +1437,13 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             $"{_selectedImage.EffectiveDpi:0.#} dpi");
 
     /// <summary>Espaco de cor declarado, ou o que a imagem inline nao declara.</summary>
-    public string ImageColorSpaceText => _selectedImage?.ColorSpace ?? "nao declarado";
+    public string ImageColorSpaceText => _selectedImage?.Replacement?.SelectedImage?.ColorSpace ?? _selectedImage?.ColorSpace ?? "Não declarado";
 
     /// <summary>Filtros declarados, na ordem do PDF.</summary>
-    public string ImageFiltersText => _selectedImage is null || _selectedImage.Filters.Count == 0
+    public string ImageFiltersText => _selectedImage?.Replacement?.SelectedImage?.FilterName ??
+        (_selectedImage is null || _selectedImage.Filters.Count == 0
         ? "sem filtro (bytes crus)"
-        : string.Join(", ", _selectedImage.Filters);
+        : string.Join(", ", _selectedImage.Filters));
 
     /// <summary>Caixa corrente da imagem, em pontos.</summary>
     public string ImageBoundsText => _selectedImage is null
@@ -1139,6 +1630,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
         var nova = ImageDragPlanner.BoundsFromDrag(
             _imageDragOriginal, _imageDragHandle, ponto.X - _imageDragAnchorX, ponto.Y - _imageDragAnchorY);
+        if ((SnapToGrid || ShowGuides && SnapToGuides && Guides.Count > 0) && _imageDragHandle is null && nova != _imageDragOriginal)
+            nova = SnapPlacement(nova, page.HeightPt);
 
         // A caixa anda mesmo abaixo do piso: o usuario ve o que esta fazendo e a
         // recusa aparece no fim. Travar a caixa no piso daria a impressao de que
@@ -1325,6 +1818,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         get => _isImageInsertMode;
         set
         {
+            if (value && IsRestrictedReadOnly) return;
+            if (value && !_isImageInsertMode && !CommitPendingText()) { OnPropertyChanged(); return; }
             if (!SetProperty(ref _isImageInsertMode, value))
             {
                 return;
@@ -1421,6 +1916,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </para>
     /// </remarks>
     public IRelayCommand EditSelectedTextCommand { get; }
+    public IRelayCommand EditParagraphCommand { get; }
 
     /// <summary>Remove o objeto de texto selecionado (ou apaga seu conteudo).</summary>
     public IRelayCommand DeleteSelectedTextCommand { get; }
@@ -1449,6 +1945,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     public ICommand? MergeSelectedWithNextLine()
     {
+        if (!CommitPendingText()) return null;
         if (SelectedObject is not { } primary
             || _objectProvider?.GetPageModel(primary.PageIndex) is not { } page
             || ParagraphClusterer.FindNextMergeableLine(page, primary) is not { } nextLine)
@@ -1456,7 +1953,6 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        CancelInlineEdit();
         var cmd = new MergeWithNextLineCommand(page, primary, nextLine);
         Stack?.Push(cmd);
         EditMessage = $"Linha '{primary.Id}' unida com '{nextLine.Id}' — use Salvar (Ctrl+S) para gravar.";
@@ -1468,6 +1964,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     public ICommand? SplitSelectedBlockLines()
     {
+        if (!CommitPendingText()) return null;
         if (SelectedObject is not { IsInserted: true } multilineBlock
             || _objectProvider?.GetPageModel(multilineBlock.PageIndex) is not { } page)
         {
@@ -1482,7 +1979,6 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        CancelInlineEdit();
         var cmd = new SplitInsertedBlockCommand(page, multilineBlock);
         Stack?.Push(cmd);
         if (cmd.CreatedBlocks.Count > 0)
@@ -1514,7 +2010,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     /// <summary>Ha texto selecionado que a edicao nativa aceita abrir.</summary>
     private bool CanEditSelectedText =>
-        SelectedObject is { IsNativelyEditable: true } && !IsInsertingText;
+        SelectedObject is { IsDeleted: false } text && (text.IsInserted || text.IsNativelyEditable) && !IsInsertingText;
 
     private bool CanDeleteSelectedText =>
         SelectedObject is not null && !IsInsertingText &&
@@ -1526,13 +2022,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </summary>
     public ICommand? DeleteSelectedText()
     {
+        if (!CommitPendingText()) return null;
         if (SelectedObject is not { } texto ||
             _objectProvider?.GetPageModel(texto.PageIndex) is not { } page)
         {
             return null;
         }
-
-        CancelInlineEdit();
 
         if (texto.IsInserted)
         {
@@ -1561,22 +2056,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Abre a edicao no lugar do objeto selecionado, como o duplo clique faria.
     /// </summary>
-    private void EditSelectedText()
+    private void EditSelectedText(bool paragraph = false)
     {
-        if (SelectedObject is not { } texto ||
-            _objectProvider?.GetPageModel(texto.PageIndex) is not { } page)
-        {
-            return;
-        }
-
-        // O centro do quadrilatero, na MESMA geometria que o overlay usa: e o
-        // ponto que cai dentro do proprio objeto que o usuario selecionou.
-        var geometry = TextObjectHitTester.DisplayGeometry(page, _zoom);
-        var cantos = TextObjectHitTester.DeviceCorners(geometry, texto.Quad);
-        var x = (cantos.Min(c => c.X) + cantos.Max(c => c.X)) / 2.0;
-        var y = (cantos.Min(c => c.Y) + cantos.Max(c => c.Y)) / 2.0;
-
-        BeginInlineEdit(texto.PageIndex, x, y);
+        if (SelectedObject is not { } text ||
+            _objectProvider?.GetPageModel(text.PageIndex) is not { } page) return;
+        OpenTextDraft(page, text, paragraph ? ParagraphClusterer.EditingRows(page, text) : null);
     }
 
     /// <summary>Dá para trocar a imagem selecionada.</summary>
@@ -1595,6 +2079,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </remarks>
     public bool CanExtractSelectedImage =>
         _selectedImage is { IsDeleted: false, IsInserted: false };
+
+    public bool CanCopySelectedImage => _selectedImage is { IsDeleted: false };
 
     /// <summary>
     /// Começa o arrasto da caixa da imagem a inserir.
@@ -1793,12 +2279,29 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return false;
         }
 
+        return ApplyImageFile(imagem, caminho, PreserveImageAspectRatio, AllowSharedImageReplacement);
+    }
+
+    public bool ApplyExternalImage(ImageObject expected, string path)
+    {
+        if (expected != _selectedImage || expected.IsDeleted || !expected.CanReplaceInPlace) return false;
+        return ApplyImageFile(expected, path, preserveRatio: false, allowShared: false);
+    }
+
+    private bool ApplyImageFile(ImageObject imagem, string caminho, bool preserveRatio, bool allowShared)
+        => ApplyImageReplacement(imagem, new ImageReplacement(caminho, preserveRatio, allowShared) { IsolateOccurrence = !allowShared });
+
+    public bool ApplyImagePixels(ImageObject expected, ImageXObjectStream pixels, string label)
+    {
+        if (expected.IsDeleted || !expected.CanReplaceInPlace || GetPageModel(expected.PageIndex)?.ImageObjects.Contains(expected) != true) return false;
+        return ApplyImageReplacement(expected, new ImageReplacement(label) { IsolateOccurrence = true, SelectedImage = pixels });
+    }
+
+    private bool ApplyImageReplacement(ImageObject imagem, ImageReplacement pedido)
+    {
         ReplaceImageCommand comando;
         try
         {
-            var pedido = new ImageReplacement(
-                caminho, PreserveImageAspectRatio, AllowSharedImageReplacement);
-
             comando = new ReplaceImageCommand(
                 imagem, pedido, EditPlanBuilder.SharedReferenceCount(EnumeratePageModels(), imagem));
         }
@@ -1984,6 +2487,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             {
                 return;
             }
+            if (IsRestrictedReadOnly && value is not null) return;
 
             if (_stack is not null)
             {
@@ -2000,13 +2504,283 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     private void OnStackChanged(object? sender, EventArgs e)
     {
+        RefreshTextProperties();
+        if (SelectedImage != null) NotifyImageDescription();
+        TextStyle.RefreshAppliedStyle();
         MergeSelectedWithNextLineCommand.NotifyCanExecuteChanged();
         SplitSelectedBlockLinesCommand.NotifyCanExecuteChanged();
+        MarkPaintedPagesDirty();
         RefreshOverlays();
     }
 
     /// <summary>Verdadeiro enquanto ha uma caixa de edicao aberta.</summary>
     public bool IsEditingObject => _activeEdit is not null;
+    public InlineTextEdit? TextDraft => _activeEdit ?? _insertEdit;
+
+    public PendingTextDraft? CapturePendingText()
+    {
+        if (_activeEdit is { } edit && SelectedObject is { } selected)
+        {
+            var original = edit.ParagraphLines is { } lines
+                ? string.Join(Environment.NewLine, lines.Select(line => line.CurrentText)) : selected.CurrentText;
+            if (edit.Text == original) return null;
+            var rect = edit.PageRect;
+            return new(edit.PageIndex, edit.Text, selected.Id, original,
+                edit.ParagraphLines is not null && !edit.IsMixedStyleLine, edit.StyledValues, edit.AllowLayoutChange,
+                rect.X, rect.Y, rect.Width, rect.Height, null);
+        }
+        var text = _insertEdit?.Text ?? Insertion.Text;
+        if (!Insertion.HasBox || string.IsNullOrWhiteSpace(text) || _insertPage < 0 ||
+            GetPageModel(_insertPage) is not { } page) return null;
+        return new(_insertPage, text, null, null, false, null, false,
+            _insertBox.Left, page.HeightPt - _insertBox.Top, _insertBox.Width, _insertBox.Height, Insertion.Draft() with { Text = text });
+    }
+
+    public bool RestorePendingText(PendingTextDraft saved)
+    {
+        if (saved.PageIndex < 0 || saved.PageIndex >= PageCount ||
+            _objectProvider?.GetPageModel(saved.PageIndex) is not { } page) return false;
+        GoToPage(saved.PageIndex + 1);
+        if (saved.Insertion is { } style)
+        {
+            IsInsertMode = true;
+            var box = new ModelBounds(saved.X, page.HeightPt - saved.Y - saved.Height, saved.Width, saved.Height);
+            if (!CanInsertText || !CommitPendingText() || !OpenInsertion(page, saved.PageIndex, box))
+                return false;
+            Insertion.Family = style.Family;
+            Insertion.SizePt = style.FontSizePt;
+            Insertion.SelectedColor = style.FillColor;
+            Insertion.Alignment = Insertion.Alignments.First(a => a.Value == style.Alignment);
+            Insertion.LineSpacingPt = style.LineSpacingPt;
+        }
+        else
+        {
+            IsEditMode = true;
+            var selected = page.TextObjects.FirstOrDefault(t => t.Id == saved.ObjectId);
+            if (selected is null) return false;
+            SetSelectedObject(selected);
+            EditSelectedText(saved.Paragraph);
+            if (TextDraft is not { } edit || edit.Text != saved.OriginalText)
+            {
+                CancelInlineEdit();
+                return false;
+            }
+            if (saved.StyledValues is { } styled && edit.ParagraphLines?.Count != styled.Length)
+            {
+                CancelInlineEdit();
+                return false;
+            }
+            edit.AllowLayoutChange = saved.AllowLayoutChange;
+        }
+        if (TextDraft is not { } draft) return false;
+        if (saved.StyledValues is { } values) draft.SetStyledValues(values);
+        else draft.Text = saved.Text;
+        return true;
+    }
+
+    private bool _moveParagraphTogether;
+    public bool MoveParagraphTogether
+    {
+        get => _moveParagraphTogether;
+        set => SetProperty(ref _moveParagraphTogether, value);
+    }
+    internal (double X, double Y) ScreenDeltaToPage(double right, double down) => ViewRotation switch
+    {
+        90 => (down, -right), 180 => (-right, -down), 270 => (-down, right), _ => (right, down)
+    };
+    internal bool NudgeSelectedObject(double right, double down)
+    {
+        if (!IsEditMode || TextDraft != null || IsImageDragging || Stack == null) return false;
+        var (dx, dy) = ScreenDeltaToPage(right, down);
+        if (SelectedObject is { CanMove: true })
+        {
+            PreviewTextMove(dx * Zoom, dy * Zoom);
+            FinishTextMove(true);
+            return true;
+        }
+        if (!CanDragSelectedImage || SelectedImage is not { } image || GetPageModel(image.PageIndex) is not { } page) return false;
+        var bounds = image.CurrentBounds;
+        dx = Math.Clamp(dx, Math.Min(0,-bounds.Left), Math.Max(0,page.WidthPt-bounds.Right));
+        dy = Math.Clamp(-dy, Math.Min(0,-bounds.Bottom), Math.Max(0,page.HeightPt-bounds.Top));
+        if (dx != 0 || dy != 0)
+        {
+            Stack.Push(new MoveImageCommand(image, dx, dy));
+            MarkVisiblePagesDirty();
+            RefreshOverlays();
+            OnPropertyChanged(nameof(ImageBoundsText));
+            OnPropertyChanged(nameof(ImageStateText));
+        }
+        return true;
+    }
+    public Func<PdfViewerViewModel, int, int, IReadOnlyList<TextObject>, ModelPoint, ModelPoint, Task>? TransferDraggedText { get; set; }
+    public Func<PageModel, (PageModel Page, ModelMatrix FromViewer)>? TransferPageGeometry { get; set; }
+
+    public void SelectTransferredText(int pageIndex, TextObject source, ModelBounds placed)
+    {
+        if (!IsEditMode || GetPageModel(pageIndex) is not { } page) return;
+        // A pasted operator gets a new ID. Compare all four edges in display points,
+        // so an identical word elsewhere on the destination page cannot take focus.
+        double EdgeError(ModelBounds box)
+        {
+            double horizontal = Math.Max(Math.Abs(box.Left - placed.Left), Math.Abs(box.Right - placed.Right));
+            double vertical = Math.Max(Math.Abs(box.Top - placed.Top), Math.Abs(box.Bottom - placed.Bottom));
+            return Math.Max(horizontal, vertical);
+        }
+        var candidates = page.TextObjects.Reverse()
+            .Where(t => !t.IsDeleted && t.CurrentText == source.CurrentText)
+            .Select(t => (Text: t, Error: EdgeError(t.BoundingBox)))
+            .Where(match => match.Error <= 1)
+            .OrderByDescending(match => match.Text.Font?.BaseFont == source.Font?.BaseFont)
+            .ThenBy(match => match.Error);
+        SetSelectedObject(candidates.Select(match => match.Text).FirstOrDefault());
+    }
+
+    internal IReadOnlyList<TextObject> MovableTextLines(PageModel page)
+    {
+        if (SelectedObject is not { CanMove: true } text || text.PageIndex != page.PageIndex) return [];
+        if (!MoveParagraphTogether) return [text];
+        var lines = ParagraphClusterer.EditingRows(page, text).SelectMany(row => row).ToArray();
+        return lines.All(line => line.CanMove) ? lines : [];
+    }
+
+    public ModelPoint? TextTransferCenter(ModelBounds box, PageModel target, double dx, double dy)
+    {
+        if (box.IsEmpty || box.Width > target.WidthPt || box.Height > target.HeightPt) return null;
+        var placed = SnapPlacement(box.Offset(dx, dy), target.HeightPt);
+        return new ModelPoint(
+            Math.Clamp(placed.CenterX, box.Width / 2, target.WidthPt - box.Width / 2),
+            Math.Clamp(placed.CenterY, box.Height / 2, target.HeightPt - box.Height / 2));
+    }
+
+    public async Task DropTextOnAnotherPageAsync(int target, Point start, Point end, double? grabZoom = null)
+    {
+        if (SelectedObject is not { CanMove: true } text || text.PageIndex == target) return;
+        await DropTextAtAsync(target,start,end,grabZoom);
+    }
+
+    internal Task FinishPointerTextMoveAsync(int page,Point start,Point end,double grabZoom)
+    {
+        // A drop can arrive before the new PDF preview has been measured.
+        if (TransferDraggedText != null && _dragLines?.Any(t => !t.IsInserted && t.HasEditedAppearance &&
+            WrittenTextShapes?.ContainsKey(t) != true) == true)
+            return DropTextAtAsync(page,start,end,grabZoom);
+        FinishTextMove(true);
+        return Task.CompletedTask;
+    }
+
+    private async Task DropTextAtAsync(int target,Point start,Point end,double? grabZoom)
+    {
+        if (SelectedObject is not { CanMove: true } text ||
+            GetPageModel(text.PageIndex) is not { } source || GetPageModel(target) is not { } destination) return;
+        var lines = MovableTextLines(source);
+        FinishTextMove(false);
+        if (lines.Count == 0 || TransferDraggedText is null) return;
+        double sourceZoom = grabZoom ?? Zoom;
+        await TransferDraggedText(this, source.PageIndex, destination.PageIndex, lines,
+            new ModelPoint(start.X / sourceZoom, source.HeightPt - start.Y / sourceZoom),
+            new ModelPoint(end.X / Zoom, destination.HeightPt - end.Y / Zoom));
+    }
+    private ModelPoint _dragPreview;
+    private IReadOnlyList<TextObject>? _dragLines;
+    private TextObject? _dragAnchor;
+
+    public void PreviewTextMove(double dx, double dy, bool pointerDrag = false)
+    {
+        if (SelectedObject is not { CanMove: true } text || _objectProvider?.GetPageModel(text.PageIndex) is not { } page)
+            return;
+        if (!ReferenceEquals(_dragAnchor, text))
+        {
+            FinishTextMove(false);
+            _dragAnchor = text;
+            _dragLines = MoveParagraphTogether ? ParagraphClusterer.EditingRows(page, text).SelectMany(row => row).ToArray() : null;
+            _dragLines ??= [text];
+        }
+        if (_dragLines is not { } lines) return;
+        if (lines.Any(line => !line.CanMove))
+        {
+            EditMessage = "Este parágrafo contém uma linha com posição fixa.";
+            return;
+        }
+        var bounds = DisplayTextQuad(lines[0]).Bounds;
+        foreach (var line in lines.Skip(1)) bounds = bounds.Union(DisplayTextQuad(line).Bounds);
+        var moveX = dx / Zoom;
+        var moveY = -dy / Zoom;
+        if (pointerDrag && (SnapToGrid || ShowGuides && SnapToGuides && Guides.Count > 0) && (dx != 0 || dy != 0))
+        {
+            var snapped = SnapPlacement(bounds.Offset(moveX, moveY), page.HeightPt);
+            moveX = snapped.Left - bounds.Left;
+            moveY = snapped.Top - bounds.Top;
+        }
+        _dragPreview = new ModelPoint(
+            Math.Clamp(moveX, Math.Min(0, -bounds.Left), Math.Max(0, page.WidthPt - bounds.Right)),
+            Math.Clamp(moveY, Math.Min(0, -bounds.Bottom), Math.Max(0, page.HeightPt - bounds.Top)));
+        foreach (var line in lines) UpdateMovedTextOverlay(line, page);
+    }
+
+    public bool FinishTextMove(bool apply)
+    {
+        var delta = _dragPreview;
+        var lines = _dragLines;
+        var anchor = _dragAnchor;
+        _dragPreview = default;
+        _dragLines = null;
+        _dragAnchor = null;
+        if (lines is null || anchor is null || _objectProvider?.GetPageModel(anchor.PageIndex) is not { } page) return false;
+        bool moved = apply && delta != default && ReferenceEquals(anchor,SelectedObject) && ApplyTextTranslation(lines,delta);
+        foreach (var line in lines) UpdateMovedTextOverlay(line, page);
+        return moved;
+    }
+
+    private bool ApplyTextTranslation(IReadOnlyList<TextObject> lines, ModelPoint delta)
+    {
+        var measured = WrittenTextShapes;
+        if (Stack is not { } stack) return false;
+        if (GetPageModel(lines[0].PageIndex) is not { } page) return false;
+        var moveLine = TextMoveFactory(page,stack);
+        try
+        {
+            if (lines.Count == 1) stack.Push(moveLine(lines[0],lines[0].MoveOffset.Offset(delta.X,delta.Y)));
+            else stack.Push(ParagraphTextChange.Move(lines,delta,moveLine));
+        }
+        catch (InvalidOperationException error) { EditMessage = error.Message; return false; }
+        if (measured is not { Count: > 0 }) return true;
+        var translated = new Dictionary<TextObject,ModelQuad[]>(measured);
+        ModelPoint Move(ModelPoint p) => p.Offset(delta.X,delta.Y);
+        foreach (var line in lines)
+            if (measured.TryGetValue(line,out var quads))
+                translated[line] = quads.Select(q => new ModelQuad(Move(q.P0),Move(q.P1),Move(q.P2),Move(q.P3))).ToArray();
+        SetWrittenTextShapes(stack.CurrentVersion,translated);
+        return true;
+    }
+
+    private void UpdateMovedTextOverlay(TextObject text, PageModel page)
+    {
+        var overlay = Pages[text.PageIndex].ObjectOverlays.FirstOrDefault(o => o.ObjectId == text.Id);
+        if (overlay is not null)
+            UpdateTextOutline(overlay, TextObjectHitTester.DisplayGeometry(page, Zoom), text);
+    }
+
+    private void UpdateTextOutline(ObjectOverlay overlay, PageGeometry geometry, TextObject text)
+    {
+        var quad = DisplayTextQuad(text);
+        var points = TextObjectHitTester.DeviceCorners(geometry, quad);
+        if (_dragPreview != default && _dragLines?.Contains(text) == true)
+        {
+            var surface = Pages[text.PageIndex];
+            if (surface.Image is not null && surface.Width > 0 && surface.Height > 0)
+            {
+                var left = points.Min(p => p.X);
+                var top = points.Min(p => p.Y);
+                var region = new Rect(left / surface.Width, top / surface.Height,
+                    (points.Max(p => p.X) - left) / surface.Width, (points.Max(p => p.Y) - top) / surface.Height);
+                if (region.Width > 0 && region.Height > 0) overlay.SetDragImage(surface.Image, region);
+            }
+            for (var i = 0; i < points.Length; i++)
+                points[i] = new(points[i].X + _dragPreview.X * Zoom, points[i].Y - _dragPreview.Y * Zoom);
+        }
+        else overlay.SetDragImage(null);
+        overlay.SetPoints(points[0], points[1], points[2], points[3]);
+    }
 
     /// <summary>
     /// Painel de estilo do bloco selecionado (S11c).
@@ -2039,6 +2813,24 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
     }
 
+    internal void MovePageObjects(IReadOnlyList<PageLayoutItem> selection, ModelPoint offset)
+    {
+        if (Stack is null) return;
+        try
+        {
+            Stack.Push(new ArrangePageObjectsCommand(selection, offset));
+            EditMessage = selection.Count == 1 ? "Objeto movido." : $"{selection.Count} objetos movidos.";
+        }
+        catch (InvalidOperationException error) { EditMessage = error.Message; }
+    }
+
+    public IReadOnlyList<PageLayoutItem> MovablePageObjects(PageModel page) => PageLayoutItem.Read(page,
+        text => DisplayTextQuad(text).Bounds,Stack is { } stack ? TextMoveFactory(page,stack) : null);
+
+    private Func<TextObject,ModelPoint,MoveTextCommand> TextMoveFactory(PageModel page,CommandStack stack) =>
+        (line,offset) => stack.TextCompositions.Move(line,offset,_textEngine,
+            !line.IsInserted && line.HasEditedAppearance ? EditPlanBuilder.Obstacles(page) : null);
+
     /// <summary>
     /// Abre a caixa de edicao sobre o objeto sob o ponto (duplo clique).
     /// </summary>
@@ -2053,6 +2845,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </remarks>
     public TextObject? BeginInlineEdit(int pageIndex, double xPx, double yPx)
     {
+        if (_activeEdit is not null && !CommitInlineEdit()) return null;
         var text = HitTestObject(pageIndex, xPx, yPx);
         if (text is null)
         {
@@ -2069,15 +2862,27 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return null;
         }
 
+        return OpenTextDraft(page, text, null);
+    }
+
+    private TextObject? OpenTextDraft(PageModel page, TextObject text, IReadOnlyList<IReadOnlyList<TextObject>>? rows)
+    {
+        var mixed = rows is null ? ParagraphClusterer.FindMixedStyleLine(page, text) : null;
+        var lines = rows?.SelectMany(row => row).ToArray() ?? mixed;
+        var styled = rows?.Any(row => row.Count > 1) == true || mixed is not null ||
+            (lines?.Select(t => (t.ResourceName, t.CurrentFontFamily, t.CurrentFontSize, t.FontSize, t.CurrentFillColor, t.FillColor)).Distinct().Skip(1).Any() == true);
         // Mesma geometria do overlay: se a caixa sair de outra formula, ela
         // nao cai sobre o poligono que o usuario clicou.
         var geometry = TextObjectHitTester.DisplayGeometry(page, _zoom);
-        var corners = TextObjectHitTester.DeviceCorners(geometry, text.Quad);
+        var corners = (lines ?? [text]).SelectMany(run => TextObjectHitTester.DeviceCorners(geometry,DisplayTextQuad(run))).ToArray();
 
         // A conta da caixa fica no Core (InlineEditLayout) para poder ser
         // testada sem subir uma janela WPF. Aqui so se traduz para o objeto
         // que o XAML consome.
-        var box = InlineEditLayout.Build(text, corners, geometry.Scale, _textEngine);
+        var currentPlan = !text.IsInserted && text.HasEditedAppearance
+            ? Stack?.TextCompositions.Current(text) ?? EditPlanBuilder.PlanTextEdit(text,text.CurrentText,_textEngine,EditPlanBuilder.Obstacles(page))
+            : null;
+        var box = InlineEditLayout.Build(text,corners,geometry.Scale,_textEngine,currentPlan);
 
         // Quem decide se o objeto abre para edicao e o MOTOR, nao a UI: a
         // armadilha nº 8 da S09 e justamente uma segunda regra de
@@ -2097,6 +2902,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             Y = box.Y,
             Width = box.Width,
             Height = box.Height,
+            OpeningZoom = _zoom,
             RotationDegrees = box.RotationDegrees,
             FontFamily = box.FontFamily,
             FontSizePx = box.FontSizePx,
@@ -2104,11 +2910,14 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             IsItalic = box.IsItalic,
             Foreground = System.Windows.Media.Color.FromRgb(fill.R, fill.G, fill.B),
             Level = box.Level,
-            Text = box.Text,
+            ParagraphLines = lines,
+            IsMixedStyleLine = mixed is not null,
+            StyledRowStarts = styled ? (rows?.Select(row => row[0]) ?? [lines![0]]).ToHashSet() : null,
+            Text = lines is null ? box.Text : string.Join(Environment.NewLine, lines.Select(line => line.CurrentText)),
             Warning = box.Warning,
         };
 
-        SetActiveEdit(pageIndex, edit);
+        SetActiveEdit(page.PageIndex, edit);
         EditMessage = box.Warning;
         return text;
     }
@@ -2125,18 +2934,48 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </remarks>
     public bool CommitInlineEdit()
     {
-        if (_activeEdit is null || SelectedObject is null)
+        if (_activeEdit is null || SelectedObject is null || _activeEdit.ObjectId != SelectedObject.Id)
         {
             return false;
         }
 
+        if (_activeEdit.ParagraphLines is { } lines &&
+            _objectProvider?.GetPageModel(SelectedObject.PageIndex) is { } paragraphPage)
+        {
+            try
+            {
+                var command = ParagraphTextChange.Plan(paragraphPage, lines, _activeEdit.Text, _textEngine, _activeEdit.AllowLayoutChange, _activeEdit.StyledValues);
+                if (command is not null) Stack?.Push(command);
+                CancelInlineEdit();
+                EditMessage = "Edição aplicada.";
+                return true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                EditMessage = _activeEdit.Warning = ex.Message;
+                return false;
+            }
+        }
         var novoTexto = _activeEdit.Text;
         if (novoTexto == SelectedObject.CurrentText)
         {
             CancelInlineEdit();
             return true;
         }
-        var plan = _textEngine.Edit(SelectedObject, novoTexto);
+        var page = _objectProvider?.GetPageModel(SelectedObject.PageIndex);
+        var plan = SelectedObject.IsInserted
+            ? _textEngine.PlanInsertion(EditPlanBuilder.InsertionRequestOf(SelectedObject) with { Text = novoTexto })
+            : EditPlanBuilder.PlanTextEdit(SelectedObject, novoTexto, _textEngine, page is null ? null : EditPlanBuilder.Obstacles(page));
+        if (plan.CanApply && !_activeEdit.AllowLayoutChange && !plan.PreservesShapedFace &&
+            (plan.EmbeddedFont is not null || plan.Reflow is not null || plan.DropKerning || plan.MovesAdjacentColumn))
+        {
+            EditMessage = _activeEdit.Warning = plan.EmbeddedFont is not null
+                ? "O texto precisa de outra fonte. Revise os caracteres ou permita a substituição."
+                : plan.MovesAdjacentColumn ? "O texto deslocaria a coluna seguinte. Encurte o valor ou permita ajustar o layout."
+                : plan.DropKerning ? "A edição altera o espaçamento entre letras. Revise o texto ou permita ajustar o layout."
+                : "O texto excede o espaço da linha. Encurte o texto ou permita ajustar o layout.";
+            return false;
+        }
 
         if (!plan.CanApply)
         {
@@ -2146,7 +2985,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        Stack?.Push(new EditTextCommand(SelectedObject, novoTexto));
+        Stack?.Push(new EditTextCommand(SelectedObject, novoTexto, insertion: plan.Insertion));
 
         CancelInlineEdit();
         EditMessage = $"Texto editado: \"{novoTexto}\" — use Salvar (Ctrl+S) para gravar no arquivo";
@@ -2165,6 +3004,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             Pages[page].InlineEdit = null;
         }
         OnPropertyChanged(nameof(IsEditingObject));
+        OnPropertyChanged(nameof(TextDraft));
         OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
@@ -2172,7 +3012,17 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public bool CommitPendingText()
     {
         if (_activeEdit is not null && !CommitInlineEdit()) return false;
-        if (_insertEdit is not null) CommitInsertText();
+        if (_insertEdit is { } draft)
+        {
+            Insertion.Text = draft.Text;
+            if (!string.IsNullOrWhiteSpace(draft.Text) && !Insertion.CanApplyNow)
+            {
+                EditMessage = Insertion.Message ?? "Ajuste a caixa ou a fonte para aplicar o texto.";
+                draft.Warning = EditMessage;
+                return false;
+            }
+            CommitInsertText();
+        }
         if (Insertion.HasBox && !string.IsNullOrWhiteSpace(Insertion.Text))
         {
             if (!Insertion.CanApplyNow)
@@ -2227,6 +3077,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         get => _isInsertMode;
         set
         {
+            if (value && IsRestrictedReadOnly) return;
+            if (value != _isInsertMode && !CommitPendingText()) { OnPropertyChanged(); return; }
             if (!SetProperty(ref _isInsertMode, value))
             {
                 return;
@@ -2304,10 +3156,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        // Digitar e arrastar sao duas intencoes: comecar uma caixa nova descarta
-        // o que estava sendo digitado na anterior. O painel tambem limpa o texto
-        // ao receber a caixa nova, entao nao ha dois lugares discordando.
-        CancelInsertText();
+        if (!CommitPendingText()) return false;
 
         _insertDragPage = pageIndex;
         _insertAnchorX = xPx;
@@ -2360,7 +3209,6 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             xPx = Math.Min(Pages[dragPage].Width, _insertAnchorX + 220 * _zoom);
             yPx = Math.Min(Pages[dragPage].Height, _insertAnchorY + 32 * _zoom);
         }
-        InsertBoxOn(dragPage).FromCorners(_insertAnchorX, _insertAnchorY, xPx, yPx);
 
         // <b>A unica conversao do gesto.</b> A geometria e a do MODELO — a mesma
         // que desenha o texto da pagina. A do /MediaBox com a rotacao declarada
@@ -2370,8 +3218,14 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         var box = TextInsertionPlanner.BoxFromDrag(
             geometry, _insertAnchorX, _insertAnchorY, xPx, yPx);
 
-        _insertPage = dragPage;
+        return OpenInsertion(page, dragPage, box);
+    }
+
+    private bool OpenInsertion(PageModel page, int pageIndex, ModelBounds box)
+    {
+        _insertPage = pageIndex;
         _insertBox = box;
+        ProjectInsertionBox(page);
         Insertion.Load(page, box, _textEngine, ApplyInsertion);
 
         // Caixa recusada (um clique sem arrasto): o painel ja mostra o motivo, e
@@ -2387,8 +3241,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             CultureInfo.InvariantCulture,
             $"Caixa de {box.Width:0.#} x {box.Height:0.#} pt — digite o texto e confirme com Enter");
 
-        return BeginInsertText(dragPage, page);
+        return BeginInsertText(pageIndex, page);
     }
+
+    private void ProjectInsertionBox(PageModel page) =>
+        InsertBoxOn(_insertPage).Set(_insertBox.Left * _zoom, (page.HeightPt - _insertBox.Top) * _zoom,
+            _insertBox.Width * _zoom, _insertBox.Height * _zoom);
 
     /// <summary>Cancela o arrasto em andamento (<c>Esc</c>, ou botao fora da pagina).</summary>
     public void CancelInsertDrag()
@@ -2443,6 +3301,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </remarks>
     public void CancelInsertText()
     {
+        if (_insertEdit is not null && !string.IsNullOrEmpty(Insertion.Text)) Insertion.Text = "";
         var page = _insertEditPage;
         if (_insertEdit is not null) _insertEdit.PropertyChanged -= OnDraftTextChanged;
         _insertEdit = null;
@@ -2454,6 +3313,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(IsInsertingText));
+        OnPropertyChanged(nameof(TextDraft));
         OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
@@ -2491,6 +3351,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             Y = borracha.Y,
             Width = borracha.Width,
             Height = borracha.Height,
+            OpeningZoom = _zoom,
             RotationDegrees = 0,
             FontFamily = Insertion.Family ?? string.Empty,
             FontSizePx = Insertion.SizePt * _zoom,
@@ -2523,6 +3384,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         _insertEditPage = pageIndex;
         Pages[pageIndex].InlineEdit = edit;
         OnPropertyChanged(nameof(IsInsertingText));
+        OnPropertyChanged(nameof(TextDraft));
     }
 
     /// <summary>
@@ -2606,12 +3468,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         var pages = EnumeratePageModels();
-        return EditPlanBuilder.CollectDirtyPlans(pages, _textEngine);
+        return EditPlanBuilder.CollectDirtyPlans(pages, _textEngine, requireAll: true,Stack?.TextCompositions);
     }
 
     /// <summary>Fase 4/5: devolve as páginas com anotações, marcações ou formulários modificados.</summary>
     public IReadOnlyList<PageModel> GetOverlayPages() =>
-        EnumeratePageModels().Where(p => p.Annotations.Count > 0 || p.FormFields.Any(f => f.IsModified)).ToList();
+        EnumeratePageModels().Where(p => p.HasOverlayChanges).ToList();
 
     /// <summary>Fase 5: adiciona um campo de formulário AcroForm empilhado na <see cref="CommandStack"/>.</summary>
     public bool AddFormField(PdfFormField field)
@@ -2641,16 +3503,85 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    public bool SetSignatureFieldLock(PdfFormField field, SignatureFieldLock? rule)
+    {
+        if (_stack is null || !field.CanConfigureSignatureLock || _objectProvider?.GetPageModel(field.PageIndex)?.FormFields.Contains(field) != true ||
+            (rule is null ? field.SignatureLock is null : rule.Matches(field.SignatureLock))) return false;
+        var widgets = field.ParentFieldObjectNumber <= 0 ? new[] { field } : Enumerable.Range(0, PageCount)
+            .SelectMany(i => _objectProvider.GetPageModel(i)?.FormFields ?? [])
+            .Where(f => f.ParentFieldObjectNumber == field.ParentFieldObjectNumber && f.Kind == field.Kind).ToArray();
+        if (widgets.Any(f => !f.CanConfigureSignatureLock)) return false;
+        _stack.Push(new SetSignatureFieldLockCommand(widgets, rule));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
+    private IEnumerable<PdfFormField> AllFormWidgets() => Enumerable.Range(0,PageCount)
+        .SelectMany(i => _objectProvider?.GetPageModel(i)?.FormFields ?? []);
+
+    public bool SetChoiceCopy(PdfFormField field, ChoiceCopyRule? rule)
+    {
+        if (_stack == null || !field.CanConfigureChoiceCopy || field.ChoiceCopy == rule ||
+            _objectProvider?.GetPageModel(field.PageIndex)?.FormFields.Contains(field) != true) return false;
+        var fields = AllFormWidgets().ToArray();
+        if (rule != null && !AcroFormEngine.ChoiceCopyTargets(fields).Any(group =>
+                group.Key == rule.TargetName && group.All(f => rule.Fits(field.Choices, f.MaxLength)))) return false;
+        var widgets = field.ParentFieldObjectNumber > 0 ? fields.Where(f => f.ParentFieldObjectNumber == field.ParentFieldObjectNumber).ToArray() : [field];
+        if (widgets.Any(f => !f.CanConfigureChoiceCopy)) return false;
+        _stack.Push(new SetChoiceCopyCommand(widgets,rule));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
     /// <summary>Fase 5: preenche ou marca um campo de formulário existente com Undo/Redo.</summary>
-    public bool UpdateFormField(PdfFormField field, string newValue, bool newChecked)
+    public bool UpdateFormField(PdfFormField field, string newValue, bool newChecked, bool typing = false,
+        IReadOnlyList<int>? choiceIndices = null, string? rich = null)
     {
         ArgumentNullException.ThrowIfNull(field);
-        if (_stack is null)
+        if (_stack is null || !field.CanFill || field.IsPassword || field.IsActionButton || _objectProvider?.GetPageModel(field.PageIndex)?.FormFields.Contains(field) != true)
         {
             return false;
         }
 
-        _stack.Push(new UpdateFormFieldCommand(field, newValue, newChecked));
+        bool pickedOption = choiceIndices != null;
+        if (field.IsChoice)
+        {
+            if (choiceIndices is null)
+            {
+                var i = Enumerable.Range(0, field.Choices.Count).FirstOrDefault(i => field.Choices[i].ExportValue == newValue, -1);
+                if (i < 0 && !field.IsEditableChoice) return false;
+                choiceIndices = i >= 0 ? [i] : [];
+            }
+            else
+            {
+                choiceIndices = choiceIndices.Distinct().Order().ToArray();
+                if ((!field.AllowsMultiple && choiceIndices.Count > 1) ||
+                    choiceIndices.Any(i => i < 0 || i >= field.Choices.Count)) return false;
+                newValue = string.Join(", ", choiceIndices.Select(i => field.Choices[i].ExportValue));
+            }
+        }
+        if (field.IsToggle ? newChecked == field.IsChecked || (!newChecked && field.NoToggleToOff) :
+            newValue == field.Value && (rich is null || field.RichValue == rich) && (choiceIndices is null || choiceIndices.SequenceEqual(field.ChoiceIndices)))
+            return false;
+        var related = field.ParentFieldObjectNumber == 0 ? null : Enumerable.Range(0, PageCount)
+            .SelectMany(i => _objectProvider.GetPageModel(i)?.FormFields ?? [])
+            .Where(f => f.ParentFieldObjectNumber == field.ParentFieldObjectNumber && f.Kind == field.Kind).ToArray();
+        var update = new UpdateFormFieldCommand(field, newValue, newChecked, related, typing, choiceIndices, rich);
+        var rule = field.ChoiceCopy;
+        if (pickedOption && rule != null && field.CanConfigureChoiceCopy && choiceIndices is { Count: 1 } &&
+            AcroFormEngine.ChoiceCopyTargets(AllFormWidgets()).FirstOrDefault(g => g.Key == rule.TargetName) is { } targets)
+        {
+            var option = field.Choices[choiceIndices[0]];
+            var value = rule.Answer(option);
+            var target = targets.First();
+            if (targets.FirstOrDefault(f => f.MaxLength > 0 && value.Length > f.MaxLength) is { } limited)
+            {
+                EditMessage = $"A opção excede o limite de {limited.MaxLength} caracteres de {limited.Name}.";
+                return false;
+            }
+            _stack.Push(new SelectAndCopyAnswerCommand(update, new UpdateFormFieldCommand(target,value,false,targets.ToArray())));
+        }
+        else _stack.Push(update);
         OnPropertyChanged(nameof(HasUnsavedEdits));
         return true;
     }
@@ -2659,7 +3590,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public bool FlattenFormFields(IReadOnlyList<PdfFormField> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
-        if (_stack is null || fields.Count == 0)
+        if (_stack is null || fields.Count == 0 || fields.Any(f => !f.CanChangeWidget))
         {
             return false;
         }
@@ -2686,6 +3617,16 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>Fase 4: obtém o <see cref="PageModel"/> da página informada (0-based).</summary>
     public PageModel? GetPageModel(int pageIndex) => _objectProvider?.GetPageModel(pageIndex);
 
+    public int ReplaceTextMatches(IReadOnlyList<EditableTextMatch> matches, string replacement, bool allowLayoutChange)
+    {
+        if (_stack is null || matches.Count == 0) return 0;
+        if (matches.Any(match => !ReferenceEquals(GetPageModel(match.Row.Page.PageIndex), match.Row.Page)))
+            throw new InvalidOperationException("O documento mudou. Localize as ocorrências novamente.");
+        var command = new ReplaceTextMatchesCommand(matches, replacement, _textEngine, allowLayoutChange);
+        if (command.Count > 0) _stack.Push(command);
+        return command.Count;
+    }
+
     /// <summary>Fase 4: adiciona uma anotação/carimbo empilhada na <see cref="CommandStack"/>.</summary>
     public bool AddAnnotationItem(PdfAnnotationItem item, string? description = null)
     {
@@ -2700,21 +3641,83 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    public bool EditCommentText(PdfAnnotationItem item, string text, string? author = null, string? subject = null)
+    {
+        bool metadata = (author is not null && author != item.Author) || (subject is not null && subject != item.Subject);
+        if (_stack is null || !item.CanEditComment || metadata && item.IsLocked || !metadata && item.Text == text ||
+            GetPageModel(item.PageIndex) is not { } page ||
+            !(page.Annotations.Contains(item) || page.ExistingComments.Contains(item))) return false;
+        _stack.Push(new EditCommentTextCommand(item, text, author, subject));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
+
     /// <summary>Fase 4: remove uma anotação existente via comando desfazível.</summary>
     public bool RemoveAnnotationItem(PdfAnnotationItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (_stack is null || _objectProvider?.GetPageModel(item.PageIndex) is not { } page)
-        {
-            return false;
-        }
+        return RemoveAnnotationItems([item]);
+    }
 
-        if (!page.Annotations.Contains(item))
+    internal bool ApplyInkEraser(InkEraseGesture gesture)
+    {
+        if (_stack is null || IsRestrictedReadOnly || !ShowComments ||
+            !ReferenceEquals(GetPageModel(gesture.Page.PageIndex), gesture.Page)) return false;
+        var changes = new List<PDFStudio.Core.Editing.ICommand>();
+        var emptySaved = new List<PdfAnnotationItem>();
+        HashSet<int>? parents = null;
+        foreach (var (item, remaining) in gesture.Changes())
         {
-            return false;
+            if (remaining.Count == 0 && item.Text.Length == 0 && item.Subject.Length == 0 && item.ReplyToObject == 0)
+            {
+                if (item.SourceObject == 0) { changes.Add(new RemoveAnnotationCommand(gesture.Page,item)); continue; }
+                parents ??= EnumeratePageModels().SelectMany(p => p.ExistingComments).Where(c => !c.Removed && c.ReplyToObject > 0)
+                    .Select(c => c.ReplyToObject).ToHashSet();
+                if (!parents.Contains(item.SourceObject)) { emptySaved.Add(item); continue; }
+            }
+            changes.Add(new EraseInkStrokesCommand(gesture.Page,item,remaining));
         }
+        if (emptySaved.Count > 0) changes.Add(new RemoveSavedCommentsCommand(emptySaved));
+        if (changes.Count == 0) return false;
+        _stack.Push(new RemoveCommentSelectionCommand(changes, "Apagar traços de tinta"));
+        OnPropertyChanged(nameof(HasUnsavedEdits));
+        return true;
+    }
 
-        _stack.Push(new RemoveAnnotationCommand(page, item));
+    public bool RemoveAnnotationItems(IReadOnlyList<PdfAnnotationItem> items)
+    {
+        if (_stack is null || items.Count == 0) return false;
+        var changes = new List<PDFStudio.Core.Editing.ICommand>();
+        var saved = new List<PdfAnnotationItem>();
+        foreach (var selected in items.Distinct())
+        {
+            var page = GetPageModel(selected.PageIndex);
+            if (page is null || selected.Removed || selected.IsLocked)
+            {
+                EditMessage = "A seleção contém uma marcação protegida ou indisponível.";
+                return false;
+            }
+            if (page.ExistingComments.Contains(selected)) saved.Add(selected);
+            else if (selected.Kind == PdfAnnotationKind.Redaction)
+            {
+                EditMessage = "Use a ferramenta de tarja para alterar essa marcação.";
+                return false;
+            }
+            else if (page.Annotations.Contains(selected)) changes.Add(new RemoveAnnotationCommand(page, selected));
+            else { EditMessage = "O comentário já não pertence a este documento."; return false; }
+        }
+        if (saved.Count > 0)
+        {
+            var replies = EnumeratePageModels().SelectMany(p => p.ExistingComments)
+                .Where(c => !c.Removed && c.ReplyToObject > 0).ToLookup(c => c.ReplyToObject);
+            var seen = saved.Select(item => item.SourceObject).ToHashSet();
+            for (int i = 0; i < saved.Count; i++)
+                foreach (var child in replies[saved[i].SourceObject])
+                    if (seen.Add(child.SourceObject)) saved.Add(child);
+            if (saved.Any(c => c.IsLocked)) { EditMessage = "A conversa contém um comentário bloqueado."; return false; }
+            changes.Add(new RemoveSavedCommentsCommand(saved));
+        }
+        _stack.Push(changes.Count == 1 ? changes[0] : new RemoveCommentSelectionCommand(changes));
         OnPropertyChanged(nameof(HasUnsavedEdits));
         return true;
     }
@@ -2740,7 +3743,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     {
         get
         {
-            if (_activeEdit is not null && _activeEdit.Text != SelectedObject?.CurrentText) return true;
+            if (_activeEdit is not null && _activeEdit.Text != (_activeEdit.ParagraphLines is { } lines
+                ? string.Join(Environment.NewLine, lines.Select(line => line.CurrentText)) : SelectedObject?.CurrentText)) return true;
             if (!string.IsNullOrWhiteSpace(_insertEdit?.Text)) return true;
             if (Insertion.HasBox && !string.IsNullOrWhiteSpace(Insertion.Text)) return true;
             if (_camadasOcrPendentes.Count > 0) return true;
@@ -2829,6 +3833,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         _activeEditPage = pageIndex;
         Pages[pageIndex].InlineEdit = edit;
         OnPropertyChanged(nameof(IsEditingObject));
+        OnPropertyChanged(nameof(TextDraft));
     }
 
 
@@ -2836,7 +3841,52 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public void SetHover(int pageIndex, double xPx, double yPx) =>
         SetHoveredObject(HitTestObject(pageIndex, xPx, yPx));
 
-    public void ClearHover() => SetHoveredObject(null);
+    public void ClearHover()
+    {
+        SetProperty(ref _pageHover, null, nameof(HoverTooltip));
+        SetHoveredObject(null);
+    }
+
+    internal PdfAnnotationItem? CommentAt(int pageIndex, double x, double y, bool requireText = true)
+    {
+        if ((uint)pageIndex >= Pages.Count || GetPageModel(pageIndex) is not { } page ||
+            Pages[pageIndex] is not { Width: > 0, Height: > 0 } shown ||
+            x < 0 || y < 0 || x > shown.Width || y > shown.Height) return null;
+        return CommentAt(page, shown, x, y, requireText);
+    }
+
+    private PdfAnnotationItem? CommentAt(PageModel page, PdfPageViewModel shown, double x, double y, bool requireText = true)
+    {
+        if (!ShowComments) return null;
+        double px = x * page.WidthPt / shown.Width, py = page.HeightPt * (1 - y / shown.Height);
+        bool AtPoint(PdfAnnotationItem a) => !a.Removed && !a.HiddenInViewer && a.ReplyToObject == 0 &&
+            a.Kind is not (PdfAnnotationKind.Redaction or PdfAnnotationKind.Watermark or PdfAnnotationKind.BatesNumber or PdfAnnotationKind.HeaderFooter)
+            && a.Bounds.Contains(px, py) && (!requireText || !string.IsNullOrWhiteSpace(a.Text));
+        return page.Annotations.LastOrDefault(AtPoint) ?? page.ExistingComments.LastOrDefault(AtPoint);
+    }
+
+    internal void SetPageHover(int pageIndex, double x, double y)
+    {
+        string? tip = null;
+        if ((uint)pageIndex < Pages.Count && GetPageModel(pageIndex) is { } page &&
+            Pages[pageIndex] is { Width: > 0, Height: > 0 } shown && x >= 0 && y >= 0 && x <= shown.Width && y <= shown.Height)
+        {
+            var note = CommentAt(page, shown, x, y);
+            if (note is not null)
+                tip = string.IsNullOrWhiteSpace(note.Author) ? note.Text : note.Author + Environment.NewLine + note.Text;
+            else
+            {
+                var (left, bottom) = shown.ViewRotation switch
+                {
+                    90 => (shown.Height - y, shown.Width - x), 180 => (shown.Width - x, y),
+                    270 => (y, x), _ => (x, shown.Height - y)
+                };
+                if (left <= 40 && bottom <= 20)
+                    tip = $"Página {pageIndex + 1} · {page.WidthPt * 25.4 / 72:0.##} × {page.HeightPt * 25.4 / 72:0.##} mm";
+            }
+        }
+        SetProperty(ref _pageHover, tip, nameof(HoverTooltip));
+    }
 
     /// <summary>
     /// Vai para o proximo objeto na ordem de leitura (<c>Tab</c>).
@@ -2861,7 +3911,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var ordered = ReadingOrderOfPage(SelectedObject?.PageIndex ?? FirstPageWithObjects());
+        int visible = Math.Clamp(CurrentPage - 1, 0, Math.Max(0, PageCount - 1));
+        var ordered = ReadingOrderOfPage(SelectedObject?.PageIndex ?? visible);
+        if (ordered.Count == 0 && SelectedObject is null)
+            ordered = MoveToAdjacentPageWithObjects(visible, step) ?? MoveToAdjacentPageWithObjects(visible, -step) ?? [];
         if (ordered.Count == 0)
         {
             return;
@@ -2885,28 +3938,20 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // repetir a mesma lista.
         if (current >= 0 && next == (step > 0 ? 0 : ordered.Count - 1))
         {
-            var pageStep = MoveToAdjacentPageWithObjects(step);
+            var pageStep = MoveToAdjacentPageWithObjects(ordered[current].PageIndex, step);
             if (pageStep is { Count: > 0 } neighbour)
             {
-                SetSelectedObject(neighbour[step > 0 ? 0 : neighbour.Count - 1]);
+                SelectForKeyboard(neighbour[step > 0 ? 0 : neighbour.Count - 1]);
                 return;
             }
         }
 
-        SetSelectedObject(ordered[next]);
-    }
-
-    private int FirstPageWithObjects()
-    {
-        for (var i = 0; i < PageCount; i++)
+        SelectForKeyboard(ordered[next]);
+        void SelectForKeyboard(TextObject text)
         {
-            if (_objectProvider?.GetPageModel(i) is { TextObjects.Count: > 0 })
-            {
-                return i;
-            }
+            if (text.PageIndex != visible) ScrollToPage(text.PageIndex);
+            SetSelectedObject(text);
         }
-
-        return 0;
     }
 
     private IReadOnlyList<TextObject> ReadingOrderOfPage(int pageIndex) =>
@@ -2914,9 +3959,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             ? TextObjectHitTester.ReadingOrder(page)
             : [];
 
-    private IReadOnlyList<TextObject>? MoveToAdjacentPageWithObjects(int step)
+    private IReadOnlyList<TextObject>? MoveToAdjacentPageWithObjects(int page, int step)
     {
-        var page = SelectedObject?.PageIndex ?? 0;
         for (var i = page + step; i >= 0 && i < PageCount; i += step)
         {
             var ordered = ReadingOrderOfPage(i);
@@ -2949,12 +3993,14 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void SetSelection(TextObject? text, ImageObject? image)
     {
+        if (_dragAnchor is not null && !ReferenceEquals(_dragAnchor, text)) FinishTextMove(false);
         var previousPage = SelectedObject?.PageIndex ?? _selectedImage?.PageIndex ?? -1;
 
         var textoMudou = !string.Equals(_selectedObjectId, text?.Id, StringComparison.Ordinal);
         var imagemMudou = !string.Equals(_selectedImageId, image?.Id, StringComparison.Ordinal);
 
         _selectedObjectId = text?.Id;
+        if (!ReferenceEquals(SelectedObject, text)) TextDestinationPage = string.Empty;
         SelectedObject = text;
         _selectedImageId = image?.Id;
         _selectedImage = image;
@@ -2963,7 +4009,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedObjectId));
         OnPropertyChanged(nameof(HasObjectSelection));
         OnPropertyChanged(nameof(HasAnySelection));
-        OnPropertyChanged(nameof(Description));
+        RefreshTextProperties();
         OnPropertyChanged(nameof(SelectedImage));
         OnPropertyChanged(nameof(SelectedImageId));
         OnPropertyChanged(nameof(HasImageSelection));
@@ -2976,6 +4022,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // estado da selecao anterior (habilitado sobre um objeto que o motor
         // recusa, ou apagado sobre um que aceita).
         EditSelectedTextCommand.NotifyCanExecuteChanged();
+        EditParagraphCommand.NotifyCanExecuteChanged();
         DeleteSelectedTextCommand.NotifyCanExecuteChanged();
         MergeSelectedWithNextLineCommand.NotifyCanExecuteChanged();
         SplitSelectedBlockLinesCommand.NotifyCanExecuteChanged();
@@ -3037,6 +4084,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasImageWarning));
         OnPropertyChanged(nameof(CanReplaceSelectedImage));
         OnPropertyChanged(nameof(CanExtractSelectedImage));
+        OnPropertyChanged(nameof(CanCopySelectedImage));
 
         ReplaceSelectedImageCommand.NotifyCanExecuteChanged();
         ExtractSelectedImageCommand.NotifyCanExecuteChanged();
@@ -3178,9 +4226,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var range = _viewportKnown
-            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, EffectivePreRenderMargin)
-            : new PageRange(0, Math.Min(PageCount - 1, 3));
+        var range = RenderRange();
 
         for (var i = Math.Max(0, range.Start); i <= Math.Min(PageCount - 1, range.End); i++)
         {
@@ -3228,6 +4274,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     {
         _pagesNeedingOverlay.UnionWith(_pagesWithOverlays);
         _pagesNeedingOverlay.UnionWith(_pagesWithObjectOverlays);
+        _pagesNeedingOverlay.UnionWith(_pagesWithCommentPopups);
     }
 
     /// <summary>
@@ -3266,7 +4313,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                     selectionByPage[highlight.Page] = list;
                 }
 
-                list.Add(highlight.Rect);
+                list.Add(highlight.Rect.Scale(Zoom / _selectionZoom));
             }
         }
 
@@ -3285,6 +4332,24 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
             // Junta, nesta ordem: ocorrencias da busca e depois a selecao.
             var desired = new List<(HighlightKind Kind, PdfRect Rect)>();
+            Dictionary<int, (string? TabNumber, bool Required)>? fieldLabels = null;
+            if (!IsEditMode && (ShowFormTabNumbers || HighlightFormFields || _focusedFormField?.PageIndex == pageIndex) &&
+                GetPageModel(pageIndex) is { } model && model.DisplayToPage.TryInvert(out var toDisplay))
+            {
+                var numbers = ShowFormTabNumbers ? PDFStudio.Core.Forms.AcroFormEngine.NavigationOrder(model)
+                    .Select((field, i) => (field, number: (i + 1).ToString())).ToDictionary(p => p.field, p => p.number) : null;
+                foreach (var widget in model.FormFields)
+                {
+                    if (!widget.IsVisibleOnPage || widget.IsFlattened) continue;
+                    var number = numbers?.GetValueOrDefault(widget);
+                    if (number is null && !HighlightFormFields && widget != _focusedFormField) continue;
+                    if (number is not null || widget.IsRequired)
+                        (fieldLabels ??= [])[desired.Count] = (number, widget.IsRequired);
+                    var b = toDisplay.TransformBounds(widget.Bounds);
+                    desired.Add((widget == _focusedFormField ? HighlightKind.FocusedFormField : HighlightKind.FormField,
+                        new(b.Left * Zoom, (model.HeightPt - b.Top) * Zoom, b.Width * Zoom, b.Height * Zoom)));
+                }
+            }
 
             if (_textProvider is not null
                 && pageIndex < PageSizes.Count
@@ -3322,13 +4387,16 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                     desired.Add((HighlightKind.Selection, rect));
                 }
             }
+            if (_allText is { } all && _allHighlightRange.Contains(pageIndex) && pageIndex < all.PageBounds.Count)
+                foreach (var rect in all.PageBounds[pageIndex]) desired.Add((HighlightKind.Selection, rect.Scale(Zoom)));
 
             EnsureCapacity(page, desired.Count);
 
             for (var i = 0; i < desired.Count; i++)
             {
                 var (kind, rect) = desired[i];
-                page.Overlays[i].Set(kind, rect.X, rect.Y, rect.Width, rect.Height);
+                var label = fieldLabels?.GetValueOrDefault(i);
+                page.Overlays[i].Set(kind, rect.X, rect.Y, rect.Width, rect.Height, label?.TabNumber, label?.Required == true);
             }
 
             if (desired.Count > 0)
@@ -3345,6 +4413,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // destaques da S06 espera que o overlay de objetos da S09 acompanhe.
         RefreshObjectOverlays();
         RefreshImageOverlays();
+        RefreshCommentPopups();
 
         _pagesNeedingOverlay.Clear();
     }
@@ -3539,6 +4608,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 if (index >= 0 && index < Pages.Count)
                 {
                     Pages[index].ObjectOverlays.Clear();
+                    Pages[index].TextBoxFrame = null;
                 }
             }
 
@@ -3556,25 +4626,35 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             var model = _objectProvider.GetPageModel(pageIndex);
             var page = Pages[pageIndex];
 
-            if (model is null || model.TextObjects.Count == 0)
+            if (model is null || (model.TextObjects.Count == 0 && model.InsertedTextObjects.Count == 0))
             {
                 page.ObjectOverlays.Clear();
+                page.TextBoxFrame = null;
                 _pagesWithObjectOverlays.Remove(pageIndex);
                 continue;
             }
 
             var geometry = TextObjectHitTester.DisplayGeometry(model, _zoom);
-            var texts = model.TextObjects;
+            if (CanResizeTextBox && SelectedObject is { } block && block.PageIndex == pageIndex && !IsInsertMode && TextDraft == null)
+            {
+                var b = TextBoxBounds(model, block);
+                var r = geometry.ToPixels(new PdfRect(b.Left, b.Bottom, b.Width, b.Height));
+                var frame = page.TextBoxFrame ??= new();
+                frame.Angle = block.IsInserted ? 0 : model.Rotation;
+                bool sideways = frame.Angle is 90 or 270;
+                frame.Set(r.X, r.Y, sideways ? r.Height : r.Width, sideways ? r.Width : r.Height);
+            }
+            else page.TextBoxFrame = null;
+            var texts = model.InsertedTextObjects.Count == 0 ? model.TextObjects
+                : model.TextObjects.Concat(model.InsertedTextObjects).ToList();
             EnsureObjectCapacity(page, texts.Count);
 
             for (var i = 0; i < texts.Count; i++)
             {
                 var text = texts[i];
                 var overlay = page.ObjectOverlays[i];
-                var corners = TextObjectHitTester.DeviceCorners(geometry, text.Quad);
-
                 overlay.ObjectId = text.Id;
-                overlay.SetPoints(corners[0], corners[1], corners[2], corners[3]);
+                UpdateTextOutline(overlay, geometry, text);
                 overlay.IsNonEditable = !text.IsNativelyEditable;
                 overlay.IsInvisible = text.IsInvisible;
                 overlay.Tooltip = DescribeObject(text);
@@ -3679,10 +4759,12 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public async Task OpenAsync(CancellationToken cancellationToken = default)
     {
         var docForSizes = CurrentRenderDocument;
-        var sizes = await Task.Run(() => PdfPageSizes.Read(docForSizes), cancellationToken)
+        var (sizes, labels) = await Task.Run(() => (PdfPageSizes.Read(docForSizes, cancellationToken), docForSizes.ReadPageLabels(cancellationToken)), cancellationToken)
             .ConfigureAwait(true);
 
         PageSizes = sizes;
+        PageLabels = labels;
+        OnPropertyChanged(nameof(CurrentPageLabel));
         OnPropertyChanged(nameof(PageSizes));
         OnPropertyChanged(nameof(PageCount));
 
@@ -3691,9 +4773,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         // (como o modo de zoom) e continua ligado — mas a selecao nao: apontar
         // para um objeto que nao existe mais seria pior que nao ter selecao.
         _pagesWithObjectOverlays.Clear();
+        ClearCommentPopupState();
         _selectedObjectId = null;
         _hoveredObjectId = null;
         _hoveredTooltip = null;
+        _pageHover = null;
         SelectedObject = null;
 
         // S14c: a imagem selecionada e do documento anterior. Sem esta linha o
@@ -3729,6 +4813,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             Pages.Add(new PdfPageViewModel(i));
         }
 
+        RefreshSpreads();
         RebuildLayout(keepScrollOffset: 0);
         ApplyZoomMode();
 
@@ -3746,9 +4831,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     /// <summary>
     /// A view chama aqui a cada rolagem/redimensionamento.
     /// </summary>
-    public void UpdateViewport(double top, double height, double width)
+    public void UpdateViewport(double top, double height, double width, double left = 0)
     {
         _viewportTop = top;
+        _viewportLeft = left;
         _viewportHeight = height;
         _viewportWidth = width;
         _viewportKnown = height > 0 && width > 0;
@@ -3758,11 +4844,19 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var center = _layout.GetPageAtViewportCenter(top, height);
+        if (_viewportKnown && _pendingDestination is { } destination)
+        {
+            _pendingDestination = null;
+            FollowDestination(destination, remember: false);
+            return;
+        }
+        var center = IsContinuous ? _layout.GetPageAtViewportCenter(top, height) : _currentPageIndex;
+        if (_displayMode == PdfPageDisplay.FacingContinuous && center >= 0 && _layout.SpreadStart(_currentPageIndex) == center)
+            center = _currentPageIndex;
         if (center >= 0 && center != _currentPageIndex)
         {
             _currentPageIndex = center;
-            OnPropertyChanged(nameof(CurrentPage));
+            NotifyCurrentPage();
         }
 
         if (_zoomMode != PdfZoomMode.Free && _viewportKnown)
@@ -3786,10 +4880,22 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
+        _pendingDestination = null;
+        PageNavigationSerial++;
+        if (_currentPageIndex != pageIndex) RememberView();
+        var previous = DisplayedRange();
         _currentPageIndex = pageIndex;
-        OnPropertyChanged(nameof(CurrentPage));
+        if (KeyboardCursor) ResetCursorToPage();
+        if (!IsContinuous && previous != DisplayedRange())
+        {
+            OnPropertyChanged(nameof(DisplayedPages));
+            OnPropertyChanged(nameof(PageMargin));
+        }
+        NotifyCurrentPage();
 
-        ScrollToOffsetRequested?.Invoke(this, _layout.GetPageTop(pageIndex));
+        ApplyZoomMode();
+        if (!_viewportKnown && pageIndex > 0) _pendingDestination = new PdfLinkTarget(pageIndex);
+        ScrollToOffsetRequested?.Invoke(this, IsContinuous ? _layout.GetPageTop(pageIndex) : 0);
         RequestVisibleRange();
     }
 
@@ -3798,10 +4904,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     // andam em paginas inteiras, nao em pixels.
 
     /// <summary>Vai para a pagina seguinte.</summary>
-    public void GoToNextPage() => ScrollToPage(Math.Min(PageCount - 1, _currentPageIndex + 1));
+    public void GoToNextPage() => ScrollToPage(Math.Min(PageCount - 1, DisplayedRange().End + 1));
 
     /// <summary>Vai para a pagina anterior.</summary>
-    public void GoToPreviousPage() => ScrollToPage(Math.Max(0, _currentPageIndex - 1));
+    public void GoToPreviousPage() => ScrollToPage(Math.Max(0, DisplayedRange().Start - (IsFacingPages ? 2 : 1)));
 
     /// <summary>Vai para a primeira pagina.</summary>
     public void GoToFirstPage() => ScrollToPage(0);
@@ -3814,34 +4920,47 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
     // --------------------------------------------------------------- zoom ----
 
-    public void SetZoom(double zoom)
+    public void SetZoom(double zoom) => SetZoom(zoom, rebuildNow: false);
+
+    public void SetZoom(double zoom, bool rebuildNow)
     {
+        _pendingDestination = null;
+        if (ZoomMode != PdfZoomMode.Free || Math.Abs(Math.Clamp(zoom, MinZoom, MaxZoom) - Zoom) >= .0005) RememberView();
+        _pointerZoom = null;
         ZoomMode = PdfZoomMode.Free;
-        SetZoomInternal(zoom, rebuildNow: false);
+        SetZoomInternal(zoom, rebuildNow);
+    }
+
+    internal void SetZoomAt(double zoom, int page, double fractionY, double viewportY, Action refine, bool drag = false)
+    {
+        if (Math.Abs(Math.Clamp(zoom, MinZoom, MaxZoom) - _zoom) < .0005) return;
+        if (drag)
+        {
+            _dragZoomStart ??= CapturePosition();
+            _pointerZoom = (page, fractionY, viewportY, refine);
+            ZoomMode = PdfZoomMode.Free;
+            SetZoomInternal(zoom, rebuildNow: true);
+            return;
+        }
+        SetZoom(zoom);
+        _pointerZoom = (page, fractionY, viewportY, refine);
     }
 
     public void ZoomIn() => SetZoom(_zoom * 1.25);
 
     public void ZoomOut() => SetZoom(_zoom / 1.25);
 
-    public void FitWidth()
-    {
-        ZoomMode = PdfZoomMode.FitWidth;
-        var fitted = ComputeFittedZoom();
-        if (fitted > 0)
-        {
-            SetZoomInternal(fitted, rebuildNow: true);
-        }
-    }
+    public void FitWidth() => Fit(PdfZoomMode.FitWidth);
+    public void FitPage() => Fit(PdfZoomMode.FitPage);
+    public void FitHeight() => Fit(PdfZoomMode.FitHeight);
 
-    public void FitPage()
+    private void Fit(PdfZoomMode mode)
     {
-        ZoomMode = PdfZoomMode.FitPage;
-        var fitted = ComputeFittedZoom();
-        if (fitted > 0)
-        {
-            SetZoomInternal(fitted, rebuildNow: true);
-        }
+        _pendingDestination = null;
+        if (mode != ZoomMode) RememberView();
+        _pointerZoom = null;
+        ZoomMode = mode;
+        ApplyZoomMode();
     }
 
     private void SetZoomInternal(double zoom, bool rebuildNow)
@@ -3852,7 +4971,19 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var ratio = clamped / _zoom;
         _zoom = clamped;
+        if (_isInsertDragging || _isImageInsertDragging)
+        {
+            var gesture = InsertBoxOn(_isInsertDragging ? _insertDragPage : _imageInsertDragPage);
+            gesture.Set(gesture.X * ratio, gesture.Y * ratio, gesture.Width * ratio, gesture.Height * ratio);
+            _insertAnchorX *= ratio;
+            _insertAnchorY *= ratio;
+            _imageInsertAnchorX *= ratio;
+            _imageInsertAnchorY *= ratio;
+        }
+        else if (Insertion.HasBox && _insertPage >= 0 && Pages[_insertPage].InsertBox != null && GetPageModel(_insertPage) is { } page)
+            ProjectInsertionBox(page);
         OnPropertyChanged(nameof(Zoom));
         OnPropertyChanged(nameof(ZoomPercent));
 
@@ -3884,7 +5015,16 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     {
         // Geraçao nova: renders da escala antiga sao descartados na chegada.
         CancelPending();
-        RebuildLayout(keepScrollOffset: _viewportTop + (_viewportHeight / 2.0), keepAnchor: true);
+        var anchor = _pointerZoom;
+        _pointerZoom = null;
+        RebuildLayout(keepScrollOffset: _viewportTop + (_viewportHeight / 2.0), keepAnchor: anchor is null);
+        if (anchor is { } point && ZoomMode == PdfZoomMode.Free && _layout is not null && point.Page < _layout.PageCount)
+        {
+            var pageTop = IsContinuous ? _layout.GetPageTop(point.Page) : 0;
+            var offset = pageTop + _layout.GetPageHeight(point.Page) * point.FractionY - point.ViewportY;
+            ScrollToOffsetRequested?.Invoke(this, Math.Max(0, offset));
+            _dispatcher.BeginInvoke(point.Refine, DispatcherPriority.Loaded);
+        }
         RequestVisibleRange();
     }
 
@@ -3919,19 +5059,32 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         var availableHeight = Math.Max(50, _viewportHeight - padding);
 
         // Os tamanhos guardados estao em pontos; o zoom e pontos -> DIPs.
-        var widest = PageSizes.Max(size => size.Width);
-        var tallest = PageSizes.Max(size => size.Height);
-        if (widest <= 0 || tallest <= 0)
+        var page = RotatedSize(PageSizes[_currentPageIndex]);
+        if (page.Width <= 0 || page.Height <= 0)
         {
             return 0;
         }
 
-        var byWidth = availableWidth / widest;
+        var width = page.Width;
+        var height = page.Height;
+        if (IsFacingPages)
+        {
+            var spread = DisplayedRange();
+            var left = RotatedSize(PageSizes[spread.Start]);
+            var right = spread.End > spread.Start ? RotatedSize(PageSizes[spread.End]) : ShowCoverPage ? left : default;
+            width = left.Width + right.Width;
+            height = Math.Max(left.Height, right.Height);
+            int slots = ShowCoverPage ? 2 : spread.End - spread.Start + 1;
+            availableWidth = Math.Max(1, availableWidth - slots * (ShowPageGaps ? 6 : 0));
+        }
+        var byWidth = availableWidth / width;
+        var byHeight = availableHeight / height;
 
         return _zoomMode switch
         {
             PdfZoomMode.FitWidth => byWidth,
-            PdfZoomMode.FitPage => Math.Min(byWidth, availableHeight / tallest),
+            PdfZoomMode.FitPage => Math.Min(byWidth, byHeight),
+            PdfZoomMode.FitHeight => byHeight,
             _ => 0,
         };
     }
@@ -3946,7 +5099,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         }
 
         var previous = _layout;
-        _layout = new PageLayout(PageSizes, _zoom);
+        var displayedSizes = ViewRotation is 90 or 270 ? PageSizes.Select(RotatedSize).ToArray() : PageSizes;
+        _layout = new PageLayout(displayedSizes, _zoom, PageMargin.Bottom, _displayMode == PdfPageDisplay.FacingContinuous, ShowCoverPage);
+        OnPropertyChanged(nameof(Layout));
+        if (ShowCoverPage && IsFacingPages) OnPropertyChanged(nameof(PageMargin));
 
         // Manter o "centro" no mesmo lugar ao dar zoom: sem isso a pagana salta.
         var anchorPage = keepAnchor && previous is not null
@@ -3959,16 +5115,19 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
         foreach (var page in Pages)
         {
-            page.Width = _layout.GetPageWidth(page.PageIndex);
-            page.Height = _layout.GetPageHeight(page.PageIndex);
+            var size = PageSizes[page.PageIndex];
+            page.Width = Math.Max(1, size.Width * _zoom);
+            page.Height = Math.Max(1, size.Height * _zoom);
+            page.ViewRotation = ViewRotation;
         }
 
         // Os destaques sao calculados com a escala atual: mudou o layout,
         // recalcula quem ja esta pintado.
+        PaintCursor();
         MarkPaintedPagesDirty();
         RefreshOverlays();
 
-        if (keepAnchor)
+        if (keepAnchor && IsContinuous)
         {
             var target = _layout.GetPageTop(anchorPage) + (anchorRatio * _layout.GetPageHeight(anchorPage));
             var offset = Math.Max(0, target - (_viewportHeight / 2.0));
@@ -3985,12 +5144,21 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var range = _viewportKnown
-            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, EffectivePreRenderMargin)
-            : new PageRange(0, Math.Min(PageCount - 1, 3));
-
-        var center = (range.Start + range.End) / 2.0;
+        var range = RenderRange();
+        if (_allText is not null) UpdateAllTextOverlays();
+        var visible = IsContinuous && _viewportKnown
+            ? _layout.GetVisibleRange(_viewportTop, _viewportHeight, 0)
+            : IsContinuous ? new PageRange(0, 0) : range;
+        var center = (visible.Start + visible.End) / 2.0;
         var scale = RenderScale;
+        if (((HighlightFormFields || ShowFormTabNumbers) && _formOverlayRange != range) ||
+            (_objectProvider is not null && ShowComments && _popupOverlayRange != range))
+        {
+            _formOverlayRange = range;
+            _popupOverlayRange = range;
+            MarkVisiblePagesDirty();
+            RefreshOverlays();
+        }
 
         lock (_gate)
         {
@@ -3999,7 +5167,10 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            foreach (var old in _desired)
+                if ((old < range.Start || old > range.End) && old < Pages.Count) Pages[old].Image = null;
             _desired.Clear();
+            _queue.Clear();
             for (var i = range.Start; i <= range.End; i++)
             {
                 _desired.Add(i);
@@ -4007,7 +5178,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
             for (var i = range.Start; i <= range.End; i++)
             {
-                if (_queued.Contains(i))
+                if (_rendering.Contains((i, RenderGeneration)) || Pages[i].FailedGeneration == RenderGeneration)
                 {
                     continue;
                 }
@@ -4016,14 +5187,20 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 // visitada nao custa um render.
                 if (_cache.TryGet(i, scale, out var cached) && cached is not null)
                 {
+                    if (ReferenceEquals(Pages[i].Image, cached)) continue;
                     var page = i;
                     var bitmap = cached;
-                    _dispatcher.BeginInvoke(() => ApplyToPage(page, bitmap), DispatcherPriority.Background);
+                    var generation = RenderGeneration;
+                    _dispatcher.BeginInvoke(() =>
+                    {
+                        if (generation == RenderGeneration) ApplyToPage(page, bitmap);
+                    }, DispatcherPriority.Background);
                     continue;
                 }
 
-                _queued.Add(i);
-                _queue.Enqueue(i, Math.Abs(i - center));
+                double priority = Math.Abs(i - center);
+                if (i < visible.Start || i > visible.End) priority += visible.End - visible.Start + 1;
+                _queue.Enqueue(i, priority);
             }
         }
 
@@ -4055,7 +5232,6 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     {
         while (_queue.TryDequeue(out var candidate, out _))
         {
-            _queued.Remove(candidate);
             if (_desired.Contains(candidate))
             {
                 page = candidate;
@@ -4072,7 +5248,9 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         RenderTarget? target = null;
         long generation;
         double scale;
-        bool smartDark;
+        PageReadingColors colors;
+        bool weights;
+        bool comments;
         CancellationToken token;
 
         lock (_gate)
@@ -4083,18 +5261,24 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            target = _renderTarget;
+            target = _layerView ?? _renderTarget;
             target.AddRef();
             generation = Interlocked.Read(ref _generation);
+            _rendering.Add((pageIndex, generation));
             scale = RenderScale;
-            smartDark = _isSmartDarkMode;
+            colors = _readingColors;
+            weights = _showLineWeights;
+            comments = _showComments;
             token = _cancellation.Token;
         }
 
         try
         {
-            using var bitmap = await target.Service.RenderAsync(pageIndex, scale, token)
-                .ConfigureAwait(false);
+            var size = PageSizes[pageIndex];
+            double previewScale = target.Document.SupportsRegionRendering
+                ? Math.Min(scale, OverviewPixels / Math.Max(size.Width, size.Height)) : scale;
+            using var bitmap = weights && comments ? await target.Service.RenderAsync(pageIndex, previewScale, token).ConfigureAwait(false) :
+                await Task.Run(() => target.Document.RenderForDisplay(pageIndex, previewScale, null, comments, !weights, token), token).ConfigureAwait(false);
 
             // Chegou tarde: outra geracao de zoom ou outro documento.
             if (token.IsCancellationRequested || Interlocked.Read(ref _generation) != generation)
@@ -4102,13 +5286,9 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (smartDark)
-            {
-                SmartDarkInverter.Apply(bitmap);
-            }
+            SmartDarkInverter.Apply(bitmap, colors);
 
             var source = SkiaBitmapConverter.ToBitmapSource(bitmap, 96.0 * _dpiScale, 96.0 * _dpiScale);
-            _cache.Put(pageIndex, scale, source);
 
             if (Interlocked.Read(ref _generation) != generation)
             {
@@ -4120,6 +5300,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 {
                     if (Interlocked.Read(ref _generation) == generation)
                     {
+                        _cache.Put(pageIndex, scale, source);
                         ApplyToPage(pageIndex, source);
                     }
                 },
@@ -4132,11 +5313,13 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         catch (PdfException ex)
         {
             Log.Error(ex, "Falha ao renderizar a pagina {Pagina}.", pageIndex + 1);
+            await ShowPageErrorAsync(pageIndex, generation);
         }
         catch (Exception ex)
         {
             // Nunca engolir: um render que estoura nao pode derrubar a janela.
             Log.Error(ex, "Erro inesperado ao renderizar a pagina {Pagina}.", pageIndex + 1);
+            await ShowPageErrorAsync(pageIndex, generation);
         }
         finally
         {
@@ -4144,7 +5327,9 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
             lock (_gate)
             {
+                _rendering.Remove((pageIndex, generation));
                 _activeRenders--;
+                SignalRenderDrain();
             }
 
             Pump();
@@ -4159,6 +5344,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     public void SwapRenderDocument(IPdfDocument newDocument, IReadOnlyCollection<int>? dirtyPages)
     {
         ArgumentNullException.ThrowIfNull(newDocument);
+        if (_allText is not null || _selectingAll is not null) ClearSelection();
 
         RenderTarget? previous = null;
         lock (_gate)
@@ -4171,6 +5357,13 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
             previous = _renderTarget;
             _renderTarget = new RenderTarget(newDocument, new PageRenderService(newDocument));
+            if (_layerView != null && previous.Document.SourceSha256 != newDocument.SourceSha256)
+            {
+                _layerView.Release();
+                _layerView = null;
+                _visibleLayers = new Dictionary<string, bool>();
+                dirtyPages = null;
+            }
         }
 
         CancelPending();
@@ -4208,13 +5401,28 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasUnsavedEdits));
     }
 
+    private Task ShowPageErrorAsync(int page, long generation) => _dispatcher.InvokeAsync(() =>
+    {
+        if (_disposed || RenderGeneration != generation) return;
+        Pages[page].Image = null;
+        Pages[page].FailedGeneration = generation;
+    }, DispatcherPriority.Background).Task;
+
+    internal void RetryPage(int index)
+    {
+        if (_disposed || !Pages[index].RenderFailed) return;
+        Pages[index].FailedGeneration = -1;
+        RequestVisibleRange();
+    }
+
     private void ApplyToPage(int pageIndex, BitmapSource bitmap)
     {
-        if (pageIndex < 0 || pageIndex >= Pages.Count)
+        if (pageIndex < 0 || pageIndex >= Pages.Count || !_desired.Contains(pageIndex))
         {
             return;
         }
 
+        Pages[pageIndex].FailedGeneration = -1;
         Pages[pageIndex].Image = bitmap;
         Interlocked.Increment(ref _renderRevision);
         OnPropertyChanged(nameof(RenderRevision));
@@ -4228,6 +5436,7 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
     private void CancelPending()
     {
         Interlocked.Increment(ref _generation);
+        OnPropertyChanged(nameof(RenderGeneration));
 
         var previous = _cancellation;
         _cancellation = new CancellationTokenSource();
@@ -4237,11 +5446,26 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
         lock (_gate)
         {
             _queue.Clear();
-            _queued.Clear();
         }
     }
 
     // ------------------------------------------------------------ dispose ----
+
+    private void SignalRenderDrain()
+    {
+        if (_activeRenders == 0 && _activeDetailRenders == 0) _rendersDrained?.TrySetResult();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Dispose();
+        lock (_gate)
+        {
+            if (_activeRenders == 0 && _activeDetailRenders == 0) return ValueTask.CompletedTask;
+            _rendersDrained ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return new ValueTask(_rendersDrained.Task);
+        }
+    }
 
     public void Dispose()
     {
@@ -4255,6 +5479,8 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
 
             _disposed = true;
             toRelease = _renderTarget;
+            _layerView?.Release();
+            _layerView = null;
         }
 
         if (_stack is not null)
@@ -4263,6 +5489,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             _stack = null;
         }
         _zoomTimer.Stop();
+        _layerLifetime?.Cancel();
+        _layerLifetime?.Dispose();
+        _selectingAll?.Cancel();
+        _allText = null;
+        DraftFonts.Dispose();
         CancelPending();
         _cache.Clear();
 
@@ -4271,15 +5502,18 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
             page.Image = null;
             page.Overlays.Clear();
             page.ObjectOverlays.Clear();
+            page.CommentPopups.Clear();
         }
 
         _pagesWithOverlays.Clear();
         _pagesWithObjectOverlays.Clear();
+        _pagesWithCommentPopups.Clear();
         _pagesNeedingOverlay.Clear();
         _selectedObjectId = null;
         _hoveredObjectId = null;
         SelectedObject = null;
         toRelease?.Release();
+        _baseline.Release();
     }
 
     private sealed class RenderTarget(IPdfDocument document, IPageRenderService service)
@@ -4298,5 +5532,11 @@ public sealed class PdfViewerViewModel : ObservableObject, IDisposable
                 Document.Dispose();
             }
         }
+    }
+
+    private sealed class RevisionLease(RenderTarget target) : IDisposable
+    {
+        private RenderTarget? _target = target;
+        public void Dispose() => Interlocked.Exchange(ref _target, null)?.Release();
     }
 }

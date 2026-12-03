@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace PDFStudio.OCR;
 
@@ -23,8 +24,16 @@ namespace PDFStudio.OCR;
 /// pagina registrado.
 /// </para>
 /// </remarks>
-public static class CtcDecoder
+public static partial class CtcDecoder
 {
+    // The Arabic recognizer emits glyphs in scan order. Preserve Latin words and
+    // numeric expressions while restoring the reading order of the Arabic text.
+    [GeneratedRegex(@"(?:[A-Za-z\p{Nd}]+(?:[ :*./%+_-]+[A-Za-z\p{Nd}]+)*)|(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])\p{M}*", RegexOptions.CultureInvariant)]
+    private static partial Regex ArabicScanTokens();
+
+    public static string ArabicReadingOrder(string scanOrder) =>
+        string.Concat(ArabicScanTokens().Matches(scanOrder).Reverse().Select(match => match.Value));
+
     /// <summary>Indice do branco do CTC. Nunca vira caractere.</summary>
     public const int BlankIndex = 0;
 

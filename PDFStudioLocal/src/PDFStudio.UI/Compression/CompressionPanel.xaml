@@ -14,13 +14,18 @@
     -->
     <Grid Margin="12">
         <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Grid>
+        <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="PreviewRow" Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Cabeçalho -->
@@ -89,12 +94,14 @@
                        Foreground="#8A6D00"
                        Visibility="{Binding ExigeAviso,
                                     Converter={StaticResource BooleanToVisibilityConverter}}" />
-            <CheckBox Content="Entendo que este perfil piora a qualidade das imagens"
+            <CheckBox
                       IsChecked="{Binding AvisoAceito}"
                       Foreground="#8A6D00"
                       Margin="0,4,0,0"
                       Visibility="{Binding ExigeAviso,
-                                   Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                   Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="Entendo que este perfil piora a qualidade das imagens" TextWrapping="Wrap"/>
+            </CheckBox>
         </StackPanel>
 
         <!-- Amostra a 100% de zoom -->
@@ -108,7 +115,7 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <DockPanel Grid.Row="0" Margin="6">
+                <WrapPanel Grid.Row="0" Margin="6">
                     <TextBlock Text="Amostra a 100%"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
@@ -129,7 +136,7 @@
                                Margin="4,0,0,0"
                                Foreground="#666666"
                                DockPanel.Dock="Left" />
-                </DockPanel>
+                </WrapPanel>
 
                 <ScrollViewer Grid.Row="1"
                               HorizontalScrollBarVisibility="Auto"
@@ -140,9 +147,11 @@
             </Grid>
         </Border>
 
+        </Grid>
+        </ScrollViewer>
         <!-- Ações -->
-        <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,10,0,0">
-            <Button Content="COMPRIMIR"
+        <WrapPanel Grid.Row="1" Margin="0,10,0,0">
+            <Button x:Name="Compress" Content="COMPRIMIR"
                     Command="{Binding ConfirmarCommand}"
                     Padding="16,6"
                     FontWeight="SemiBold"
@@ -150,10 +159,10 @@
             <Button Content="Fechar"
                     Command="{Binding FecharCommand}"
                     Padding="12,6" />
-        </StackPanel>
+        </WrapPanel>
 
         <!-- Relatório medido -->
-        <TextBox Grid.Row="6"
+        <TextBox Grid.Row="2"
                  Text="{Binding Relatorio, Mode=OneWay}"
                  Margin="0,8,0,0"
                  MaxHeight="120"

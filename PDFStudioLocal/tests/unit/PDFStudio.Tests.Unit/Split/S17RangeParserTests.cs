@@ -14,6 +14,17 @@ namespace PDFStudio.Tests.Unit.Split;
 public class S17RangeParserTests
 {
     [Fact]
+    public void Na_montagem_a_primeira_ocorrencia_define_a_ordem_das_paginas_sobrepostas()
+    {
+        var result = PageRangeParser.ParseInOrder("6-7, 3-6, 2, 1-3", 7);
+        Assert.False(result.HasErrors);
+        Assert.Equal(new[] { 6, 7, 3, 4, 5, 2, 1 }, result.Pages);
+        Assert.Equal("6-7,3-5,2,1", result.Normalized);
+        var invalid = PageRangeParser.ParseInOrder("6, 1-9", 7);
+        Assert.Equal(2, Assert.Single(invalid.Errors).TokenIndex);
+    }
+
+    [Fact]
     public void Faixa_simples_devolve_as_paginas()
     {
         var result = PageRangeParser.Parse("1-10", 100);

@@ -101,14 +101,23 @@ public static class PdfPageSizes
     /// Tamanho de cada pagina em pontos PDF, ja com a rotacao aplicada
     /// (o PDFium devolve a pagina como ela aparece na tela).
     /// </summary>
-    public static PdfSize[] Read(IPdfDocument document)
+    public static PdfSize[] Read(IPdfDocument document) => Read(document, default);
+
+    public static PdfSize[] Read(IPdfDocument document, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);
 
         var sizes = new PdfSize[document.PageCount];
         for (var i = 0; i < sizes.Length; i++)
         {
-            sizes[i] = document.GetPageSize(i);
+            cancellationToken.ThrowIfCancellationRequested();
+            try { sizes[i] = document.GetPageSize(i); }
+            catch (PdfException ex) when (ex is not PdfPasswordException)
+            {
+                // Reserve space for the page's error panel so neighbouring pages remain reachable.
+                sizes[i] = i > 0 ? sizes[i - 1] : PdfSize.A4;
+                Serilog.Log.Warning(ex, "Não foi possível medir a página {Page}", i + 1);
+            }
         }
 
         return sizes;

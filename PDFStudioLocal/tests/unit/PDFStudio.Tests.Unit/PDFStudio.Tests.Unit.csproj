@@ -31,7 +31,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <ProjectReference Include="../../tools/PDFStudio.Tests.CrashHost/PDFStudio.Tests.CrashHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../tools/PDFStudio.Tests.CrashHost/PDFStudio.Tests.CrashHost.csproj" />
   </ItemGroup>
 
   <!-- OCR and indexing have timing guards. Bound collection scheduling so

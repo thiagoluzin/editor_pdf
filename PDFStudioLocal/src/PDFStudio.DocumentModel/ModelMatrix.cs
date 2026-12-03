@@ -27,6 +27,14 @@ public readonly record struct ModelMatrix(double A, double B, double C, double D
 
     public static ModelMatrix Translation(double tx, double ty) => new(1, 0, 0, 1, tx, ty);
 
+    public static ModelMatrix DisplayToPage(ModelBounds cropBox, int rotation) => rotation switch
+    {
+        90 => new(0, 1, -1, 0, cropBox.Right, cropBox.Bottom),
+        180 => new(-1, 0, 0, -1, cropBox.Right, cropBox.Top),
+        270 => new(0, -1, 1, 0, cropBox.Left, cropBox.Top),
+        _ => Translation(cropBox.Left, cropBox.Bottom)
+    };
+
     public static ModelMatrix Scaling(double sx, double sy) => new(sx, 0, 0, sy, 0, 0);
 
     /// <summary>Rotacao em radianos, sentido anti-horario.</summary>

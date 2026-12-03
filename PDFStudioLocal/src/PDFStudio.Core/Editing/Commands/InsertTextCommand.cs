@@ -65,6 +65,7 @@ public sealed class InsertTextCommand : ICommand
 
         _page = page;
         _block = block;
+        _drawnBox = block.BoundingBox;
         Plan = plan;
         _timestampUtc = DateTimeOffset.UtcNow;
     }
@@ -81,9 +82,20 @@ public sealed class InsertTextCommand : ICommand
     public string Description =>
         $"Inserir '{Truncate(_block.CurrentText, 20)}'";
 
-    public void Execute() => _page.InsertedTextObjects.Add(_block);
+    private readonly ModelBounds _drawnBox;
 
-    public void Undo() => _page.InsertedTextObjects.Remove(_block);
+    public void Execute()
+    {
+        if (Plan.Insertion is { } layout && layout.BlockHeightPt > _drawnBox.Height)
+            _block.BoundingBox = _drawnBox.WithHeightFromTop(layout.BlockHeightPt);
+        _page.InsertedTextObjects.Add(_block);
+    }
+
+    public void Undo()
+    {
+        _page.InsertedTextObjects.Remove(_block);
+        _block.BoundingBox = _drawnBox;
+    }
 
     /// <summary>
     /// Nao coalesce: cada insercao e um bloco proprio, e juntar dois blocos numa

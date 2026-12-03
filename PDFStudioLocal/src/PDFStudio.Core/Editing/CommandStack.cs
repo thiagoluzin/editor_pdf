@@ -42,6 +42,8 @@ public sealed class CommandStack
 
     /// <summary>Verdadeiro quando o estado atual difere do último checkpoint marcado como salvo.</summary>
     public bool IsDirtySinceSave => _currentVersion != _savedVersion;
+    public long CurrentVersion => _currentVersion;
+    public Commands.MovedTextCompositions TextCompositions { get; } = new();
 
     /// <summary>
     /// Entradas que podem ser desfeitas. So leitura: para iterar ou contar.
@@ -56,6 +58,7 @@ public sealed class CommandStack
     /// mostrar "Desfazer: Editar texto" no hint do botao.
     /// </summary>
     public string? NextUndoDescription => _undo.Last?.Value.Command.Description;
+    internal IEnumerable<string> UndoDescriptions => _undo.Reverse().Select(entry => entry.Command.Description);
 
     /// <summary>
     /// Descricao do proximo redo (<c>null</c> se pilha vazia).
@@ -194,6 +197,7 @@ public sealed class CommandStack
     {
         _undo.Clear();
         _redo.Clear();
+        TextCompositions.Clear();
         _currentVersion = _nextVersion++;
         _savedVersion = _currentVersion;
         _sealCoalesce = false;

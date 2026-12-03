@@ -94,6 +94,11 @@
             </StackPanel>
 
             <!-- Senha: só para a proteção. -->
+            <WrapPanel Grid.Row="1" Grid.Column="1" Visibility="{Binding Otimizando, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Button Name="BatchOptimization" Content="Opções de otimização…" Command="{Binding OptimizationCommand}"
+                        Padding="10,4" Margin="0,0,10,4"/>
+                <CheckBox Content="Incluir subpastas" IsChecked="{Binding IncluirSubpastas}" VerticalAlignment="Center"/>
+            </WrapPanel>
             <TextBlock Grid.Row="1" Grid.Column="0"
                        Text="Senha"
                        VerticalAlignment="Center"
@@ -109,7 +114,19 @@
                          Visibility="{Binding ExigeSenha,
                                       Converter={StaticResource BooleanToVisibilityConverter}}" />
 
-            <!-- Perfil de compressão: só para comprimir. -->
+            <Label Grid.Row="1" Grid.Column="0" Content="_Idioma do OCR" Target="{Binding ElementName=OcrLanguage}"
+                   Visibility="{Binding ExigeIdioma, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <ComboBox Grid.Row="1" Grid.Column="1" x:Name="OcrLanguage" ItemsSource="{Binding Idiomas}"
+                      SelectedItem="{Binding IdiomaOcr}" DisplayMemberPath="Title" Margin="0,0,0,4"
+                      Visibility="{Binding ExigeIdioma, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <Label Grid.Row="1" Grid.Column="0" Content="_Formato de saída" Target="{Binding ElementName=OfficeFormat}"
+                   Visibility="{Binding ExigeFormatoOffice, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <ComboBox Grid.Row="1" Grid.Column="1" x:Name="OfficeFormat" ItemsSource="{Binding FormatosOffice}" SelectedItem="{Binding FormatoOffice}"
+                      Visibility="{Binding ExigeFormatoOffice, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,0,4"/>
+            <Label Grid.Row="1" Grid.Column="0" Content="_Texto para tarjar" Target="{Binding ElementName=TextoTarja}"
+                   Visibility="{Binding ExigeTexto, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="TextoTarja" Text="{Binding TextoParaTarjar, UpdateSourceTrigger=PropertyChanged}"
+                     Visibility="{Binding ExigeTexto, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,0,4"/>
             <TextBlock Grid.Row="2" Grid.Column="0"
                        Text="Qualidade"
                        VerticalAlignment="Center"
@@ -173,7 +190,7 @@
                 AllowDrop="True"
                 DragOver="OnDragOver"
                 Drop="OnDrop">
-            <ListBox ItemsSource="{Binding Arquivos}"
+            <ListBox ItemsSource="{Binding Arquivos}" IsEnabled="{Binding IsIdle}"
                      SelectionMode="Extended"
                      VirtualizingPanel.IsVirtualizing="True"
                      VirtualizingPanel.VirtualizationMode="Recycling"
@@ -199,7 +216,18 @@
                                     Width="24" Padding="0"
                                     DockPanel.Dock="Right"
                                     ToolTip="Remover" />
-                            <TextBlock Text="{Binding FileName}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="4,0"
+                                        Visibility="{Binding DataContext.Mesclando, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="Páginas" Margin="0,0,4,0" VerticalAlignment="Center" />
+                                <TextBox Text="{Binding PageRange, UpdateSourceTrigger=PropertyChanged}" Width="76"
+                                         IsEnabled="{Binding IsPdf}" AutomationProperties.Name="Páginas a incluir"
+                                         ToolTip="Deixe em branco para incluir todas as páginas ou digite uma faixa, como 1-3, 6." />
+                                <Button Content="↑" Padding="6,0" ToolTip="Mover para cima" AutomationProperties.Name="Mover para cima"
+                                        Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                                <Button Content="↓" Padding="6,0" ToolTip="Mover para baixo" AutomationProperties.Name="Mover para baixo"
+                                        Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" VerticalAlignment="Center" />
                         </DockPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>

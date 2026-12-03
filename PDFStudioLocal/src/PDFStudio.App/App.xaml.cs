@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,7 +48,7 @@ public partial class App : Application
                 encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
             .CreateLogger();
 
-        Log.Information("PDF Studio Local iniciando. Pasta de dados: {LocalAppDataRoot}", AppPaths.LocalAppDataRoot);
+        Log.Information("FolioForge iniciando. Pasta de dados: {LocalAppDataRoot}", AppPaths.LocalAppDataRoot);
 
         try
         {
@@ -60,6 +60,7 @@ public partial class App : Application
             _host.Start();
 
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
+            mainWindow.WindowState = WindowState.Maximized;
             mainWindow.Show();
 
             var recovery = new PublicationRecovery();
@@ -69,40 +70,15 @@ public partial class App : Application
             if (visible.Length > 0)
                 new PublicationRecoveryWindow(recovery, visible) { Owner = mainWindow }.ShowDialog();
 
-            var sessionRecovery = _host.Services.GetRequiredService<SessionRecoveryStore>();
-            var recoverableDrafts = await Task.Run(() => sessionRecovery.FindRecoverableSessions());
+            await mainWindow.ReviewRecoverableDraftsAsync(true);
             if (!mainWindow.IsVisible) return;
-            if (recoverableDrafts.Count > 0)
+            var viewModel = _host.Services.GetRequiredService<MainViewModel>();
+            if (e.Args.Length == 0 && viewModel.Tabs.Count == 0 && viewModel.History?.Read() is { RestoreAtStartup: true } history)
+                await viewModel.RestoreOpenTabsAsync(history);
+            foreach (var path in e.Args.Where(File.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                var latestDraft = recoverableDrafts[0];
-                var fileName = Path.GetFileName(latestDraft.OriginalPath);
-                var choice = MessageBox.Show(
-                    mainWindow,
-                    $"Foi encontrada uma sessão com alterações não salvas de '{fileName}' antes do encerramento anterior.\n\nDeseja abrir o rascunho recuperado?",
-                    "Recuperação de sessão",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-                if (choice == MessageBoxResult.Yes)
-                {
-                    var recoveredVm = _host.Services.GetRequiredService<MainViewModel>();
-                    await recoveredVm.OpenRecoveredSessionAsync(latestDraft);
-                }
-                else
-                {
-                    foreach (var draft in recoverableDrafts)
-                    {
-                        sessionRecovery.RemoveSession(draft.SessionId);
-                    }
-                }
-            }
-
-            // Argumento de linha de comando: "PDFStudio.App.exe arquivo.pdf"
-            // Abre direto — util no dia a dia e nos testes de fumaca da S04.
-            var argument = e.Args.FirstOrDefault(candidate => !candidate.StartsWith('-'));
-            if (!string.IsNullOrWhiteSpace(argument) && File.Exists(argument))
-            {
-                var viewModel = _host.Services.GetRequiredService<MainViewModel>();
-                await viewModel.OpenFileAsync(argument);
+                if (!mainWindow.IsVisible) return;
+                await viewModel.OpenInNewTabAsync(path);
             }
         }
         catch (Exception ex)
@@ -116,8 +92,8 @@ public partial class App : Application
             // dentro). Mostrar a causa de verdade na primeira tela.
             var causa = ex.GetBaseException().Message;
             MessageBox.Show(
-                $"Falha ao iniciar o PDF Studio Local:\n\n{causa}",
-                "PDF Studio Local",
+                $"Falha ao iniciar o FolioForge:\n\n{causa}",
+                "FolioForge",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(1);
@@ -131,6 +107,8 @@ public partial class App : Application
     internal static void ConfigureServices(HostBuilderContext context, IServiceCollection services)
     {
         services.AddSingleton<MainWindow>();
+        services.AddSingleton<DocumentHistory>();
+        services.AddSingleton<ShellAppearance>();
 
         // Uma instancia so, servindo as tres interfaces de dialogo: a de PDF
         // (abrir/salvar documento), a de imagem (abrir imagem/extrair) e a do
@@ -143,8 +121,8 @@ public partial class App : Application
 
         // S25: o diálogo de senha. Única implementação, mas registrado pela
         // interface porque o segredo não pode virar dependência concreta do
-        // ViewModel — quem pede a senha é sempre o IPasswordPrompt.
-        services.AddSingleton<IPasswordPrompt, PasswordPromptService>();
+        // ViewModel — o editor integrado mantém a criptografia durante a sessão.
+        services.AddSingleton<IProtectedDocumentEditor, ProtectedDocumentEditor>();
 
         // S26: a tela Lote. O FileDialogService ja serve a UI; entra tambem
         // como IBatchFileDialog porque a caixa de escolha de PDF do lote tem
@@ -213,9 +191,10 @@ public partial class App : Application
 
         services.AddSingleton<IExternalConverter>(_ => new LibreOfficeConverter());
         services.AddSingleton<IMergePipeline>(sp => new MergePipeline(
-            sp.GetRequiredService<IQpdfTool>(), sp.GetRequiredService<IExternalConverter>()));
+            sp.GetRequiredService<IQpdfTool>(), sp.GetRequiredService<IExternalConverter>(), preserveStructure: true));
         services.AddTransient<CreatePdfViewModel>();
-        services.AddTransient<CreatePdfWindow>();
+        services.AddTransient(sp => new CreatePdfWindow(sp.GetRequiredService<CreatePdfViewModel>(),
+            Path.Combine(PDFStudio.Core.AppPaths.LocalAppDataRoot, "combine-view.json")));
         services.AddSingleton<ISplitPipeline>(sp => new SplitPipeline(sp.GetRequiredService<IQpdfTool>()));
         services.AddTransient<SplitViewModel>();
         services.AddTransient<SplitWindow>();
@@ -226,6 +205,7 @@ public partial class App : Application
         services.AddSingleton<IPageTriageService>(
             _ => new PageTriageService(JevOptions.DoAmbiente()));
 
+        services.AddSingleton<PageClipboardStore>();
         services.AddSingleton<MainViewModel>();
     }
 
@@ -238,7 +218,7 @@ public partial class App : Application
             _host = null;
         }
 
-        Log.Information("PDF Studio Local encerrando.");
+        Log.Information("FolioForge encerrando.");
         Log.CloseAndFlush();
 
         base.OnExit(e);

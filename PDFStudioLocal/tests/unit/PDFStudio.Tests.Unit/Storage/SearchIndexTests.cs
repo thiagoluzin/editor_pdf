@@ -15,6 +15,26 @@ public sealed class SearchIndexTests
 
     public SearchIndexTests(ITestOutputHelper output) => _output = output;
 
+    [Fact]
+    public void SavedMatchingOptionsApplyBeforeTheLimitAndPreserveAccentInsensitiveHits()
+    {
+        var root = Directory.CreateTempSubdirectory("pdfstudio-search-options-");
+        try
+        {
+            using var index = SearchIndex.OpenOrCreate("matching", root.FullName);
+            index.InsertPage(0, ["café", "Fiscal", "CAFÉ", "fiscal", "CAFÉS", "Fiscal", "(CAFÉ)", "Fiscal.", "CAFÉ", "Fiscais"]);
+            Assert.Equal(new[] { 2, 6, 8 }, index.Query("CAFE", 20, true, true).Select(hit => hit.WordIndex));
+            Assert.Equal(2, Assert.Single(index.Query("CAFE", 1, true, true)).WordIndex);
+            Assert.Equal(new[] { 2, 4, 6, 8 }, index.Query("CAF", 20, true).Select(hit => hit.WordIndex));
+            Assert.Equal(new[] { 0, 2, 6 }, index.Query("cafe fiscal", 20, false, true).Select(hit => hit.WordIndex));
+            var phrase = Assert.Single(index.Query("CAFE Fiscal", 20, true, true));
+            Assert.Equal(6, phrase.WordIndex);
+            Assert.Equal(2, phrase.WordCount);
+            Assert.Equal(new[] { 6, 8 }, index.Query("CAFE Fisc", 20, true).Select(hit => hit.WordIndex));
+        }
+        finally { root.Delete(true); }
+    }
+
     private static string TempRoot =>
         Path.Combine(LargePdfFactory.FindRepoRoot(), "artifacts", "search-tests");
 

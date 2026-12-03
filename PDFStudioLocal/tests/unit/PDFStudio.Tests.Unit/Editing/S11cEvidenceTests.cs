@@ -252,14 +252,14 @@ public sealed class S11cEvidenceTests
         var dentro = EditPixelSupport.DiffRatioInside(antes, depois, pixelsRegiao);
         Assert.True(dentro > 0, "o reflow nao escreveu nada na regiao do bloco");
 
-        // 3) A caixa da diferenca: a medida de que o reflow ESCREVEU.
-        //
-        // O numero do DEFEITO (as cinco linhas empilhadas em ~20 pt) NAO e
-        // assercao aqui. Ele vive em `Defeito_Aberto_ReflowEmpilhaAsLinhas`, um
-        // teste cujo nome diz que e o defeito e que existe para ser APAGADO
-        // quando o reflow for corrigido — ver o comentario la.
         var (mudados, bbox) = DiffBounds(antes, depois);
-        Assert.True(mudados > 0, "nenhum pixel mudou");
+        Assert.True(mudados > 0);
+        Assert.True(bbox.Height > reflow.BlockHeightPt * 0.75, $"Altura visível {bbox.Height}, bloco {reflow.BlockHeightPt}");
+
+        var gravadas = new PdfAnalyzer().Analyze(salvo).Pages[0].TextObjects.TakeLast(reflow.Lines.Count).ToArray();
+        Assert.Equal(reflow.Lines.Select(l => l.Text), gravadas.Select(t => t.OriginalText));
+        for (int i = 1; i < gravadas.Length; i++)
+            Assert.Equal(24d, gravadas[i - 1].TransformMatrix.F - gravadas[i].TransformMatrix.F, 4);
 
         SavePng(antes, Path.Combine(directory, "reflow-antes.png"));
         SavePng(depois, Path.Combine(directory, "reflow-depois.png"));
@@ -270,76 +270,6 @@ public sealed class S11cEvidenceTests
             Path.Combine(directory, "reflow-levantamento.md"),
             RelatorioReflow(alvo, semEdicao, previa, reflow, bbox, mudados, fora, bytesOriginais, bytesSalvos),
             new UTF8Encoding(false));
-    }
-
-    // ============================= B2. o defeito aberto, nomeado ---------
-
-    [Fact]
-    public void Defeito_Aberto_ReflowEmpilhaAsLinhas()
-    {
-        // ESTE TESTE EXISTE PARA SER APAGADO.
-        //
-        // R2 da revisao da S11c: a assercao do defeito vivia DENTRO de
-        // `Evidencia_Corpo_Maior_Reflui_Com_Aviso` — um teste cujo nome promete
-        // que o reflow funciona. Ia ficar vermelho quando o reflow fosse
-        // corrigido, de proposito, para forcar a atualizacao do `BLOQUEIOS.md`.
-        // A intencao era boa e o efeito era uma MINA: a janela seguinte ve um
-        // teste "de evidencia" vermelho e o CONSERTA — apagando a prova em vez
-        // de atualizar o registro. Aqui o nome diz o que ele e: quem corrigir o
-        // reflow APAGA ESTE TESTE e atualiza o `BLOQUEIOS.md`.
-        //
-        // A preparacao e copiada (e nao extraida para um helper) de proposito:
-        // este teste tem de poder desaparecer sem deixar codigo morto nem
-        // obrigar a reeditar a evidencia.
-        var directory = Pasta();
-        var model = new PdfAnalyzer().Analyze(AnalysisTestSupport.CorpusPath(Arquivo));
-        var page = model.Pages[0];
-        var engine = new TextEngine();
-        var obstacles = EditPlanBuilder.Obstacles(page);
-        var alvo = Bloco(page, AlvoReflow);
-
-        alvo.CurrentText = alvo.OriginalText + " com um rabo bem comprido acrescentado";
-
-        var previa = TextStylePlanner.Preview(alvo, null, null, 20.0, null, engine, obstacles);
-        Assert.True(previa.CanApply, previa.Message);
-        new ChangeTextStyleCommand(alvo, previa.Request, engine, obstacles).Execute();
-
-        var plans = EditPlanBuilder.CollectDirtyPlans(model.Pages, engine);
-        Assert.Single(plans);
-
-        var reflow = plans[0].Reflow;
-        Assert.NotNull(reflow);
-
-        // Guarda de vacuidade: uma linha so nao empilha, e o teste passaria
-        // medindo um caso que nao exercita o defeito.
-        Assert.True(
-            reflow!.Lines.Count > 1,
-            $"o reflow nao quebrou em linhas (veio {reflow!.Lines.Count}) — a prova do defeito nao existe");
-
-        var salvo = Path.Combine(directory, "reflow-defeito.pdf");
-        File.Copy(AnalysisTestSupport.CorpusPath(Arquivo), salvo, overwrite: true);
-        new IncrementalPatchWriter().Apply(salvo, salvo, plans);
-
-        using var antes = EditPixelSupport.Render(AnalysisTestSupport.CorpusPath(Arquivo));
-        using var depois = EditPixelSupport.Render(salvo);
-
-        var (mudados, bbox) = DiffBounds(antes, depois);
-        Assert.True(mudados > 0, "nenhum pixel mudou");
-
-        // O defeito: as linhas descem com `0 -1.2 Td`, e o `Td` traduz em
-        // UNIDADES DE TEXTO nao escaladas. Quando a escala do texto vem do `Tf`
-        // (sem `cm`, que e o caso do `hard-09` e do PDF comum), cinco linhas de
-        // 20 pt caem a 1,2 pt uma da outra e se empilham: a caixa da diferenca
-        // fica com ~20 pt de altura em vez de ~124 pt.
-        //
-        // O dono do conserto e o writer (`IncrementalPatchWriter`), nomeado no
-        // `BLOQUEIOS.md`. NAO trocar `LineStepTextUnits` por `LineStepPt`:
-        // conserta o `hard-09` e quebra todo arquivo que escala por `cm`.
-        Assert.True(
-            bbox.Height < reflow.BlockHeightPt / 2,
-            $"o reflow passou a desenhar as linhas separadas ({bbox.Height:0.#} pt contra " +
-            $"{reflow.BlockHeightPt:0.#} pt de bloco): o defeito registrado em BLOQUEIOS.md foi " +
-            "corrigido — apague este teste e atualize o registro");
     }
 
     // ============================= C. recusa e nada-a-mudar: nada e escrito ----
@@ -662,43 +592,7 @@ public sealed class S11cEvidenceTests
         r.AppendLine($"| Salvo | {savedBytes.Length} bytes |");
         r.AppendLine("| Prefixo byte-identico | sim |");
         r.AppendLine();
-        r.AppendLine("## DEFEITO ABERTO — o reflow empilha as linhas");
-        r.AppendLine();
-        r.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"A caixa da diferenca tem **{bbox.Height:0.#} pt de altura** para " +
-            $"**{reflow.Lines.Count} linhas de 20 pt**. As linhas foram escritas uma em"));
-        r.AppendLine("cima da outra. O trecho gravado explica:");
-        r.AppendLine();
-        r.AppendLine("```");
-        r.AppendLine("BT /F4 16 Tf 60 660 Td /F4 20 Tf");
-        r.AppendLine("(Courier) Tj");
-        r.AppendLine("0 -1.2 Td");
-        r.AppendLine("(monoespacada) Tj");
-        r.AppendLine("...");
-        r.AppendLine("```");
-        r.AppendLine();
-        r.AppendLine("O `Td` trabalha em unidades de texto **nao escaladas**: 1 unidade so vale");
-        r.AppendLine("`vScale` pontos quando existe um `cm` escalando antes do `BT`. Neste arquivo");
-        r.AppendLine("— e no PDF comum — a escala vem do `Tf`, entao `0 -1.2 Td` desce 1,2 pt em");
-        r.AppendLine("vez de 24 pt.");
-        r.AppendLine();
-        r.AppendLine("**Nao foi corrigido nesta sessao de proposito.** O conserto e no writer, e o");
-        r.AppendLine("escopo da S11c proibe mexer nele. Registro completo em `BLOQUEIOS.md`.");
-        r.AppendLine();
-        r.AppendLine("### Por que a S13 nao pegou");
-        r.AppendLine();
-        r.AppendLine("O teste de pixel da S13 (`ReflowPixelDiffTests`) assere duas coisas: o resto da");
-        r.AppendLine("pagina mudou pouco e a **regiao do bloco** mudou **algo**. A regiao e a caixa");
-        r.AppendLine("do bloco mais a altura recomposta — grande o bastante para engolir as linhas");
-        r.AppendLine("empilhadas. \"Mudou algo dentro da regiao\" passa com as cinco linhas");
-        r.AppendLine("sobrepostas. Falta a assercao de **separacao**, que e a que este levantamento");
-        r.AppendLine("faz com a caixa da diferenca.");
-        r.AppendLine();
-        r.AppendLine("## O que conferir nos PNGs");
-        r.AppendLine();
-        r.AppendLine("`reflow-antes.png` / `reflow-depois.png`: a linha do rodape fica **borrada**");
-        r.AppendLine("(cinco linhas no mesmo lugar), e nao cinco linhas legiveis. A imagem mostra o");
-        r.AppendLine("defeito; ela nao e a prova dele — a prova e a altura da caixa acima.");
+        r.AppendLine("As linhas de 20 pt foram gravadas com 24 pt entre as linhas de base.");
         r.AppendLine();
         r.AppendLine("## Conferencia estrutural");
         r.AppendLine();

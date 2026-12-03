@@ -12,6 +12,20 @@ namespace PDFStudio.UI.Viewing;
 /// <summary>Um perfil com o rótulo em pt-BR que a interface mostra.</summary>
 public sealed record ProfileChoice(PreprocessProfile Value, string Label)
 {
+    public static IReadOnlyList<ProfileChoice> All { get; } = Array.AsReadOnly(new[]
+    {
+        new ProfileChoice(PreprocessProfile.Original, "Original (sem alteração)"),
+        new ProfileChoice(PreprocessProfile.Scanner, "Scanner (rotação, inclinação e ruído)"),
+        new ProfileChoice(PreprocessProfile.PhonePhoto, "Foto de celular (sombra e perspectiva)"),
+        new ProfileChoice(PreprocessProfile.PaperBackground, "Clarear fundo do papel e sombras"),
+        new ProfileChoice(PreprocessProfile.IsolatedSpecks, "Remover pontos isolados"),
+        new ProfileChoice(PreprocessProfile.PrintedHalftone, "Reduzir retícula de impressão"),
+        new ProfileChoice(PreprocessProfile.EdgeShadows, "Remover sombra das bordas"),
+        new ProfileChoice(PreprocessProfile.TextHalos, "Remover halos ao redor da tinta"),
+        new ProfileChoice(PreprocessProfile.CameraWhiteboard, "Quadro branco (foto de câmera)"),
+        new ProfileChoice(PreprocessProfile.CameraBusinessCard, "Cartão de visita / documento (foto de câmera)"),
+        new ProfileChoice(PreprocessProfile.CameraForm, "Formulário (foto de câmera)")
+    });
     public override string ToString() => Label;
 }
 
@@ -47,19 +61,16 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _cts;
     private bool _disposed;
 
-    public ImagePreprocessViewModel()
+    public ImagePreprocessViewModel(bool cleanupOnly = false)
     {
         ApplyCommand = new AsyncRelayCommand(ApplyAsync, () => _source is not null && !_isBusy);
 
         // Rótulo em pt-BR aqui, não no XAML: o contrato manda texto de
         // interface em pt-BR e o enum é em inglês (nome de código).
-        Profiles = new ObservableCollection<ProfileChoice>(new[]
-        {
-            new ProfileChoice(PreprocessProfile.Original, "Original (sem alteração)"),
-            new ProfileChoice(PreprocessProfile.Scanner, "Scanner (limpo e uniforme)"),
-            new ProfileChoice(PreprocessProfile.PhonePhoto, "Foto de celular (sombra/perspectiva)"),
-        });
-        _selectedProfile = Profiles[1];
+        Profiles = new ObservableCollection<ProfileChoice>(ProfileChoice.All.Where(p => !cleanupOnly ||
+            p.Value is PreprocessProfile.PaperBackground or PreprocessProfile.IsolatedSpecks or
+                PreprocessProfile.PrintedHalftone or PreprocessProfile.EdgeShadows or PreprocessProfile.TextHalos));
+        _selectedProfile = Profiles.First(p => p.Value == (cleanupOnly ? PreprocessProfile.PaperBackground : PreprocessProfile.Scanner));
     }
 
     public ObservableCollection<ProfileChoice> Profiles { get; }
@@ -69,7 +80,11 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
     public ProfileChoice? SelectedProfile
     {
         get => _selectedProfile;
-        set => SetProperty(ref _selectedProfile, value);
+        set
+        {
+            if (SetProperty(ref _selectedProfile, value) && _source is not null && !_disposed)
+                _ = ApplyAsync();
+        }
     }
 
     public BitmapSource? BeforeImage
@@ -81,7 +96,10 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
     public BitmapSource? AfterImage
     {
         get => _after;
-        private set => SetProperty(ref _after, value);
+        private set
+        {
+            if (SetProperty(ref _after, value)) OnPropertyChanged(nameof(CanUsePreview));
+        }
     }
 
     public bool IsBusy
@@ -90,9 +108,14 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
         private set
         {
             if (SetProperty(ref _isBusy, value))
+            {
                 ApplyCommand.NotifyCanExecuteChanged();
+                OnPropertyChanged(nameof(CanUsePreview));
+            }
         }
     }
+
+    public bool CanUsePreview => !IsBusy && AfterImage is not null;
 
     public string? ErrorMessage
     {
@@ -113,8 +136,12 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
         ArgumentNullException.ThrowIfNull(source);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        var snapshot = source.Clone();
+        _cts?.Cancel();
         _source?.Dispose();
-        _source = source.Clone();
+        _source = snapshot;
+        BeforeImage = null;
+        AfterImage = null;
         ErrorMessage = null;
         Report = null;
         ApplyCommand.NotifyCanExecuteChanged();
@@ -127,12 +154,16 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
             return;
 
         _cts?.Cancel();
-        _cts?.Dispose();
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _cts.Token;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _cts = request;
+        var token = request.Token;
+        using var source = _source.Clone();
 
         var options = PreprocessOptions.FromProfile(_selectedProfile?.Value ?? PreprocessProfile.Original);
+        bool needOriginalPreview = BeforeImage is null;
         IsBusy = true;
+        AfterImage = null;
+        Report = null;
         ErrorMessage = null;
         try
         {
@@ -143,9 +174,9 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
                 () =>
                 {
                     token.ThrowIfCancellationRequested();
-                    byte[] beforePng = _source!.ImEncode(".png");
+                    byte[]? beforePng = needOriginalPreview ? source.ImEncode(".png") : null;
 
-                    var (processed, info) = ImagePreprocessor.ProcessWithReport(_source!, options, token);
+                    var (processed, info) = ImagePreprocessor.ProcessWithReport(source, options, token);
                     using (processed)
                     {
                         byte[] afterPng = processed.ImEncode(".png");
@@ -154,9 +185,11 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
                 },
                 token);
 
-            BeforeImage = ToBitmapSource(before);
+            token.ThrowIfCancellationRequested();
+            if (before is not null) BeforeImage = ToBitmapSource(before);
             AfterImage = ToBitmapSource(after);
-            Report = Describe(report);
+            Report = options.HasScanCleanup
+                ? $"{report.Width} × {report.Height} pixels" : Describe(report);
         }
         catch (OperationCanceledException)
         {
@@ -164,11 +197,15 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (!token.IsCancellationRequested) ErrorMessage = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (ReferenceEquals(request, _cts))
+            {
+                _cts = null;
+                IsBusy = false;
+            }
         }
     }
 
@@ -178,7 +215,6 @@ public sealed class ImagePreprocessViewModel : ObservableObject, IDisposable
             return;
         _disposed = true;
         _cts?.Cancel();
-        _cts?.Dispose();
         _source?.Dispose();
         _source = null;
     }

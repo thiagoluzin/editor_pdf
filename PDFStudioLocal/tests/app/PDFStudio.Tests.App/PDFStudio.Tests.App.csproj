@@ -8,6 +8,8 @@
     <Compile Include="../../unit/PDFStudio.Tests.Unit/ScannedEdit/S20Support.cs" Link="Support/S20Support.cs" />
     <Compile Include="../../unit/PDFStudio.Tests.Unit/OCR/TestPageFactory.cs" Link="Support/TestPageFactory.cs" />
     <Compile Include="../../unit/PDFStudio.Tests.Unit/Support/SyntheticPdf.cs" Link="Support/SyntheticPdf.cs" />
+    <Compile Include="../../unit/PDFStudio.Tests.Unit/Support/LocalRfc3161TsaServer.cs" Link="Support/LocalRfc3161TsaServer.cs" />
+    <Compile Include="../../unit/PDFStudio.Tests.Unit/Support/IsolatedTestFramework.cs" Link="Support/IsolatedTestFramework.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />

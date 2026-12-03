@@ -43,6 +43,7 @@ public sealed class EditTextCommand : ICommand
     private readonly string _originalText;
     private readonly DateTimeOffset _timestampUtc;
     private readonly bool _committal;
+    private readonly double? _previousHeight, _expandedHeight;
 
     /// <summary>
     /// Constroi o comando. Captura o memento (<c>originalText</c>) no
@@ -54,7 +55,7 @@ public sealed class EditTextCommand : ICommand
     /// <c>true</c> para acoes estruturais (Enter, paste, delete de palavra) que
     /// NAO coalescem — empilham separadas. <c>false</c> para caracteres.
     /// </param>
-    public EditTextCommand(TextObject target, string newText, bool committal = false)
+    public EditTextCommand(TextObject target, string newText, bool committal = false, TextInsertionPlan? insertion = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         _target = target;
@@ -62,7 +63,12 @@ public sealed class EditTextCommand : ICommand
         _newText = newText ?? string.Empty;
         _originalText = target.CurrentText;
         _timestampUtc = DateTimeOffset.UtcNow;
-        _committal = committal;
+        if (target.IsInserted && insertion != null && insertion.BlockHeightPt > target.BoundingBox.Height)
+        {
+            _previousHeight = target.BoundingBox.Height;
+            _expandedHeight = insertion.BlockHeightPt;
+        }
+        _committal = committal || _expandedHeight.HasValue;
     }
 
     public string Description => $"Editar '{Truncate(_newText, 24)}'";
@@ -70,11 +76,13 @@ public sealed class EditTextCommand : ICommand
     public void Execute()
     {
         _target.CurrentText = _newText;
+        if (_expandedHeight is double h) _target.BoundingBox = _target.BoundingBox.WithHeightFromTop(h);
     }
 
     public void Undo()
     {
         _target.CurrentText = _originalText;
+        if (_previousHeight is double h) _target.BoundingBox = _target.BoundingBox.WithHeightFromTop(h);
     }
 
     /// <summary>

@@ -25,7 +25,7 @@ public class S16MergeTests(ITestOutputHelper output)
     [InlineData("doc.docx", MergeItemKind.Office)]
     [InlineData("plan.xlsx", MergeItemKind.Office)]
     [InlineData("slides.pptx", MergeItemKind.Office)]
-    [InlineData("antigo.rtf", MergeItemKind.Unsupported)]
+    [InlineData("antigo.rtf", MergeItemKind.Office)]
     [InlineData("virus.exe", MergeItemKind.Unsupported)]
     [InlineData("semextensao", MergeItemKind.Unsupported)]
     public void Classify_reconhece_a_extensao(string nome, MergeItemKind esperado)

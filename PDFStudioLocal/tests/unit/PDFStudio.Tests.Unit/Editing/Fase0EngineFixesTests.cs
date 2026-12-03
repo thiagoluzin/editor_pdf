@@ -1,5 +1,6 @@
 using System.Text;
 using PDFStudio.Analysis;
+using PDFStudio.Core.Pdf;
 using PDFStudio.Compression;
 using PDFStudio.Core.Editing;
 using PDFStudio.DocumentModel;
@@ -137,7 +138,8 @@ public sealed class Fase0EngineFixesTests
             var compressedPdf = Path.Combine(dir, "compressed.pdf");
 
             // Cria um PDF de 1 pagina com imagem grande (600x600 px em 100x100 pt => ~432 DPI).
-            using (var doc = SKDocument.CreatePdf(rawPdf))
+            using (var raw = File.Create(rawPdf))
+            using (var doc = SKDocument.CreatePdf(raw))
             using (var canvas = doc.BeginPage(595, 842))
             using (var bmp = new SKBitmap(600, 600, SKColorType.Bgra8888, SKAlphaType.Opaque))
             {
@@ -156,15 +158,8 @@ public sealed class Fase0EngineFixesTests
             }
 
             // Converte para PDF 1.5+ com /ObjStm e /Type /XRef via qpdf.
-            using var gen = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = qpdf.ExecutablePath!,
-                ArgumentList = { "--object-streams=generate", rawPdf, objStmPdf },
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            })!;
-            gen.WaitForExit();
-            Assert.Equal(0, gen.ExitCode);
+            var gen = qpdf.Run(["--object-streams=generate", rawPdf, objStmPdf], default);
+            Assert.True(gen.Success, gen.StandardError);
             Assert.False(SuporteDeGravacao.AvaliarArquivo(objStmPdf).PodeGravar);
 
             var analyzed = new PdfAnalyzer().Analyze(objStmPdf);

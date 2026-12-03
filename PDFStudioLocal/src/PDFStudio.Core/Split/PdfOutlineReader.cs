@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using PDFStudio.Core.Editing;
+using PDFStudio.DocumentModel;
 
 namespace PDFStudio.Core.Split;
 
@@ -13,6 +14,12 @@ namespace PDFStudio.Core.Split;
 /// </param>
 public sealed record PdfBookmark(int Level, string Title, int? PageIndex)
 {
+    public int ObjectNumber { get; init; }
+    public string? Dictionary { get; init; }
+    public string? DestinationView { get; init; }
+    public string? UriAction { get; init; }
+    public string? ActionName { get; init; }
+    public BookmarkFileDestination? FileDestination { get; init; }
     public bool Resolves => PageIndex.HasValue;
 
     /// <summary>Página em numeração de usuário (1-based), ou nulo.</summary>
@@ -57,11 +64,31 @@ public sealed record PdfOutline(
 /// </remarks>
 public static class PdfOutlineReader
 {
+    public sealed record OpeningView(string? Layout, int? PageIndex = null, string? DestinationView = null);
+
+    public static OpeningView ReadOpeningView(PdfTextObjectReader reader)
+    {
+        var catalog = reader.DictionaryOf(reader.RootObjectNumber());
+        if (catalog is null) return new(null);
+        string? layout = EntryValue(catalog, "PageLayout", reader);
+        var result = new OpeningView(layout?.TrimStart('/'));
+        string? action = EntryValue(catalog, "OpenAction", reader);
+        if (string.IsNullOrWhiteSpace(action)) return result;
+        var target = new DestinationResolver(reader).ResolveOpeningAction(action);
+        int pagesRoot = Reference(catalog, "Pages");
+        if (target is null || pagesRoot <= 0) return result;
+        var pages = PdfPageTree.Read(pagesRoot, reader);
+        for (int i = 0; i < pages.PageCount; i++)
+            if (pages.PageOrder[i] == target.Page) return result with { PageIndex = i, DestinationView = target.View };
+        return result;
+    }
+
     /// <summary>Lê os marcadores de um arquivo.</summary>
     public static PdfOutline ReadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        return Read(PdfTextObjectReader.FromFile(path));
+        using var reader = PdfTextObjectReader.OpenForNavigation(path);
+        return Read(reader);
     }
 
     /// <summary>Lê os marcadores de um documento já aberto como texto.</summary>
@@ -89,8 +116,6 @@ public static class PdfOutlineReader
             return new PdfOutline(items, warnings);
         }
 
-        var pageIndexByObject = BuildPageIndex(PdfPageTree.Read(pagesRoot, reader));
-
         var outlines = Reference(catalog, "Outlines");
         if (outlines <= 0)
         {
@@ -103,6 +128,9 @@ public static class PdfOutlineReader
         {
             return new PdfOutline(items, warnings);
         }
+        var pageIndexByObject = BuildPageIndex(PdfPageTree.Read(pagesRoot, reader));
+        var baseAddress = reader.DictionaryEntry(catalog, "URI") is { } addresses ? EntryValue(addresses, "Base", reader) : null;
+        Uri.TryCreate(baseAddress is null ? null : ReadTextStringAt(baseAddress, 0), UriKind.Absolute, out var baseUri);
 
         // Pilha em vez de recursão: a árvore de marcadores de um documento
         // gerado puede ser funda, e estourar a pilha aqui derruba o processo.
@@ -133,7 +161,8 @@ public static class PdfOutlineReader
             }
 
             var title = ReadTitle(dict);
-            var pageObject = resolver.Resolve(dict, out var reason);
+            var destination = resolver.ResolveDestination(dict, out var reason);
+            var pageObject = destination?.Page;
             int? pageIndex = null;
 
             if (pageObject is null)
@@ -152,7 +181,24 @@ public static class PdfOutlineReader
                     $"marcador '{Truncate(title)}' aponta para um objeto que não é página do documento; ignorado.");
             }
 
-            items.Add(new PdfBookmark(level, title, pageIndex));
+            string? uri = null;
+            string? actionName = null;
+            BookmarkFileDestination? file = null;
+            if (pageIndex is null && reader.DictionaryEntry(dict, "A") is { } action)
+            {
+                if (EntryValue(action, "S", reader) is { } name && name.StartsWith('/')) actionName = ReadName(name, 0);
+                if (actionName == "URI" && EntryValue(action, "URI", reader) is { } value)
+                {
+                    uri = ReadTextStringAt(value, 0);
+                    if (uri is not null && baseUri is not null && Uri.TryCreate(baseUri, uri, out var absolute)) uri = absolute.AbsoluteUri;
+                }
+                if (actionName is "GoToR" or "Launch") file = ReadFileDestination(reader, action, actionName);
+            }
+            items.Add(new PdfBookmark(level, title, pageIndex)
+            {
+                ObjectNumber = number, Dictionary = dict, DestinationView = destination?.View, UriAction = uri,
+                ActionName = actionName, FileDestination = file,
+            });
 
             // O irmão entra antes do filho na pilha: como a pilha é LIFO, o
             // filho sai primeiro e a lista fica na ordem do documento.
@@ -172,7 +218,41 @@ public static class PdfOutlineReader
         return new PdfOutline(items, warnings);
     }
 
-    private static Dictionary<int, int> BuildPageIndex(PdfPageTree tree)
+    private static string? EntryValue(string dictionary, string key, PdfTextObjectReader reader)
+    {
+        int end = PdfDictionaryText.FindTopLevelKey(dictionary, key);
+        if (end < 0) return null;
+        int start = PdfDictionaryText.SkipWhitespace(dictionary, end);
+        var (number, _) = PdfDictionaryText.ReadReference(dictionary, start);
+        return number > 0 ? reader.ObjectBodyOf(number)?.Trim()
+            : dictionary[start..PdfDictionaryText.SkipValue(dictionary, start)];
+    }
+
+    private static BookmarkFileDestination? ReadFileDestination(PdfTextObjectReader reader, string action, string kind)
+    {
+        string? spec = EntryValue(action, "F", reader);
+        if (spec is null && kind == "Launch" && reader.DictionaryEntry(action, "Win") is { } win)
+            spec = EntryValue(win, "F", reader);
+        if (spec?.StartsWith("<<", StringComparison.Ordinal) == true)
+            spec = EntryValue(spec, "UF", reader) ?? EntryValue(spec, "F", reader);
+        if (spec is null || ReadTextStringAt(spec, 0) is not { Length: > 0 } file) return null;
+        if (kind == "Launch") return new(file, 0, null, null);
+        string? dest = EntryValue(action, "D", reader);
+        if (dest is null) return null;
+        if (!dest.StartsWith('['))
+        {
+            var named = dest.StartsWith('/') ? ReadName(dest, 0) : ReadTextStringAt(dest, 0);
+            return named is null ? null : new(file, null, named, null);
+        }
+        if (!dest.EndsWith(']')) return null;
+        int start = PdfDictionaryText.SkipWhitespace(dest, 1);
+        int end = PdfDictionaryText.SkipValue(dest, start);
+        if (end >= dest.Length || !int.TryParse(dest.AsSpan(start, end - start), NumberStyles.None,
+            CultureInfo.InvariantCulture, out int page)) return null;
+        return new(file, page, null, PdfDestinationView.Parse(dest[end..^1])?.PdfSyntax);
+    }
+
+    internal static Dictionary<int, int> BuildPageIndex(PdfPageTree tree)
     {
         var map = new Dictionary<int, int>(tree.PageCount);
         for (var i = 0; i < tree.PageOrder.Count; i++)
@@ -216,13 +296,16 @@ public static class PdfOutlineReader
             return string.Empty;
         }
 
-        return dict[i] switch
+        return ReadTextStringAt(dict, i) ?? string.Empty;
+    }
+
+    internal static string? ReadTextStringAt(string dict, int i) =>
+        i >= dict.Length ? null : dict[i] switch
         {
             '(' => ReadLiteralString(dict, i),
             '<' when i + 1 < dict.Length && dict[i + 1] != '<' => ReadHexString(dict, i),
-            _ => string.Empty,
+            _ => null,
         };
-    }
 
     private static string ReadLiteralString(string text, int open)
     {
@@ -304,7 +387,7 @@ public static class PdfOutlineReader
             i++;
         }
 
-        return builder.ToString();
+        return DecodeTextBytes(Encoding.Latin1.GetBytes(builder.ToString()));
     }
 
     private static string ReadHexString(string text, int open)
@@ -336,6 +419,13 @@ public static class PdfOutlineReader
             bytes[i] = byte.Parse(hex.AsSpan(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
         }
 
+        return DecodeTextBytes(bytes);
+    }
+
+    internal static string DecodeTextBytes(byte[] bytes)
+    {
+        if (bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble))
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
         if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
         {
             return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
@@ -346,18 +436,35 @@ public static class PdfOutlineReader
             return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
         }
 
-        return Encoding.Latin1.GetString(bytes);
+        return UglyToad.PdfPig.Core.PdfDocEncoding.TryConvertBytesToString(bytes, out var text) && text is not null
+            ? text : Encoding.Latin1.GetString(bytes);
     }
 
     /// <summary>
     /// Resolve <c>/Dest</c> e <c>/A /D</c> de um item, incluindo destinos nomeados.
     /// </summary>
-    private sealed class DestinationResolver(PdfTextObjectReader reader)
+    internal sealed class DestinationResolver(PdfTextObjectReader reader)
     {
-        private Dictionary<string, int>? _named;
+        internal sealed record Target(int Page, string? View);
+        private Dictionary<string, Target>? _named;
 
         /// <summary>Número do objeto da página, ou nulo com o motivo.</summary>
-        public int? Resolve(string itemDict, out string? reason)
+        public int? Resolve(string itemDict, out string? reason) => ResolveDestination(itemDict, out reason)?.Page;
+
+        internal Target? ResolveOpeningAction(string action)
+        {
+            int start = 0;
+            if (action.StartsWith("<<", StringComparison.Ordinal))
+            {
+                if (!NameIs(action, "S", "GoTo")) return null;
+                start = PdfDictionaryText.FindTopLevelKey(action, "D");
+                if (start < 0) return null;
+            }
+            string? reason = null;
+            return ResolveValue(action, start, ref reason);
+        }
+
+        internal Target? ResolveDestination(string itemDict, out string? reason)
         {
             reason = null;
 
@@ -366,10 +473,7 @@ public static class PdfOutlineReader
             var actionEnd = PdfDictionaryText.FindTopLevelKey(itemDict, "A");
             if (actionEnd >= 0)
             {
-                var at = PdfDictionaryText.SkipWhitespace(itemDict, actionEnd);
-                var action = at < itemDict.Length && itemDict[at] == '<'
-                    ? PdfDictionaryText.ReadBalancedDictionary(itemDict, at)
-                    : null;
+                var action = reader.DictionaryEntry(itemDict, "A");
 
                 if (action is not null)
                 {
@@ -404,8 +508,9 @@ public static class PdfOutlineReader
         /// Interpreta o valor de um destino: array <c>[7 0 R /XYZ ...]</c>,
         /// dicionário com <c>/D</c>, referência indireta ou nome.
         /// </summary>
-        private int? ResolveValue(string text, int start, ref string? reason)
+        private Target? ResolveValue(string text, int start, ref string? reason, int depth = 0)
         {
+            if (depth > 64) return null;
             var i = PdfDictionaryText.SkipWhitespace(text, start);
             if (i >= text.Length)
             {
@@ -415,35 +520,44 @@ public static class PdfOutlineReader
             if (text[i] == '[')
             {
                 var (objectNumber, _) = PdfDictionaryText.ReadReference(text, i + 1);
-                return objectNumber > 0 ? objectNumber : null;
+                if (objectNumber <= 0) return null;
+                int viewStart = PdfDictionaryText.SkipValue(text, i + 1);
+                int end = PdfDictionaryText.SkipValue(text, i) - 1;
+                string? view = end > viewStart ? text[viewStart..end].Trim() : null;
+                return new(objectNumber, view);
             }
 
             if (text[i] == '<' && i + 1 < text.Length && text[i + 1] == '<')
             {
                 var dict = PdfDictionaryText.ReadBalancedDictionary(text, i);
                 var d = dict is null ? -1 : PdfDictionaryText.FindTopLevelKey(dict, "D");
-                return d < 0 ? null : ResolveValue(dict!, d, ref reason);
+                return d < 0 ? null : ResolveValue(dict!, d, ref reason, depth + 1);
             }
 
             if (text[i] == '/')
             {
                 return LookupNamed(ReadName(text, i), ref reason);
             }
+            if (ReadTextStringAt(text, i) is { } name) return LookupNamed(name, ref reason);
 
             // Referência indireta ("12 0 R"): o objeto é o array/dicionário.
             var (referenced, _) = PdfDictionaryText.ReadReference(text, i);
             if (referenced > 0)
             {
                 var body = reader.ObjectBodyOf(referenced);
-                return body is null ? null : ResolveValue(body, 0, ref reason);
+                return body is null ? null : ResolveValue(body, 0, ref reason, depth + 1);
             }
 
             return null;
         }
 
-        private int? LookupNamed(string name, ref string? reason)
+        private Target? LookupNamed(string name, ref string? reason)
         {
-            _named ??= BuildNamedDestinations();
+            if (_named is null)
+            {
+                _named = new(StringComparer.Ordinal);
+                LoadNamedDestinations(_named);
+            }
 
             if (_named.TryGetValue(name, out var objectNumber))
             {
@@ -458,74 +572,39 @@ public static class PdfOutlineReader
         /// Junta <c>/Dests</c> do catálogo (PDF 1.1) com a árvore de nomes
         /// <c>/Names /Dests</c> (PDF 1.2+).
         /// </summary>
-        private Dictionary<string, int> BuildNamedDestinations()
+        private void LoadNamedDestinations(Dictionary<string, Target> named)
         {
-            var named = new Dictionary<string, int>(StringComparer.Ordinal);
             var root = reader.RootObjectNumber();
             var catalog = root > 0 ? reader.DictionaryOf(root) : null;
-            if (catalog is null)
-            {
-                return named;
-            }
+            if (catalog is null) return;
 
-            var dests = Reference(catalog, "Dests");
-            if (dests > 0)
+            if (reader.DictionaryEntry(catalog, "Dests") is { } dict)
             {
-                var body = reader.ObjectBodyOf(dests);
-                if (body is not null)
+                foreach (var (name, valueStart) in EnumerateEntries(dict))
                 {
-                    var open = body.IndexOf("<<", StringComparison.Ordinal);
-                    var dict = open < 0 ? body : PdfDictionaryText.ReadBalancedDictionary(body, open) ?? body;
-
-                    foreach (var (name, valueStart) in EnumerateEntries(dict))
-                    {
-                        string? reason = null;
-                        var page = ResolveValue(dict, valueStart, ref reason);
-                        if (page is not null)
-                        {
-                            named[name] = page.Value;
-                        }
-                    }
+                    string? reason = null;
+                    if (ResolveValue(dict, valueStart, ref reason) is { } page) named[name] = page;
                 }
             }
-
-            var names = Reference(catalog, "Names");
-            if (names > 0)
-            {
-                var namesDict = reader.DictionaryOf(names);
-                var destsTree = namesDict is null ? 0 : Reference(namesDict, "Dests");
-                if (destsTree > 0)
-                {
-                    CollectNameTree(destsTree, named, 0);
-                }
-            }
-
-            return named;
+            if (reader.DictionaryEntry(catalog, "Names") is { } names && reader.DictionaryEntry(names, "Dests") is { } tree)
+                CollectNameTree(tree, named, [], 0);
         }
 
         /// <summary>
         /// Percorre a árvore de nomes: <c>/Kids</c> em profundidade,
         /// <c>/Names</c> na folha.
         /// </summary>
-        private void CollectNameTree(int objectNumber, Dictionary<string, int> named, int depth)
+        private void CollectNameTree(string dict, Dictionary<string, Target> named, HashSet<int> visited, int depth)
         {
-            if (objectNumber <= 0 || depth > 64)
-            {
-                return;
-            }
-
-            var dict = reader.DictionaryOf(objectNumber);
-            if (dict is null)
-            {
-                return;
-            }
+            if (depth > 64) return;
 
             var kids = PdfPageTree.ReadReferences(dict, "Kids");
             if (kids.Count > 0)
             {
                 foreach (var kid in kids)
                 {
-                    CollectNameTree(kid, named, depth + 1);
+                    if (visited.Add(kid) && reader.DictionaryOf(kid) is { } child)
+                        CollectNameTree(child, named, visited, depth + 1);
                 }
 
                 return;
@@ -537,29 +616,32 @@ public static class PdfOutlineReader
                 return;
             }
 
-            var arrayStart = dict.IndexOf('[', namesEnd);
-            var arrayEnd = arrayStart < 0 ? -1 : dict.IndexOf(']', arrayStart);
-            if (arrayEnd < 0)
+            var arrayStart = PdfDictionaryText.SkipWhitespace(dict, namesEnd);
+            if (arrayStart >= dict.Length) return;
+            if (dict[arrayStart] != '[')
             {
-                return;
+                var (number, _) = PdfDictionaryText.ReadReference(dict, arrayStart);
+                if (number <= 0 || reader.ObjectBodyOf(number) is not { } array) return;
+                dict = array.Trim();
+                arrayStart = 0;
+                if (!dict.StartsWith('[')) return;
             }
+            var arrayEnd = PdfDictionaryText.SkipValue(dict, arrayStart) - 1;
 
             var i = arrayStart + 1;
             while (i < arrayEnd)
             {
                 i = PdfDictionaryText.SkipWhitespace(dict, i);
-                if (i >= arrayEnd || dict[i] != '/')
-                {
-                    break;
-                }
-
-                var name = ReadName(dict, i);
-                var valueStart = PdfDictionaryText.SkipWhitespace(dict, i + 1 + name.Length);
+                if (i >= arrayEnd) break;
+                var name = dict[i] == '/' ? ReadName(dict, i) : ReadTextStringAt(dict, i);
+                if (name is null) break;
+                var valueStart = PdfDictionaryText.SkipValue(dict, i);
+                if (valueStart <= i || valueStart >= arrayEnd) break;
                 string? reason = null;
                 var page = ResolveValue(dict, valueStart, ref reason);
                 if (page is not null)
                 {
-                    named[name] = page.Value;
+                    named[name] = page;
                 }
 
                 i = PdfDictionaryText.SkipValue(dict, valueStart);

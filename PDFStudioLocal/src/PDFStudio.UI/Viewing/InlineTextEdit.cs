@@ -5,6 +5,10 @@ using PDFStudio.Core.Editing;
 
 namespace PDFStudio.UI.Viewing;
 
+public sealed record PendingTextDraft(int PageIndex, string Text, string? ObjectId, string? OriginalText,
+    bool Paragraph, string[]? StyledValues, bool AllowLayoutChange, double X, double Y, double Width, double Height,
+    PDFStudio.Core.Editing.TextInsertionDraft? Insertion);
+
 /// <summary>
 /// Caixa de texto flutuante usada para editar um <c>TextObject</c> no lugar
 /// (S11, tarefa 3).
@@ -36,6 +40,16 @@ namespace PDFStudio.UI.Viewing;
 /// </remarks>
 public sealed partial class InlineTextEdit : ObservableObject
 {
+    public IReadOnlyList<PDFStudio.DocumentModel.TextObject>? ParagraphLines { get; init; }
+    public bool IsMixedStyleLine { get; init; }
+    public IReadOnlySet<PDFStudio.DocumentModel.TextObject>? StyledRowStarts { get; init; }
+    public string[]? StyledValues { get; private set; }
+    internal void SetStyledValues(string[] values)
+    {
+        StyledValues = values;
+        SetProperty(ref _text, string.Join(Environment.NewLine, values), nameof(Text));
+    }
+    public bool AllowLayoutChange { get; set; }
     private string _text = string.Empty;
     private string? _warning;
 
@@ -53,6 +67,10 @@ public sealed partial class InlineTextEdit : ObservableObject
     public required double Width { get; init; }
 
     public required double Height { get; init; }
+
+    // Coordinates above are measured in the page image at the moment editing starts.
+    public double OpeningZoom { get; init; } = 1;
+    internal Rect PageRect => new(X / OpeningZoom, Y / OpeningZoom, Width / OpeningZoom, Height / OpeningZoom);
 
     /// <summary>
     /// Rotacao em graus no espaco exibido. O WPF gira no sentido horario e o
@@ -80,7 +98,7 @@ public sealed partial class InlineTextEdit : ObservableObject
     public string Text
     {
         get => _text;
-        set => SetProperty(ref _text, value);
+        set { StyledValues = null; SetProperty(ref _text, value); }
     }
 
     /// <summary>

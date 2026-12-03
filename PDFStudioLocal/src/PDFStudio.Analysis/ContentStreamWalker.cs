@@ -1,4 +1,6 @@
-﻿using PDFStudio.DocumentModel;
+﻿using PDFStudio.Core.Pdf;
+using PDFStudio.DocumentModel;
+using PDFStudio.Core.Editing;
 using System.Text;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Core;
@@ -25,10 +27,14 @@ internal sealed record TextOperatorSite
 {
     public required int Ordinal { get; init; }
 
+    public IReadOnlyList<FormInvocation> FormPath { get; init; } = [];
     public required string SourceStreamId { get; init; }
 
     /// <summary>Operador de origem: <c>Tj</c>, <c>TJ</c>, <c>'</c> ou <c>"</c>.</summary>
     public required string Operator { get; init; }
+    public bool NextShowUsesAdvance { get; set; }
+    public bool FollowsTextAdvance { get; init; }
+    public bool HasExplicitClip { get; init; }
 
     public OperatorRange Range { get; init; } = OperatorRange.Empty;
 
@@ -67,6 +73,7 @@ internal sealed record TextOperatorSite
 
     /// <summary>Bytes dos operandos de texto, como estao no stream.</summary>
     public byte[] OperandBytes { get; init; } = [];
+    public IReadOnlyList<TextSpacingAdjustment> SpacingAdjustments { get; init; } = [];
 
     /// <summary>
     /// Operador de cor de preenchimento em vigor neste ponto, como esta no
@@ -103,6 +110,8 @@ internal sealed record TextOperatorSite
 /// </remarks>
 internal sealed record ImageOperatorSite(string? ResourceName, string SourceStreamId, bool IsInline)
 {
+    public IReadOnlyList<FormInvocation> FormPath { get; init; } = [];
+    public bool IsolatedDrawMatrix { get; set; }
     /// <summary>
     /// Range do desenho no content stream <b>decodificado</b>: o operador
     /// <c>Do</c> para um XObject, ou o bloco <c>BI ... EI</c> inteiro para uma
@@ -188,7 +197,10 @@ internal sealed record ImageOperatorSite(string? ResourceName, string SourceStre
 internal sealed record ContentStreamWalkResult(
     IReadOnlyList<TextOperatorSite> TextOperators,
     IReadOnlyList<ImageOperatorSite> ImageOperators,
+    IReadOnlyList<VectorPaintSource> VectorOperators,
+    IReadOnlyList<FormInvocation> FormInvocations,
     IReadOnlyList<string> PageContentStreamIds,
+    IReadOnlyDictionary<string, IReadOnlyList<ScannedLineAppearance>> ScannedTextStreams,
     IReadOnlyList<AnalysisDiagnostic> Diagnostics);
 
 /// <summary>
@@ -232,9 +244,16 @@ internal sealed class ContentStreamWalker
 
     private readonly PdfDocument _document;
     private readonly int _pageIndex;
+    private readonly ModelBounds _mediaBox;
+    private readonly bool _inspectInks;
     private readonly List<TextOperatorSite> _sites = [];
+    private readonly Dictionary<string, IReadOnlyList<ScannedLineAppearance>> _scannedStreams = [];
     private readonly List<ImageOperatorSite> _imageSites = [];
+    private readonly List<VectorPaintSource> _vectorSites = [];
+    private readonly VectorPathReader _pagePaths = new();
     private readonly List<AnalysisDiagnostic> _diagnostics = [];
+    private readonly List<FormInvocation> _formPath = [];
+    private readonly List<FormInvocation> _formInvocations = [];
     private readonly HashSet<string> _formStack = new(StringComparer.Ordinal);
 
     private int _ordinal;
@@ -256,23 +275,25 @@ internal sealed class ContentStreamWalker
 
     private ModelMatrix _lastCmMatrix = ModelMatrix.Identity;
 
-    private ContentStreamWalker(PdfDocument document, int pageIndex)
+    private ContentStreamWalker(PdfDocument document, int pageIndex, ModelBounds mediaBox, bool inspectInks)
     {
         _document = document;
         _pageIndex = pageIndex;
+        _mediaBox = mediaBox;
+        _inspectInks = inspectInks;
     }
 
     public static ContentStreamWalkResult Walk(
         PdfDocument document,
         DictionaryToken pageDictionary,
         PageResources pageResources,
-        int pageIndex)
+        int pageIndex, ModelBounds mediaBox, bool inspectInks = false)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(pageDictionary);
         ArgumentNullException.ThrowIfNull(pageResources);
 
-        return new ContentStreamWalker(document, pageIndex).Run(pageDictionary, pageResources);
+        return new ContentStreamWalker(document, pageIndex, mediaBox, inspectInks).Run(pageDictionary, pageResources);
     }
 
     private ContentStreamWalkResult Run(DictionaryToken pageDictionary, PageResources pageResources)
@@ -290,7 +311,7 @@ internal sealed class ContentStreamWalker
             WalkStream(streams[i], pageResources, state, streamId, depth: 0);
         }
 
-        return new ContentStreamWalkResult(_sites, _imageSites, streamIds, _diagnostics);
+        return new ContentStreamWalkResult(_sites, _imageSites, _vectorSites, _formInvocations, streamIds, _scannedStreams, _diagnostics);
     }
 
     private List<StreamToken> CollectContentStreams(DictionaryToken pageDictionary)
@@ -351,6 +372,9 @@ internal sealed class ContentStreamWalker
             return;
         }
 
+        if (depth == 0 && SearchableTextLayerBuilder.IsOcrLayer(bytes))
+            _scannedStreams[streamId] = SearchableTextLayerBuilder.ReadAppearances(bytes);
+
         var scanner = new CoreTokenScanner(
             new MemoryInputBytes(bytes),
             usePdfDocEncoding: true,
@@ -363,6 +387,8 @@ internal sealed class ContentStreamWalker
 
         var operands = new List<IToken>(8);
         var operandStart = -1L;
+        var vectorPaths = depth == 0 ? _pagePaths : new VectorPathReader();
+        vectorPaths.BreakSequence();
 
         while (true)
         {
@@ -398,6 +424,22 @@ internal sealed class ContentStreamWalker
 
                 try
                 {
+                    if (operatorToken.Data == "Q" && _imageSites.Count > 0 &&
+                        _imageSites[^1] is { IsInline: false, GraphicsStateDepth: > 0 } draw &&
+                        draw.SourceStreamId == streamId && draw.MatrixRange.IsValid &&
+                        OnlyWhitespace(bytes, draw.MatrixRange.End, draw.Range.Start) && OnlyWhitespace(bytes, draw.Range.End, range.Start))
+                        draw.IsolatedDrawMatrix = true;
+                    if (_formPath.Count > 0) _formPath[^1].RecordOperator(operatorToken.Data, range);
+                    if (operatorToken.Data is "W" or "W*")
+                        state.HasExplicitClip |= !vectorPaths.CoversPage(_mediaBox);
+                    int previousPaths = _vectorSites.Count;
+                    vectorPaths.Read(operatorToken.Data, operands, range, state.Ctm, state.HasExplicitClip, streamId, _formPath, _vectorSites);
+                    if (_inspectInks && _vectorSites.Count > previousPaths)
+                        _vectorSites[^1] = _vectorSites[^1] with
+                        {
+                            FillInk = InkOperators(state.FillColorSpaceOperator, state.FillColorOperator),
+                            StrokeInk = InkOperators(state.StrokeColorSpaceOperator, state.StrokeColorOperator)
+                        };
                     Dispatch(operatorToken.Data, operands, range, bytes, state, resources, streamId, depth);
                 }
                 catch (Exception ex)
@@ -429,11 +471,14 @@ internal sealed class ContentStreamWalker
                 // pendurado (erro de sintaxe).
                 if (_pendingInlineImageStart >= 0)
                 {
+                    if (_formPath.Count > 0)
+                        _formPath[^1].SilentOperators[new OperatorRange(_pendingInlineImageStart, scanner.CurrentPosition)] = "";
                     _imageSites.Add(new ImageOperatorSite(null, streamId, IsInline: true)
                     {
                         Range = new OperatorRange(_pendingInlineImageStart, scanner.CurrentPosition),
                         MatrixRange = _lastCmRange,
                         DrawMatrix = _lastCmMatrix,
+                        FormPath = _formPath.ToArray(),
                         Ctm = state.Ctm,
                         GraphicsStateDepth = state.Depth,
                         InsideFormXObject = depth > 0,
@@ -500,32 +545,40 @@ internal sealed class ContentStreamWalker
             // interpretado, e e a interpretacao que pode falhar (armadilha nº 10).
             case "cs":
                 state.FillColorSpaceOperator = RawOperatorText(streamBytes, range);
+                state.FillColorOperator = null; // Selecting a space also selects its initial color.
                 break;
 
             case "g":
             case "rg":
             case "k":
+                state.FillColorSpaceOperator = null;
+                state.FillColorOperator = RawOperatorText(streamBytes, range);
+                break;
             case "sc":
             case "scn":
                 state.FillColorOperator = RawOperatorText(streamBytes, range);
                 break;
 
-            // Os equivalentes de contorno (G/RG/K/CS/SC/SCN) nao interessam ao
-            // preenchimento do texto: ignorar e correto, nao um esquecimento.
-            case "G":
-            case "RG":
-            case "K":
-            case "CS":
-            case "SC":
-            case "SCN":
+            case "G" or "RG" or "K" when _inspectInks:
+                state.StrokeColorSpaceOperator = null;
+                state.StrokeColorOperator = RawOperatorText(streamBytes, range);
+                break;
+            case "CS" when _inspectInks:
+                state.StrokeColorSpaceOperator = RawOperatorText(streamBytes, range);
+                state.StrokeColorOperator = null;
+                break;
+            case "SC" or "SCN" when _inspectInks:
+                state.StrokeColorOperator = RawOperatorText(streamBytes, range);
                 break;
 
             case "BT":
+                state.PreviousShow = null;
                 state.TextMatrix = ModelMatrix.Identity;
                 state.TextLineMatrix = ModelMatrix.Identity;
                 break;
 
             case "ET":
+                state.PreviousShow = null;
                 break;
 
             case "Tf":
@@ -574,6 +627,7 @@ internal sealed class ContentStreamWalker
                 break;
 
             case "Tm":
+                state.PreviousShow = null;
                 state.TextMatrix = MatrixAt(operands, 0);
                 state.TextLineMatrix = state.TextMatrix;
                 break;
@@ -587,7 +641,8 @@ internal sealed class ContentStreamWalker
                 break;
 
             case "TJ":
-                Emit("TJ", BytesOfArray(At(operands, 0)), range, state, resources, streamId);
+                var array = At(operands, 0);
+                Emit("TJ", BytesOfArray(array), range, state, resources, streamId, SpacingOf(array));
                 break;
 
             case "'":
@@ -648,9 +703,11 @@ internal sealed class ContentStreamWalker
         OperatorRange range,
         GraphicsState state,
         PageResources resources,
-        string streamId)
+        string streamId, IReadOnlyList<TextSpacingAdjustment>? spacing = null)
     {
         _ordinal++;
+
+        if (state.PreviousShow is { } previous) previous.NextShowUsesAdvance = true;
 
         // Matriz de renderizacao de texto (ISO 32000-1 §9.4.4):
         // [Tfs*Th 0 0 Tfs 0 Ts] x Tm x CTM.
@@ -665,10 +722,13 @@ internal sealed class ContentStreamWalker
         _sites.Add(new TextOperatorSite
         {
             Ordinal = _ordinal,
+            FormPath = _formPath.ToArray(),
             SourceStreamId = streamId,
             Operator = op,
             Range = range,
             Resources = resources,
+            FollowsTextAdvance = state.PreviousShow is not null,
+            HasExplicitClip = state.HasExplicitClip,
             ResourceName = state.FontName,
             FontSize = state.FontSize,
             HorizScale = state.HorizScale,
@@ -679,9 +739,20 @@ internal sealed class ContentStreamWalker
             RenderMode = state.RenderMode,
             TransformMatrix = size.Multiply(state.TextMatrix).Multiply(state.Ctm),
             OperandBytes = operandBytes,
+            SpacingAdjustments = spacing ?? [],
             FillColorOperator = state.FillColorOperator,
             FillColorSpaceOperator = state.FillColorSpaceOperator,
         });
+        state.PreviousShow = _sites[^1];
+        if (state.RenderMode >= 4) state.HasExplicitClip = true;
+    }
+
+    private static bool OnlyWhitespace(byte[] bytes, long from, long to)
+    {
+        if (from < 0 || to < from || to > bytes.Length) return false;
+        foreach (var b in bytes.AsSpan((int)from, (int)(to - from)))
+            if (b is not (0 or 9 or 10 or 12 or 13 or 32)) return false;
+        return true;
     }
 
     private void InvokeXObject(
@@ -719,6 +790,7 @@ internal sealed class ContentStreamWalker
                     Range = doRange,
                     MatrixRange = cmRange,
                     DrawMatrix = cmMatrix,
+                    FormPath = _formPath.ToArray(),
                     Ctm = state.Ctm,
                     GraphicsStateDepth = state.Depth,
                     XObjectObjectNumber = info.ObjectNumber,
@@ -766,6 +838,9 @@ internal sealed class ContentStreamWalker
             return;
         }
 
+        var invocation = new FormInvocation(checked((int)info.ObjectNumber), doRange, state.Ctm);
+        _formPath.Add(invocation);
+        _formInvocations.Add(invocation);
         try
         {
             var formStream = PdfTokenNavigator.ResolveById(_document, info.ObjectNumber, info.Generation)
@@ -777,18 +852,26 @@ internal sealed class ContentStreamWalker
             }
 
             var formDictionary = formStream.StreamDictionary;
+            invocation.HasStructureParent = PdfTokenNavigator.Get(formDictionary, "StructParent") is not null ||
+                PdfTokenNavigator.Get(formDictionary, "StructParents") is not null;
             var childResources = ResolveFormResources(formDictionary, resources);
-            var formMatrix = MatrixAtArray(PdfTokenNavigator.Get(formDictionary, "Matrix"));
+            var formMatrix = MatrixAtArray(PdfTokenNavigator.Resolve(_document, PdfTokenNavigator.Get(formDictionary, "Matrix")));
 
             // Um Form XObject e desenhado dentro de um q/Q implicito: as
             // mudancas de CTM dele nao voltam para a pagina.
             var childState = state.Clone();
             childState.Ctm = formMatrix.Multiply(state.Ctm);
+            invocation.FormToPage = childState.Ctm;
+            var box = PdfTokenNavigator.GetArray(_document, formDictionary, "BBox");
+            if (box.Count == 4 && box.All(x => x is NumericToken))
+                invocation.LocalBounds = ModelBounds.FromEdges(PdfTokenNavigator.NumberAt(box, 0),
+                    PdfTokenNavigator.NumberAt(box, 1), PdfTokenNavigator.NumberAt(box, 2), PdfTokenNavigator.NumberAt(box, 3));
 
             WalkStream(formStream, childResources, childState, $"{streamId}/{name}", depth + 1);
         }
         finally
         {
+            _formPath.RemoveAt(_formPath.Count - 1);
             _formStack.Remove(cycleKey);
         }
     }
@@ -882,6 +965,20 @@ internal sealed class ContentStreamWalker
         return bytes;
     }
 
+    private static List<TextSpacingAdjustment> SpacingOf(IToken? token)
+    {
+        var adjustments = new List<TextSpacingAdjustment>();
+        var offset = 0;
+        if (token is ArrayToken array)
+            foreach (var item in array.Data)
+                if (item is NumericToken number)
+                {
+                    if (number.Data != 0) adjustments.Add(new(offset, number.Data));
+                }
+                else offset += PdfTokenNavigator.BytesOf(item).Length;
+        return adjustments;
+    }
+
     private static ModelMatrix MatrixAt(IReadOnlyList<IToken> operands, int position)
     {
         if (operands.Count < position + 6)
@@ -911,12 +1008,14 @@ internal sealed class ContentStreamWalker
 
     private static void MoveToNextLine(double tx, double ty, GraphicsState state)
     {
+        state.PreviousShow = null;
         state.TextLineMatrix = ModelMatrix.Translation(tx, ty).Multiply(state.TextLineMatrix);
         state.TextMatrix = state.TextLineMatrix;
     }
 
     private static void NextTextLine(GraphicsState state)
     {
+        state.PreviousShow = null;
         state.TextLineMatrix = ModelMatrix.Translation(0, -state.Leading).Multiply(state.TextLineMatrix);
         state.TextMatrix = state.TextLineMatrix;
     }
@@ -931,6 +1030,9 @@ internal sealed class ContentStreamWalker
     /// <c>TL</c>, <c>Tf</c>, <c>Tr</c>, <c>Tm</c>) e que <b>nao</b> e salvo por
     /// <c>q</c>/<c>Q</c> (§9.3).
     /// </remarks>
+    private static string? InkOperators(string? space, string? ink) =>
+        space == null ? ink : ink == null ? space : space + " " + ink;
+
     private sealed class GraphicsState
     {
         private readonly Stack<SavedState> _saved = new();
@@ -938,6 +1040,7 @@ internal sealed class ContentStreamWalker
         public ModelMatrix Ctm { get; set; } = ModelMatrix.Identity;
 
         public ModelMatrix TextMatrix { get; set; } = ModelMatrix.Identity;
+        public TextOperatorSite? PreviousShow { get; set; }
 
         public ModelMatrix TextLineMatrix { get; set; } = ModelMatrix.Identity;
 
@@ -956,12 +1059,15 @@ internal sealed class ContentStreamWalker
         public double Rise { get; set; }
 
         public int RenderMode { get; set; }
+        public bool HasExplicitClip { get; set; }
 
         /// <summary>Operador de cor de preenchimento em vigor (ex.: <c>0.2 0.5 0.8 sc</c>).</summary>
         public string? FillColorOperator { get; set; }
 
         /// <summary>Operador <c>cs</c> em vigor (ex.: <c>/Pattern cs</c>).</summary>
         public string? FillColorSpaceOperator { get; set; }
+        public string? StrokeColorOperator { get; set; }
+        public string? StrokeColorSpaceOperator { get; set; }
 
         /// <summary>
         /// Profundidade atual da pilha de <c>q</c>/<c>Q</c>.
@@ -974,7 +1080,8 @@ internal sealed class ContentStreamWalker
         public int Depth => _saved.Count;
 
         public void PushGraphicsState() =>
-            _saved.Push(new SavedState(Ctm, FillColorOperator, FillColorSpaceOperator));
+            _saved.Push(new SavedState(Ctm, FillColorOperator, FillColorSpaceOperator, FontName, FontSize,
+                Leading, CharSpacing, WordSpacing, HorizScale, Rise, RenderMode, HasExplicitClip, StrokeColorOperator, StrokeColorSpaceOperator));
 
         public void PopGraphicsState()
         {
@@ -984,6 +1091,17 @@ internal sealed class ContentStreamWalker
                 Ctm = saved.Ctm;
                 FillColorOperator = saved.FillColorOperator;
                 FillColorSpaceOperator = saved.FillColorSpaceOperator;
+                StrokeColorOperator = saved.StrokeColorOperator;
+                StrokeColorSpaceOperator = saved.StrokeColorSpaceOperator;
+                FontName = saved.FontName;
+                FontSize = saved.FontSize;
+                Leading = saved.Leading;
+                CharSpacing = saved.CharSpacing;
+                WordSpacing = saved.WordSpacing;
+                HorizScale = saved.HorizScale;
+                Rise = saved.Rise;
+                RenderMode = saved.RenderMode;
+                HasExplicitClip = saved.HasExplicitClip;
             }
         }
 
@@ -1000,17 +1118,23 @@ internal sealed class ContentStreamWalker
             HorizScale = HorizScale,
             Rise = Rise,
             RenderMode = RenderMode,
+            HasExplicitClip = HasExplicitClip,
             FillColorOperator = FillColorOperator,
             FillColorSpaceOperator = FillColorSpaceOperator,
+            StrokeColorOperator = StrokeColorOperator,
+            StrokeColorSpaceOperator = StrokeColorSpaceOperator,
         };
 
         /// <summary>
         /// O que <c>q</c>/<c>Q</c> salva: a parte do estado grafico que esta
-        /// caminhada acompanha. O estado de texto fica de fora de proposito.
+        /// caminhada acompanha, inclusive os parâmetros de texto. Tm e a matriz
+        /// de início de linha pertencem ao objeto de texto e continuam independentes.
         /// </summary>
         private readonly record struct SavedState(
             ModelMatrix Ctm,
             string? FillColorOperator,
-            string? FillColorSpaceOperator);
+            string? FillColorSpaceOperator, string? FontName, double FontSize, double Leading,
+            double CharSpacing, double WordSpacing, double HorizScale, double Rise, int RenderMode, bool HasExplicitClip,
+            string? StrokeColorOperator, string? StrokeColorSpaceOperator);
     }
 }

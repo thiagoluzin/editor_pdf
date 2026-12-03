@@ -19,6 +19,11 @@ models/
 # Workspace de edicao (documentos do usuario)
 workspace/
 
+# Instaladores locais gerados
+FolioForge-Setup*.exe
+PDFStudioLocal-Setup*.exe
+FolioForge-*.zip
+
 # Workspace do agente
 .workbuddy-ai/
 .freebuff/

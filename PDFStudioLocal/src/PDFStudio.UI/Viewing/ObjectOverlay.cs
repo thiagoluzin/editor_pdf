@@ -84,6 +84,26 @@ public sealed class ObjectOverlay : ObservableObject
     /// </remarks>
     public string? ObjectId { get; set; }
 
+    private ImageBrush? _dragImage;
+
+    internal void SetDragImage(ImageSource? surface, Rect region = default)
+    {
+        if (surface is null)
+        {
+            if (_dragImage is null) return;
+            _dragImage = null;
+        }
+        else
+        {
+            if (_dragImage?.ImageSource == surface && _dragImage.Viewbox == region) return;
+            var brush = new ImageBrush(surface) { ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+                Viewbox = region, Stretch = Stretch.Fill, Opacity = 0.86 };
+            brush.Freeze();
+            _dragImage = brush;
+        }
+        OnPropertyChanged(nameof(Fill));
+    }
+
     public bool IsSelected
     {
         get => _isSelected;
@@ -156,13 +176,13 @@ public sealed class ObjectOverlay : ObservableObject
     /// <b>Armadilha nº 7.</b> Isto e so camada WPF: nenhum destes estados pede
     /// render novo no PDFium. Se o hover disparasse render, a rolagem engasgaria.
     /// </remarks>
-    public Brush Fill => _isSelected
+    public Brush Fill => _dragImage ?? (_isSelected
         ? OverlayBrushes.SelectedFill
         : _isNonEditable
             ? OverlayBrushes.HatchFill
             : _isHovered
                 ? OverlayBrushes.HoverFill
-                : OverlayBrushes.NoFill;
+                : OverlayBrushes.NoFill);
 
     /// <summary>1 px sempre: o desenho esta no espaco do dispositivo.</summary>
     public double StrokeThickness => _isSelected ? 2.0 : 1.0;

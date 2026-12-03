@@ -14,6 +14,9 @@ public interface IPdfObjectReader
     /// <summary>Texto do dicionario do objeto (<c>&lt;&lt; ... &gt;&gt;</c>), ou nulo.</summary>
     string? DictionaryOf(int objectNumber);
 
+    /// <summary>Read an indirect PDF value, including an array of annotation references.</summary>
+    string? ObjectBodyOf(int objectNumber) => DictionaryOf(objectNumber);
+
     /// <summary>
     /// Dicionario e bytes <b>crus</b> (como estao no arquivo, com o filtro
     /// aplicado) do stream de um objeto, ou nulo se nao for stream.

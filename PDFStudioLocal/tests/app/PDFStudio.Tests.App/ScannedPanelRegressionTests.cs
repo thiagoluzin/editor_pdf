@@ -1,5 +1,7 @@
 using System.IO;
 using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using PDFStudio.Core.Editing;
 using PDFStudio.DocumentModel;
@@ -14,6 +16,132 @@ namespace PDFStudio.Tests.App;
 
 public sealed class ScannedPanelRegressionTests
 {
+    [Fact]
+    public Task ExpandedScanEditorCanCancelADraftAndSaveTheChosenTextAndFont() => SessionTests.Sta(async () =>
+    {
+        using var f = new Fixture();
+        var vm = f.Vm;
+        vm.SelecionarCommand.Execute(vm.Rows[0]);
+        vm.NovoTexto = "RASCUNHO";
+        await vm.PreverCommand.ExecuteAsync(null);
+        Assert.True(vm.AplicarCommand.CanExecute(null));
+        var panel = new ScannedRegionPanel { DataContext = vm };
+        var owner = new Window { Content = panel, Left = -10000, Top = -10000, ShowInTaskbar = false, Width = 340, Height = 580 };
+        try
+        {
+            owner.Show();
+            var expand = Assert.IsType<Button>(panel.FindName("ExpandRegion"));
+            Assert.True(expand.IsEnabled);
+            foreach (var apply in new[] { false, true })
+            {
+                var open = owner.Dispatcher.InvokeAsync(() => expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+                await Until(() => owner.OwnedWindows.OfType<ScannedLineWindow>().Any() || open.Task.IsCompleted);
+                var dialog = Assert.Single(owner.OwnedWindows.OfType<ScannedLineWindow>());
+                try
+                {
+                    dialog.Width = 600;
+                    dialog.Height = 460;
+                    dialog.UpdateLayout();
+                    var input = Assert.IsType<TextBox>(dialog.FindName("ContentEditor"));
+                    Assert.True(input.ActualWidth > 480 && input.ActualHeight > 90);
+                    Assert.Equal("RASCUNHO", input.Text);
+                    input.Text = apply ? "REVISADO" : "DESCARTADO";
+                    Assert.IsType<ComboBox>(dialog.FindName("Typeface")).Text = "Courier New";
+                    if (apply)
+                    {
+                        Assert.IsType<Button>(dialog.FindName("AcceptEdit")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await Until(() => !dialog.IsVisible);
+                    }
+                    else
+                    {
+                        using var calculated = new ManualResetEventSlim();
+                        using var release = new ManualResetEventSlim();
+                        var session = Session(vm);
+                        session.AntesAdocaoParaTeste = () =>
+                        {
+                            calculated.Set();
+                            Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
+                        };
+                        try
+                        {
+                            Assert.IsType<Button>(dialog.FindName("AcceptEdit")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            await Until(() => calculated.IsSet);
+                            dialog.Close();
+                        }
+                        finally
+                        {
+                            session.AntesAdocaoParaTeste = null;
+                            release.Set();
+                        }
+                        await vm.PreverCommand.ExecutionTask!;
+                        Assert.Equal("RASCUNHO", vm.NovoTexto);
+                        Assert.Empty(vm.FontFamily);
+                        Assert.Empty(f.Store.Estado(0)!.Decisoes);
+                    }
+                }
+                finally { if (dialog.IsVisible) dialog.Close(); }
+                await open;
+            }
+            Assert.Single(f.Store.Estado(0)!.Decisoes);
+            Assert.StartsWith("Courier New", Session(vm).CurrentPlan().Regions[0].Text.FontEstimate);
+            f.AssertSaved("REVISADO", "900,00", "500,00");
+        }
+        finally { owner.Close(); }
+
+        static async Task Until(Func<bool> ready)
+        {
+            var limit = DateTime.UtcNow.AddSeconds(15);
+            while (!ready() && DateTime.UtcNow < limit) await Task.Delay(20);
+            Assert.True(ready());
+        }
+    });
+
+    [Fact]
+    public Task ResizingAndMovingRecognizedTextKeepsTheChosenFontAndCanBeErased() => SessionTests.Sta(async () =>
+    {
+        using var f = new Fixture();
+        var vm = f.Vm;
+        var row = vm.Rows[0];
+        vm.SelecionarCommand.Execute(row);
+        vm.FontFamily = "Fonte inexistente 9144";
+        await vm.PreverCommand.ExecuteAsync(null);
+        Assert.Contains(vm.FontFamily, vm.ErrosParse);
+        Assert.False(vm.AplicarCommand.CanExecute(null));
+
+        vm.FontFamily = "Courier New";
+        vm.TamanhoFonte = "48";
+        vm.CorHex = "#102030";
+        vm.NovoTexto = "AJUSTE";
+        await vm.PreverCommand.ExecuteAsync(null);
+        Assert.True(vm.AplicarCommand.CanExecute(null));
+        vm.AplicarCommand.Execute(null);
+        var revised = Session(vm).CurrentPlan().Regions[0];
+        Assert.Equal(48, revised.Text.FontSizeEstimate);
+        Assert.StartsWith("Courier New", revised.Text.FontEstimate);
+        await vm.MovePickedRegionAsync(revised, 45, 75);
+        f.AssertSaved("AJUSTE", "900,00", "500,00");
+        using var beforeDelete = S20Support.LerImagem(Path.Combine(f.Folder, "output.pdf"));
+        var moved = Session(vm).CurrentPlan().Regions[0];
+        Assert.Equal(revised.Text.X + 45, moved.Text.X);
+        Assert.Equal(revised.Text.Y + 75, moved.Text.Y);
+        vm.NovoTexto = "";
+        Assert.True(vm.PreverCommand.CanExecute(null));
+        await vm.PreverCommand.ExecuteAsync(null);
+        vm.AplicarCommand.Execute(null);
+        f.AssertSaved("TOTAL", "900,00", "AJUSTE");
+        using var erased = S20Support.LerImagem(Path.Combine(f.Folder, "output.pdf"));
+        int ink = 0;
+        for (int y = 200; y < 490; y++)
+            for (int x = 0; x < erased.Width; x++)
+            {
+                if (beforeDelete.GetPixel(x, y).Red < 180) ink++;
+                Assert.True(erased.GetPixel(x, y).Red > 220, $"Tinta residual em {x},{y}.");
+            }
+        Assert.True(ink > 100);
+        vm.DesfazerCommand.Execute(null);
+        f.AssertSaved("AJUSTE", "900,00", "500,00");
+    });
+
     [Theory]
     [InlineData("text")] [InlineData("size")] [InlineData("color")]
     [InlineData("x")] [InlineData("y")] [InlineData("selection")]

@@ -30,6 +30,36 @@ namespace PDFStudio.Tests.Unit.Support;
 /// </remarks>
 internal static partial class SyntheticPdf
 {
+    public static void WriteWithAttachment(string path, long attachmentBytes)
+    {
+        using var file = File.Create(path);
+        var offsets = new List<long> { 0 };
+        void Write(string value) => file.Write(Encoding.ASCII.GetBytes(value));
+        void Object(string value)
+        {
+            offsets.Add(file.Position);
+            Write($"{offsets.Count - 1} 0 obj\n{value}\nendobj\n");
+        }
+
+        Write("%PDF-1.7\n");
+        Object("<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(anexo.bin) 6 0 R] >> >> >>");
+        Object("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        Object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>");
+        Object("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        const string contents = "BT /F1 12 Tf 40 70 Td (Contrato) Tj ET";
+        Object($"<< /Length {contents.Length} >>\nstream\n{contents}\nendstream");
+        Object("<< /Type /Filespec /F (anexo.bin) /EF << /F 7 0 R >> >>");
+        offsets.Add(file.Position);
+        Write($"7 0 obj\n<< /Type /EmbeddedFile /Length {attachmentBytes} >>\nstream\n");
+        file.Seek(attachmentBytes, SeekOrigin.Current);
+        Write("\nendstream\nendobj\n");
+        long xref = file.Position;
+        Write("xref\n0 8\n0000000000 65535 f \n");
+        foreach (long offset in offsets.Skip(1))
+            Write(offset.ToString("D10", System.Globalization.CultureInfo.InvariantCulture) + " 00000 n \n");
+        Write($"trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+    }
+
     /// <summary>Content stream padrao: desenha <c>/Im1</c> no quadrado 100x50 em (20,30).</summary>
     public const string DefaultPageContent = "q 100 0 0 50 20 30 cm /Im1 Do Q";
 
@@ -256,12 +286,12 @@ internal static partial class SyntheticPdf
     private static byte[] Stream(string dictionary, byte[] data) =>
         Concat(Latin1($"{dictionary}\nstream\n"), data, Latin1("\nendstream"));
 
-    private static byte[] Write(List<(int Num, byte[] Body)> bodies)
+    internal static byte[] Write(List<(int Num, byte[] Body)> bodies, string version = "1.7")
     {
         var count = bodies.Max(b => b.Num) + 1;
 
         using var ms = new MemoryStream();
-        ms.Write(Latin1("%PDF-1.7\n"));
+        ms.Write(Latin1($"%PDF-{version}\n"));
 
         var offsets = new List<(int Num, long Off)>();
         foreach (var (num, body) in bodies.OrderBy(b => b.Num))

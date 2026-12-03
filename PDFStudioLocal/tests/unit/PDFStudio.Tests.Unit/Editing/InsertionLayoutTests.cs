@@ -190,6 +190,15 @@ public sealed class InsertionLayoutTests
     }
 
     [Fact]
+    public void LeadingRepeatedAndTrailingSpacesKeepTheirWidthsWhenTheParagraphFits()
+    {
+        const string text = "  item    total  ";
+        var result = InsertionLayout.Layout(Request(text, boxWidthPt: 200), Measurer);
+        Assert.True(result.CanApply, result.Reason);
+        Assert.Equal(text, Assert.Single(result.Lines).Text);
+    }
+
+    [Fact]
     public void Cjk_QuebraPorCaractereENaoPorEspaco()
     {
         // Chines nao usa espaco entre palavras: quebrar por espaco devolveria

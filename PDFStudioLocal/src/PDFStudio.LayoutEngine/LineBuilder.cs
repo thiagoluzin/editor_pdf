@@ -26,11 +26,9 @@ namespace PDFStudio.Layout;
 /// titulo do Word).
 /// </para>
 /// <para>
-/// <b>Texto invisivel fica de fora.</b> <c>Tr 3</c>/<c>Tr 7</c> e a camada de
-/// OCR por baixo da imagem de um scan: ela existe para a busca funcionar, nao
-/// para ser lida duas vezes. Em <c>hard-11-scan-com-camada-ocr.pdf</c> a pagina
-/// tem 1 bloco visivel (o rodape do scanner) e 2 invisiveis; exportar os dois
-/// duplicaria o texto.
+/// A exportação editável pode incluir a camada invisível de OCR das páginas
+/// com imagens. O agrupamento dessas caixas admite pequenas variações de
+/// altura entre palavras reconhecidas. Texto visível coincidente tem preferência.
 /// </para>
 /// </remarks>
 internal static class LineBuilder
@@ -90,7 +88,7 @@ internal static class LineBuilder
             // a linha inteira para baixo da pagina. Medido: o agrupamento pelo
             // primeiro reproduz exatamente as 10 linhas de `real-02` e as 15 de
             // `real-01`.
-            if (current.Count > 0 && Math.Abs(current[0].Baseline - item.Baseline) <= tolerance)
+            if (current.Count > 0 && SameBaseline(current[0], item, tolerance))
             {
                 current.Add(item);
             }
@@ -109,6 +107,21 @@ internal static class LineBuilder
         {
             yield return current;
         }
+    }
+
+    private static bool SameBaseline((TextObject Object, double Baseline) first,
+        (TextObject Object, double Baseline) next, double tolerance)
+    {
+        var distance = Math.Abs(first.Baseline - next.Baseline);
+        if (distance <= tolerance) return true;
+        if (!first.Object.IsInvisible || !next.Object.IsInvisible) return false;
+
+        // OCR estimates the baseline separately for each box, including cells in the same row.
+        var a = first.Object.BoundingBox;
+        var b = next.Object.BoundingBox;
+        var height = Math.Min(a.Height, b.Height);
+        var overlap = Math.Min(a.Top, b.Top) - Math.Max(a.Bottom, b.Bottom);
+        return height > 0 && distance <= height * 0.3 && overlap >= height * 0.65;
     }
 
     private static LayoutLine Materialize(

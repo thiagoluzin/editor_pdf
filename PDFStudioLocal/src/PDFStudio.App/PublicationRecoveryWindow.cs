@@ -11,7 +11,7 @@ public sealed class PublicationRecoveryWindow : Window
 {
     public PublicationRecoveryWindow(PublicationRecovery recovery, IReadOnlyList<PublicationRecoveryItem> items)
     {
-        Title = "Recuperação de gravações — PDF Studio Local";
+        Title = "Recuperação de gravações — FolioForge";
         Width = 760; Height = 540; MinWidth = 560; MinHeight = 360;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(BackgroundProperty, "ShellBackgroundBrush");

@@ -1,76 +1,56 @@
-# PDF Studio Local
+# FolioForge
 
-Editor de PDF desktop para Windows 10/11 x64, em C#/.NET 10 e WPF.
-Renderização, edição, OCR e exportação são executados localmente.
+**FolioForge** é uma suíte completa de edição, leitura, assinatura digital, pré-impressão, acessibilidade e automação de PDFs para **Windows 10/11 x64** em **C# / .NET 10 + WPF**, operando **100% offline**, sem conta na nuvem e sem telemetria.
 
-## Preparar e executar
+- **Cobertura funcional verificada**: **830 / 858** recursos mapeados na matriz [RECURSOS_LOCAIS.tsv](docs/RECURSOS_LOCAIS.tsv) (**100% dos recursos offline viáveis no Windows** entre `P0`, `P1`, `P2` e `P3` — os 28 restantes são exclusivos de macOS, app web ou serviços proprietários de nuvem da Adobe).
+- **Privacidade por padrão**: nenhum envio de documento, provedores externos de IA desativados por padrão, instalação por usuário em `%LOCALAPPDATA%\Programs\FolioForge` sem exigir administrador (UAC).
 
-Requisitos: Windows x64, PowerShell 7, Git e .NET SDK 10.0.401
-(ou patch posterior da mesma faixa, conforme `global.json`).
-Execute a partir da raiz do repositório:
+## Principais capacidades
 
-```powershell
-pwsh -File PDFStudioLocal/tools/install-local-dotnet.ps1
-pwsh -File PDFStudioLocal/tools/fetch-native.ps1
-pwsh -File PDFStudioLocal/tools/fetch-models.ps1
-pwsh -File PDFStudioLocal/tools/build.ps1
-pwsh -File PDFStudioLocal/tools/verify.ps1
-pwsh -File PDFStudioLocal/tools/run-dotnet.ps1 run --project PDFStudioLocal/src/PDFStudio.App -c Release --no-build
-```
+- **Leitura, navegação e visualização**: abas, miniaturas, marcadores/outlines, anexos, destinos nomeados, busca avançada, comparação de documentos, captura de tela/região, leitura em voz alta local (SAPI) e modo escuro/acessível.
+- **Edição real de conteúdo e estrutura**: edição direta de texto e fontes no stream PDF, imagens, marca d'água, cabeçalho/rodapé, numeração Bates, caixas de página (`MediaBox`/`CropBox`/`TrimBox`), objetos de formulário AcroForm/XFA, modelos de página e conversão de polilinhas em curvas.
+- **OCR, digitalização e compressão**: RapidOCR offline (`pt-BR`, `en`, entre outros), limpeza/endireitamento/deskew/despeckle de fotos e digitalizações (quadro branco, cartão de visita, formulário), compressão adaptativa **MRC em 3 camadas** (`/ImageMask` 1-bit Flate) e otimização avançada de espaço.
+- **Assinaturas, segurança e conformidade**: assinatura PAdES-B / PAdES-T / PAdES-LTV, EUTL offline (QES / QSeal / AdES), certificados Windows, criptografia AES-128/256 e RC4, envelopes de segurança (`/EFF`), tarjas definitivas reais, diretório LDIF/LDAP, rótulos Microsoft Purview MIP, preservação `/UR3` e sanitização.
+- **Padrões e pré-impressão**: validação e exportação **PDF/A** (`1b`, `2a/2b/2u`, `3a/3b/3u` inclusive faturas eletrônicas XML Factur-X/ZUGFeRD validadas pelo **veraPDF**), **PDF/X-1a/3/4/5**, **PDF/E-1**, **PDF/VT-1**, **PDF 2.0 `/DPartRoot`**, **PDF/UA-1 e PDF/UA-2**, Ghostscript, separações de tintas, `.joboptions`, JDF, trapping e droplets em lote.
+- **Multimídia, 3D, IA local e impressora virtual**: comentários de áudio `/Sound` (WAV/microfone), `/Screen`, `/RichMedia` com pôsteres, modelos 3D **U3D/PRC** com árvore de modelo e vistas, assistente/tradução/análise contratual/gráficos/apresentação/áudio-resumo offline e fila de impressora PDF virtual local.
 
-A instalação local verifica o SHA512 do pacote oficial e usa
-`%LOCALAPPDATA%/PDFStudioLocal/dotnet`. Os scripts também aceitam um SDK estável
-compatível já disponível no PATH. `verify.ps1` compila com avisos como erros e
-executa as duas suítes; publicar exige uma chamada explícita ao script de publicação.
+## Instalação (Windows 10/11 x64)
 
-O preparo baixa PDFium, qpdf e os modelos RapidOCR. Os modelos são conferidos
-por SHA256 antes de substituir arquivos existentes. Binários e modelos ficam
-fora do Git; versões, origens e licenças estão em [DEPENDENCIAS.md](DEPENDENCIAS.md).
-LibreOffice é opcional para converter arquivos Office em PDF; consulte
-[instalação](docs/INSTALACAO.md).
+1. Baixe o instalador em **Releases** (`FolioForge-Setup.exe` ou `FolioForge-Setup-Mini.exe` + `FolioForge-Setup-Compact.zip`).
+2. Execute o instalador (`%LOCALAPPDATA%\Programs\FolioForge` por padrão — **não precisa de privilégios de administrador** e permite personalizar o ícone do aplicativo ao vivo).
+3. Para instalar silenciosamente via terminal:
+   ```powershell
+   .\FolioForge-Setup.exe --silent --desktop-shortcut --startmenu-shortcut
+   ```
 
-## Candidato local 1.0.4
+## Compilar a partir do código-fonte
 
-A revisão de 11/10/2026 corrigiu o encerramento da busca SQLite, o fechamento
-da compressão e a recuperação de publicação interrompida. A verificação completa
-aprovou 1.490 testes do motor e 85 da aplicação, com seis testes ignorados por
-ausência do LibreOffice; build Release com zero avisos e erros.
-O candidato ainda exige a validação de instalação em ambiente limpo.
-Consulte o [relatório de entrega](SESSOES/ENTREGA_CANDIDATO_1.0.4_2026-10-11.md)
-para evidências, matriz de capacidades e etapas pendentes.
-
-Salvar reinicia o histórico de desfazer. O OCR mantém histórico local separado.
-A recuperação cobre a publicação de uma revisão já preparada; edições ainda
-não salvas não têm recuperação integrada. Formulários completos, assinatura
-criptográfica e OCR/Office pelo lote permanecem fora do escopo.
-O menu **Ajuda > Capacidades e limitações** apresenta esses limites.
-
-## Empacotamento local
+Requisitos: Windows 10/11 x64, Git, PowerShell e [.NET SDK 10](global.json).
 
 ```powershell
-pwsh -File PDFStudioLocal/tools/publish.ps1 -OutputDirectory D:/editor_pdf/artifacts/candidates/minha-versao
+# 1. Baixar binários nativos e modelos OCR verificados por SHA-256 (fora do Git)
+powershell -ExecutionPolicy Bypass -File PDFStudioLocal/tools/fetch-native.ps1
+powershell -ExecutionPolicy Bypass -File PDFStudioLocal/tools/fetch-models.ps1
+
+# 2. Compilar solução completa (19 projetos, warnings como erros)
+dotnet build PDFStudioLocal/PDFStudioLocal.slnx -c Release -warnaserror
+
+# 3. Executar testes
+dotnet test PDFStudioLocal/tests/unit/PDFStudio.Tests.Unit/PDFStudio.Tests.Unit.csproj -c Release --no-build
+dotnet test PDFStudioLocal/tests/app/PDFStudio.Tests.App/PDFStudio.Tests.App.csproj -c Release --no-build
+
+# 4. Gerar instaladores offline em PDFStudioLocal/artifacts/installer/
+powershell -ExecutionPolicy Bypass -File PDFStudioLocal/tools/build-installer.ps1 -ForceRepublish
 ```
 
-O destino deve ser novo: o script recusa pastas existentes. Sem argumento, cria
-`PDFStudioLocal/artifacts/candidates/<data-hora>/`. A distribuição Windows x64
-é self-contained e inclui PDFium, qpdf, modelos OCR e manifesto SHA-256.
-O instalador usa `PDFStudioLocal/installer/setup.iss`, exige Inno Setup e recebe
-o diretório candidato por `/DPublishDir=<caminho>`. Compile com `/O<caminho-novo>`
-para preservar instaladores anteriores. Instaladores, caches,
-documentos pessoais, credenciais e resultados de testes não são versionados.
-Os PDFs em `tests/corpus` são fixtures de testes do projeto.
+## Estrutura e documentação
 
-## Organização e validação
+- `PDFStudioLocal/src/`: código-fonte do aplicativo (`PDFStudio.App`, `PDFStudio.Core`, `PDFStudio.UI`, `PDFStudio.Rendering`, `PDFStudio.Security`, `PDFStudio.OCR`, `PDFStudio.Compression`, etc.).
+- `PDFStudioLocal/tests/`: suítes de testes unitários (`PDFStudio.Tests.Unit`), testes de interface STA (`PDFStudio.Tests.App`) e scripts de verificação offline.
+- `PDFStudioLocal/tools/`: empacotamento, download verificado de dependências nativas e construtor do instalador Windows.
+- `docs/PARIDADE_ACROBAT_PDFCRAFT.md` e `docs/RECURSOS_LOCAIS.tsv`: detalhamento completo de recursos e ensaios.
+- `DEPENDENCIAS.md` e `docs/PRIVACIDADE.md`: licenças de terceiros e garantias de privacidade local.
 
-- `PDFStudioLocal/src`: aplicativo, UI e módulos de processamento.
-- `PDFStudioLocal/tests`: testes unitários, testes de aplicação e corpus.
-- `PDFStudioLocal/tools`: preparo, compilação, publicação e diagnósticos.
-- `SESSOES`: histórico técnico e pendências.
-- `.github/workflows/ci.yml`: build e testes em Windows.
+## Licença
 
-O histórico de correções foi preservado. O mapa de bugs original está em
-[MAPA_BUGS_2026-09-22.md](MAPA_BUGS_2026-09-22.md), com correções posteriores
-documentadas em [ENTREGA_1.0.1.md](ENTREGA_1.0.1.md).
-Testes automatizados não comprovam todos os fluxos visuais, fidelidade de layout
-ou qualidade de OCR manuscrito. Consulte [privacidade](docs/PRIVACIDADE.md)
-e [registro de manutenção](SESSOES/S29_Limpeza_GitHub.md).
+Distribuído sob a licença [MIT](LICENSE). Componentes nativos e bibliotecas de terceiros seguem suas respectivas licenças documentadas em [DEPENDENCIAS.md](DEPENDENCIAS.md).

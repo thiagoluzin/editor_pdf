@@ -1,4 +1,6 @@
 using PDFStudio.Core.Editing;
+using PDFStudio.Core.Pdf;
+using PDFStudio.Core.Split;
 
 namespace PDFStudio.Core.Merge;
 
@@ -37,6 +39,7 @@ public sealed class MergePipeline : IMergePipeline
 {
     private readonly IQpdfTool _qpdf;
     private readonly IExternalConverter? _converter;
+    private readonly bool _preserveStructure;
 
     public MergePipeline(IQpdfTool qpdf)
         : this(qpdf, converter: null)
@@ -50,11 +53,38 @@ public sealed class MergePipeline : IMergePipeline
     /// marcados como não convertidos e <b>o resto do lote segue</b> — que é a
     /// linha do DoD da S16a. Sem o parâmetro, o comportamento é o de antes.
     /// </param>
-    public MergePipeline(IQpdfTool qpdf, IExternalConverter? converter)
+    public MergePipeline(IQpdfTool qpdf, IExternalConverter? converter, bool preserveStructure = false)
     {
         ArgumentNullException.ThrowIfNull(qpdf);
         _qpdf = qpdf;
         _converter = converter;
+        _preserveStructure = preserveStructure;
+    }
+
+    private static async Task ApplyOutputOptionsAsync(string staged, string folder, MergeOptions options, CancellationToken token)
+    {
+        string selected = staged;
+        if (options.Archival)
+        {
+            selected = Path.Combine(folder, "arquivo-validado.pdf");
+            await Compliance.PrintCopyExporter.ExportAsync(staged, selected, "PDF/A-2b", null, token).ConfigureAwait(false);
+        }
+        if (options.Compact)
+        {
+            var compact = Path.Combine(folder, "compacto.pdf");
+            var tool = new QpdfTool();
+            var result = tool.Run(["--object-streams=generate", "--recompress-flate", "--compression-level=9", selected, compact], token);
+            if (!result.Success) throw new IOException(result.StandardError);
+            if (new FileInfo(compact).Length < new FileInfo(selected).Length)
+            {
+                var check = tool.Run(["--check", compact], token);
+                if (!check.Success) throw new InvalidDataException(check.StandardError);
+                if (!options.Archival || Compliance.PdfAEngine.Validate(compact, "PDF/A-2b").IsCompliant)
+                    selected = compact;
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        if (selected != staged) File.Copy(selected, staged, overwrite: true);
     }
 
     public async Task<MergeReport> RunAsync(
@@ -78,14 +108,19 @@ public sealed class MergePipeline : IMergePipeline
         }
 
         var warnings = new List<string>();
+        var destination = Path.GetFullPath(outputPath);
+        bool IsOutput(string path) => string.Equals(Path.GetFullPath(path), destination, StringComparison.OrdinalIgnoreCase);
+        if (items.Any(i => IsOutput(i.Path) || i.OriginalPath is { } original && IsOutput(original)))
+            return new MergeReport { Items = items, Warnings = ["Escolha um destino diferente dos arquivos de entrada."] };
         var tempDirectory = Path.Combine(Path.GetTempPath(), $"pdfstudio-merge-{Guid.NewGuid():N}");
-        var temporaryOutput = outputPath + ".tmp";
+        var temporaryOutput = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outputPath))!,
+            $".pdfstudio-merge-{Guid.NewGuid():N}.tmp");
 
         try
         {
             Directory.CreateDirectory(tempDirectory);
 
-            var merged = new List<string>();
+            var merged = new List<(string Path, string Name, PageRangeParseResult? Selection)>();
             var expectedPages = 0;
 
             for (var i = 0; i < items.Count; i++)
@@ -93,14 +128,40 @@ public sealed class MergePipeline : IMergePipeline
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var item = items[i];
+                item.FailureReason = null;
+                item.Warning = null;
+                item.PageCount = 0;
+                item.NormalizedPath = null;
                 progress?.Report(new MergeProgress(i + 1, items.Count, item.FileName));
 
-                if (!TryPrepare(item, tempDirectory, i, options, warnings, cancellationToken, out var pdfPath))
+                string? pdfPath;
+                if (item.Kind == MergeItemKind.PostScript)
+                {
+                    pdfPath = await PreparePostScriptAsync(item, tempDirectory, i, cancellationToken).ConfigureAwait(false);
+                    if (pdfPath is null) continue;
+                }
+                else if (!TryPrepare(item, tempDirectory, i, options, warnings, cancellationToken, out pdfPath))
                 {
                     continue;
                 }
 
-                merged.Add(pdfPath);
+                PageRangeParseResult? selection = null;
+                if (!string.IsNullOrWhiteSpace(item.PageSelection))
+                {
+                    if (item.PageCount <= 0)
+                    {
+                        item.FailureReason = "O arquivo não contém páginas para selecionar.";
+                        return new MergeReport { Items = items, Warnings = [$"Confira as páginas de {item.FileName}."] };
+                    }
+                    selection = PageRangeParser.ParseInOrder(item.PageSelection, item.PageCount);
+                    if (selection.HasErrors)
+                    {
+                        item.FailureReason = string.Join(" ", selection.Errors.Select(e => e.Message));
+                        return new MergeReport { Items = items, Warnings = [$"Confira as páginas de {item.FileName}."] };
+                    }
+                    item.PageCount = selection.Pages.Count;
+                }
+                merged.Add((pdfPath, item.FileName, selection));
                 expectedPages += item.PageCount;
             }
 
@@ -111,10 +172,25 @@ public sealed class MergePipeline : IMergePipeline
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var result = _qpdf.Merge(merged, temporaryOutput, cancellationToken);
-            if (!result.Success)
+            if (_preserveStructure || merged.Any(input => input.Selection != null))
             {
-                return new MergeReport
+                var sources = new List<PdfFileCombination.Source>();
+                try
+                {
+                    foreach (var input in merged)
+                        sources.Add(new(File.OpenRead(input.Path), input.Selection, input.Name));
+                    await PdfFileCombination.WriteAsync(sources, temporaryOutput, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    return new MergeReport { Items = items, Warnings = warnings.Append(ex.Message).ToList() };
+                }
+                finally { foreach (var source in sources) source.Stream.Dispose(); }
+            }
+            else
+            {
+                var result = _qpdf.Merge(merged.Select(input => input.Path).ToArray(), temporaryOutput, cancellationToken);
+                if (!result.Success) return new MergeReport
                 {
                     Items = items,
                     Warnings = warnings.Append($"O qpdf recusou o merge: {result.StandardError.Trim()}").ToList(),
@@ -123,16 +199,19 @@ public sealed class MergePipeline : IMergePipeline
 
             // Armadilha 25: exit code 0 nao e prova de nada. Arquivo danificado
             // faz o qpdf devolver menos paginas e sair contente.
+            await ApplyOutputOptionsAsync(temporaryOutput, tempDirectory, options, cancellationToken).ConfigureAwait(false);
             var actualPages = _qpdf.PageCount(temporaryOutput);
             if (actualPages != expectedPages)
             {
                 warnings.Add(
                     $"O resultado tem {actualPages} página(s) mas as entradas somam {expectedPages}. " +
                     "Algum arquivo pode estar danificado.");
+                return new MergeReport { Items = items, Warnings = warnings };
             }
 
             // Gravacao atomica: o rename e a unica parte que nao pode falhar
             // pela metade (armadilha 16). Mesmo diretorio = mesmo volume.
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporaryOutput, outputPath, overwrite: true);
             temporaryOutput = null;
 
@@ -195,11 +274,33 @@ public sealed class MergePipeline : IMergePipeline
                 return PrepareOffice(item, tempDirectory, index, cancellationToken, out pdfPath);
 
             default:
-                item.FailureReason = Path.GetExtension(item.Path).Equals(".rtf", StringComparison.OrdinalIgnoreCase)
-                    ? "RTF não é suportado nesta versão"
-                    : "formato não suportado";
+                item.FailureReason = "formato não suportado";
                 return false;
         }
+    }
+
+    private async Task<string?> PreparePostScriptAsync(MergeItem item, string directory, int index, CancellationToken token)
+    {
+        item.FailureReason = null;
+        item.PageCount = 0;
+        var output = Path.Combine(directory, $"{index:D4}.pdf");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        try
+        {
+            var arguments = new List<string> { "-sDEVICE=pdfwrite", $"-sOutputFile={output}" };
+            if (Path.GetExtension(item.Path).Equals(".eps", StringComparison.OrdinalIgnoreCase)) arguments.Add("-dEPSCrop");
+            arguments.Add("-f");
+            arguments.Add(Path.GetFullPath(item.Path));
+            await GhostscriptRunner.RunAsync(directory, arguments.ToArray(), timeout.Token).ConfigureAwait(false);
+            item.PageCount = _qpdf.PageCount(output);
+            if (item.PageCount > 0) return output;
+            item.FailureReason = "O documento PostScript não gerou páginas.";
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { item.FailureReason = "A conversão PostScript excedeu cinco minutos."; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
+        { item.FailureReason = $"Falha na conversão PostScript. {ex.Message}"; }
+        return null;
     }
 
     private bool PreparePdf(MergeItem item, List<string> warnings, out string pdfPath)
@@ -214,14 +315,14 @@ public sealed class MergePipeline : IMergePipeline
             return false;
         }
 
-        if (info.HasAcroForm)
+        if (!_preserveStructure && info.HasAcroForm)
         {
             // Armadilha 2: juntar formularios com campo de mesmo nome colide.
             warnings.Add($"{item.FileName}: tem formulário; os campos não são mesclados pelo merge.");
             item.Warning ??= "tem formulário (campos não mesclados)";
         }
 
-        if (info.HasOutlines)
+        if (!_preserveStructure && info.HasOutlines)
         {
             // Armadilha 3: destinos apontam para a pagina do documento original.
             warnings.Add($"{item.FileName}: tem marcadores; os destinos podem apontar para página errada.");
@@ -317,8 +418,8 @@ public sealed class MergePipeline : IMergePipeline
         if (_converter is null || !_converter.IsAvailable)
         {
             item.FailureReason = _converter is null
-                ? "não convertido: nenhum conversor de Office foi configurado (ver docs/INSTALACAO.md)"
-                : "não convertido: o LibreOffice não está instalado nesta máquina (ver docs/INSTALACAO.md)";
+                ? "Nenhum conversor de Office foi configurado. Repare a instalação do PDF Studio."
+                : "O conversor de Office incluído no PDF Studio está indisponível. Repare a instalação do PDF Studio.";
             return false;
         }
 
@@ -327,7 +428,7 @@ public sealed class MergePipeline : IMergePipeline
         {
             item.FailureReason =
                 $"não convertido: o formato {extension} não foi validado nesta versão " +
-                "(o conversor cobre DOCX, XLSX e PPTX)";
+                $"(formatos disponíveis: {string.Join(", ", _converter.SupportedExtensions.Order())})";
             return false;
         }
 

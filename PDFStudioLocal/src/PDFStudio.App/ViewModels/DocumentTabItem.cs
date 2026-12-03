@@ -11,7 +11,8 @@ using PDFStudio.UI.Viewing;
 
 namespace PDFStudio.App.ViewModels;
 
-internal sealed record PublishedRevisionState(string Destination, string RecoveryPath, FileStream Protection);
+internal sealed record PublishedRevisionState(string Destination, string RecoveryPath, FileStream Protection,
+    bool PreserveHistory = true);
 
 /// <summary>
 /// Representa uma aba aberta no editor, encapsulando seu viewer, sessão de
@@ -30,6 +31,8 @@ public sealed class DocumentTabItem : ObservableObject
     }
 
     public string TabId { get; }
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<SessionSegment, DocumentOpenReport> SegmentReports { get; } = new();
+    internal string? SearchRevision { get; set; }
 
     public string Title
     {
@@ -50,6 +53,16 @@ public sealed class DocumentTabItem : ObservableObject
     }
 
     public PdfViewerViewModel? Viewer { get; internal set; }
+    internal (long Length, DateTime ModifiedUtc)? LastFileStamp { get; set; }
+    private string _diskChangeNotice = string.Empty;
+    public bool HasDiskChange => DiskChangeNotice.Length > 0;
+    public string DiskChangeNotice
+    {
+        get => _diskChangeNotice;
+        internal set { if (SetProperty(ref _diskChangeNotice, value)) OnPropertyChanged(nameof(HasDiskChange)); }
+    }
+    internal string? JournaledText { get; set; }
+    internal CancellationTokenSource? PreviewCancellation { get; set; }
 
     internal ThumbnailsViewModel? Thumbnails { get; set; }
     internal IPdfDocument? OcrDocument { get; set; }
@@ -64,6 +77,7 @@ public sealed class DocumentTabItem : ObservableObject
     internal DocumentSearchService? Search { get; set; }
     internal CancellationTokenSource? IndexCancellation { get; set; }
     internal Task IndexTask { get; set; } = Task.CompletedTask;
+    internal Task ClassificationTask { get; set; } = Task.CompletedTask;
     internal CancellationTokenSource? ClassificationCancellation { get; set; }
     internal CancellationTokenSource? TriagemCancellation { get; set; }
     internal PageTriageDecision? TriagemAtual { get; set; }
@@ -78,8 +92,7 @@ public sealed class DocumentTabItem : ObservableObject
     internal bool IsClassifying { get; set; }
     internal bool IsIndexing { get; set; }
     internal string IndexProgress { get; set; } = string.Empty;
-    internal List<PdfBookmarkNode> Bookmarks { get; set; } = [];
-    internal bool OutlinesDirty { get; set; }
+    internal IReadOnlyList<PDFStudio.ScannedEdit.ScannedPageEditState> ScannedStates { get; set; } = [];
 
     public void SyncMetadata(string? filePath, bool isDirty)
     {

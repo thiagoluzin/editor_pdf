@@ -4,6 +4,14 @@ param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $Dotnet = & (Join-Path $PSScriptRoot 'find-dotnet.ps1')
 $Root = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot 'fetch-pdfcraft.ps1')
+& (Join-Path $PSScriptRoot 'fetch-office.ps1')
+& (Join-Path $PSScriptRoot 'fetch-verapdf.ps1')
+& (Join-Path $PSScriptRoot 'fetch-pdfcraft-cli.ps1')
+& (Join-Path $PSScriptRoot 'fetch-webview.ps1')
+& (Join-Path $PSScriptRoot 'fetch-ghostscript.ps1')
+& (Join-Path $PSScriptRoot 'fetch-geospatial.ps1')
+& (Join-Path $PSScriptRoot 'fetch-models.ps1')
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $Root ('artifacts/candidates/' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
@@ -25,11 +33,13 @@ foreach ($dir in @('native','models')) {
     $from = Join-Path $Root $dir
     $to = Join-Path $Out $dir
     if (Test-Path -LiteralPath $to) { throw "Unexpected publish content: $to" }
-    Copy-Item -LiteralPath $from -Destination $to -Recurse
+    & robocopy.exe $from $to /E /XD PdfCraftData /XJ /MT:8 /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar $dir para a publicação ($LASTEXITCODE)." }
 }
 # ONNX Runtime loads next to the application. Its C++ dependencies must be in
 # that directory too; DLLs beside the qpdf subprocess are not searched by ORT.
 # Reuse the unmodified redistributable files already bundled with qpdf.
+& (Join-Path $PSScriptRoot 'copy-native-runtimes.ps1') -Payload $Out
 foreach ($runtime in $VcRuntimeFiles) {
     $target = Join-Path $Out $runtime
     if (Test-Path -LiteralPath $target) { throw "Unexpected app-local runtime: $target" }

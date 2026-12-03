@@ -8,6 +8,8 @@ public enum BatchOperation
     Converter,
     Proteger,
     Mesclar,
+    TarjarTexto,
+    Otimizar,
 }
 
 /// <summary>
@@ -16,7 +18,10 @@ public enum BatchOperation
 /// <param name="SourcePath">Arquivo de origem (nunca é modificado).</param>
 /// <param name="OutputPath">Saída, decidida pelo planejador.</param>
 /// <param name="Operation">O que fazer.</param>
-public sealed record BatchItem(string SourcePath, string OutputPath, BatchOperation Operation);
+public sealed record BatchItem(string SourcePath, string OutputPath, BatchOperation Operation)
+{
+    public IReadOnlyList<string> MergeSources { get; init; } = [];
+}
 
 /// <summary>
 /// O que o planejador aceitou e o que recusou.
@@ -79,6 +84,7 @@ public sealed record BatchReport(
 {
     /// <summary>Verdadeiro quando nada falhou e nada foi cancelado.</summary>
     public bool Ok => Falhas.Count == 0 && !Cancelado;
+    public IReadOnlyList<string> Publicados { get; init; } = [];
 
     /// <summary>
     /// O relatório como o usuário lê no fim.
@@ -98,6 +104,7 @@ public sealed record BatchReport(
     public string ToDisplayText()
     {
         var linhas = new List<string> { $"{Concluidos} arquivo(s) concluído(s)." };
+        linhas.AddRange(Publicados);
 
         if (Falhas.Count > 0)
         {

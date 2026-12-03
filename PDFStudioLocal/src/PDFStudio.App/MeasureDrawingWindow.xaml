@@ -1,0 +1,44 @@
+<Window x:Class="PDFStudio.App.MeasureDrawingWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Medir desenho" Width="890" Height="670"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="12">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Label Content="_Medida" Target="{Binding ElementName=Kind}"/>
+            <ComboBox x:Name="Kind" SelectedIndex="0" VerticalContentAlignment="Center">
+                <ComboBoxItem Content="Distância"/><ComboBoxItem Content="Percurso"/><ComboBoxItem Content="Área"/>
+                <ComboBoxItem Content="Calibrar escala da página"/>
+                <ComboBoxItem Content="Informar escala por razão"/>
+            </ComboBox>
+            <Label Content="_Encaixar em" Target="{Binding ElementName=Snap}"/>
+            <ComboBox x:Name="Snap" VerticalContentAlignment="Center"/>
+        </WrapPanel>
+        <WrapPanel DockPanel.Dock="Top" x:Name="ScalePanel" Visibility="Collapsed" Margin="0,0,0,6">
+            <StackPanel x:Name="RatioPanel" Orientation="Horizontal" Visibility="Collapsed">
+                <Label Content="1" Target="{Binding ElementName=PaperUnit}"/>
+                <ComboBox x:Name="PaperUnit" AutomationProperties.Name="Unidade no papel" MinWidth="55"/>
+                <TextBlock Text="no papel equivale a" VerticalAlignment="Center" Margin="4,0"/>
+            </StackPanel>
+            <Label Content="_Distância real" Target="{Binding ElementName=KnownDistance}"/>
+            <TextBox x:Name="KnownDistance" MinWidth="75" VerticalContentAlignment="Center"/>
+            <Label Content="_Unidade" Target="{Binding ElementName=Unit}"/>
+            <ComboBox x:Name="Unit" MinWidth="55"/>
+            <Label Content="Casas _decimais" Target="{Binding ElementName=Precision}"/>
+            <ComboBox x:Name="Precision" MinWidth="45"/>
+            <CheckBox x:Name="LimitRegion" Content="Limitar a uma região" Margin="10,0,0,0" VerticalAlignment="Center"/>
+        </WrapPanel>
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,6,0,0">
+            <Button x:Name="RemovePoint" Content="Remover último ponto" IsEnabled="False" Click="Remove" Padding="8,4" Margin="0,0,6,4"/>
+            <Button Content="Cancelar" IsCancel="True" Padding="8,4" Margin="0,0,6,4"/>
+            <Button x:Name="Apply" Content="Inserir medida" IsEnabled="False" IsDefault="True" Click="Accept" Padding="8,4" Margin="0,0,0,4"/>
+        </WrapPanel>
+        <TextBlock x:Name="Status" DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"
+                   Text="Clique na página para marcar o primeiro ponto."/>
+        <Border Background="{DynamicResource ShellCanvasBrush}" Padding="4">
+            <Viewbox x:Name="Fit" Stretch="Uniform">
+                <Grid x:Name="Paper" MouseLeftButtonDown="Pick" Cursor="Cross" Background="White">
+                    <Image x:Name="Preview" Stretch="Fill"/><Canvas x:Name="Marks" IsHitTestVisible="False" ClipToBounds="True"/>
+                </Grid>
+            </Viewbox>
+        </Border>
+    </DockPanel>
+</Window>

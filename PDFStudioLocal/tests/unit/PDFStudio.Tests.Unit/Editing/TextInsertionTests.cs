@@ -237,15 +237,112 @@ public sealed class TextInsertionTests
         Assert.Contains("nao cabe", plan.Warning);
     }
 
-    [Fact]
-    public void Insercao_CaractereForaDoWinAnsi_Recusa()
+    [Theory]
+    [InlineData("Cambria Math", "CambriaMath", "Área π")]
+    [InlineData("Cambria Math", "CambriaMath", "Área 𝑥 + 𝛑")]
+    [InlineData("MS UI Gothic", "MS-UIGothic", "日本語")]
+    [InlineData("MS UI Gothic", "MS-UIGothic", "日本  ABC  語")]
+    public void InstalledCollectionFaceIsEmbeddedAndSearchableAfterSaving(string family, string postScript, string text)
     {
-        // Cirilico nao tem byte em WinAnsi: a fonte embutida e declarada com
-        // /WinAnsiEncoding, entao gravar produziria lixo.
-        var plan = new TextEngine().PlanInsertion(Request("Bloco \u0416\u0418"));
+        var choice = Assert.IsType<FontChoice>(new WindowsFontCatalog().Find(family));
+        Assert.EndsWith(".ttc", choice.FilePath, StringComparison.OrdinalIgnoreCase);
+        var path = choice.GetEmbeddingPath();
+        Assert.NotNull(path);
+        using var expected = SkiaSharp.SKTypeface.FromFamilyName(family);
+        using var face = SkiaSharp.SKTypeface.FromFile(path);
+        Assert.Equal(postScript, face.PostScriptName);
+        Assert.Equal(family, TextEngine.FamilyFromBaseFont("ABCDEF+" + postScript));
+        Assert.Equal(expected.GetTableData(0x676c7966), face.GetTableData(0x676c7966));
+        var plan = new TextEngine().PlanInsertion(Request(text, family: family));
+        Assert.True(plan.CanApply, plan.Warning);
+        var output = Path.GetTempFileName();
+        try
+        {
+            new IncrementalPatchWriter().Apply(AnalysisTestSupport.CorpusPath(CorpusFile), output, [plan]);
+            var block = Assert.Single(new PdfAnalyzer().Analyze(output).Pages[0].TextObjects, t => t.OriginalText == text);
+            Assert.Equal(postScript, block.Font!.BaseFont);
+            Assert.True(block.Font.IsEmbedded);
+            var embedded = PdfEmbeddedTypeface.Read(output, block.Font);
+            Assert.NotNull(embedded);
+            var program = TrueTypeFontProgram.Load(embedded);
+            Assert.True(program!.CoversAll(text));
+            Assert.Equal(postScript, program.PostScriptName);
+        }
+        finally { File.Delete(output); }
+    }
 
+    [Fact]
+    public void SupplementaryMathCharactersShareAFontAcrossPlansAndJustifyAtWholeGlyphs()
+    {
+        const string text = "𝑥 𝑦 𝑧 𝑥 𝑦 𝑧 𝑥 𝑦 𝑧 𝑥";
+        var engine = new TextEngine();
+        var a = engine.PlanInsertion(Request(text, family: "Cambria Math", boxWidthPt: 41, alignment: TextAlignment.Justified));
+        var b = engine.PlanInsertion(Request("𝛑 + 𝑥", family: "Cambria Math", baselineY: 400));
+        Assert.True(a.CanApply, a.Warning);
+        Assert.True(b.CanApply, b.Warning);
+        Assert.Contains(a.Insertion!.Lines, line => line.WordSpacingPt > 0);
+        Assert.All(a.Insertion.Lines, line => Assert.Equal(2 * line.Text.EnumerateRunes().Count(), line.Encoded.Length));
+        var output = Path.GetTempFileName();
+        try
+        {
+            new IncrementalPatchWriter().Apply(AnalysisTestSupport.CorpusPath(CorpusFile), output, [a, b]);
+            using var pdf = PdfDocument.Open(output);
+            var expected = text.Replace(" ", "") + "𝛑+𝑥";
+            var math = pdf.GetPage(1).Letters.Where(l => l.FontName?.Contains("CambriaMath", StringComparison.Ordinal) == true);
+            Assert.Equal(expected, string.Concat(math.Select(l => l.Value)).Replace(" ", ""));
+            var read = new PdfAnalyzer().Analyze(output).Pages[0].TextObjects.Where(t => t.Font?.BaseFont == "CambriaMath").ToArray();
+            var font = Assert.Single(read.Select(t => t.Font).Distinct())!;
+            var codes = font.UnicodeToCid!;
+            Assert.Equal(4, new[] { "𝑥", "𝑦", "𝑧", "𝛑" }.Select(s => codes[char.ConvertToUtf32(s, 0)]).Distinct().Count());
+            Assert.DoesNotContain(codes[' '], new[] { codes[0x1d465], codes[0x1d466], codes[0x1d467] });
+            var sourceFace = TrueTypeFontProgram.Load(File.ReadAllBytes(a.Insertion.FontFilePath))!;
+            var typingFace = TrueTypeFontProgram.Load(PdfEmbeddedTypeface.Read(output, font, forTyping: true)!)!;
+            foreach (var symbol in expected.EnumerateRunes().Distinct())
+            {
+                int glyph = sourceFace.GetGlyphId(symbol.Value);
+                Assert.True(glyph > 0);
+                Assert.Equal(glyph, typingFace.GetGlyphId(symbol.Value));
+            }
+        }
+        finally { File.Delete(output); }
+    }
+
+    [Fact]
+    public void Insercao_UnicodeCompartilhaFonteEReabreComGlifosEPesquisa()
+    {
+        var engine = new TextEngine();
+        var first = engine.PlanInsertion(Request("Bloco ЖИ"));
+        var second = engine.PlanInsertion(Request("Ωμέγα", baselineY: 450));
+        var western = engine.PlanInsertion(Request("Ação", baselineY: 400));
+        Assert.True(first.CanApply && second.CanApply && western.CanApply);
+        Assert.True(first.Insertion!.UsesUnicodeFont);
+        var source = AnalysisTestSupport.CorpusPath(CorpusFile);
+        var output = Path.GetTempFileName();
+        try
+        {
+            new IncrementalPatchWriter().Apply(source, output, [first, second, western]);
+            var blocks = new PdfAnalyzer().Analyze(output).Pages[0].TextObjects;
+            var russian = Assert.Single(blocks, t => t.OriginalText == "Bloco ЖИ");
+            var greek = Assert.Single(blocks, t => t.OriginalText == "Ωμέγα");
+            Assert.Same(russian.Font, greek.Font);
+            Assert.Equal("Identity-H", greek.Font!.Encoding);
+            Assert.True(greek.Font.IsEmbedded);
+            Assert.Contains(blocks, t => t.OriginalText == "Ação" && t.Font?.Encoding == "WinAnsiEncoding");
+            Assert.True(greek.Quad.Bounds.Width > 20);
+            var subsequent = engine.Edit(greek, "μέγα");
+            Assert.True(subsequent.CanApply, subsequent.Warning);
+            new IncrementalPatchWriter().Apply(output, output, [subsequent]);
+            Assert.Contains(new PdfAnalyzer().Analyze(output).Pages[0].TextObjects, t => t.OriginalText == "μέγα");
+        }
+        finally { File.Delete(output); }
+    }
+
+    [Fact]
+    public void Insercao_RecusaCaractereQueExigeComposicaoNaoDisponivel()
+    {
+        var plan = new TextEngine().PlanInsertion(Request("مرحبا"));
         Assert.False(plan.CanApply);
-        Assert.Contains("WinAnsiEncoding", plan.Warning);
+        Assert.Contains("composição", plan.Warning);
     }
 
     [Fact]
@@ -606,16 +703,18 @@ public sealed class TextInsertionTests
         }
     }
 
-    [Fact]
-    public void Writer_Insercao_EstadoGraficoNaoNeutro_Recusa()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Writer_Insercao_IsolaEscalaRecorteEEstadoAberto(bool separateStreams)
     {
-        // A pagina termina com um "q" aberto: o texto novo herdaria a matriz
-        // deixada pelo original e cairia em outro lugar. Recusar e honesto;
-        // inserir "mais ou menos no lugar" nao e.
         var source = Path.Combine(Path.GetTempPath(), $"s11b-q-{Guid.NewGuid():N}.pdf");
-        var original = BuildSyntheticPdf(
-            "q 1 0 0 1 30 30 cm BT /F1 12 Tf 0 0 Td (Original) Tj ET");
+        var control = Path.ChangeExtension(source, ".control.pdf");
+        const string transform = "q 1.5 0 0 1.5 30 30 cm 0 0 120 45 re W n ";
+        const string title = "BT /F1 12 Tf 4 14 Td (Original) Tj ET";
+        var original = separateStreams ? BuildSyntheticPdf(transform, nextStream: title) : BuildSyntheticPdf(transform + title);
         File.WriteAllBytes(source, original);
+        File.WriteAllBytes(control, BuildSyntheticPdf(transform + title + " Q"));
 
         try
         {
@@ -624,18 +723,24 @@ public sealed class TextInsertionTests
             var plan = new TextEngine().PlanInsertion(EditPlanBuilder.InsertionRequestOf(block));
             Assert.True(plan.CanApply, plan.Warning);
 
-            var error = Assert.Throws<NotSupportedException>(
-                () => new IncrementalPatchWriter().Apply(source, source, [plan]));
-
-            Assert.Contains("estado grafico", error.Message);
-
-            // E nao pode ter gravado pela metade: o arquivo tem de estar
-            // byte a byte igual ao que estava.
-            Assert.Equal(original, File.ReadAllBytes(source));
+            var writer = new IncrementalPatchWriter();
+            writer.Apply(source, source, [plan]);
+            writer.Apply(control, control, [plan]);
+            Assert.True(File.ReadAllBytes(source).AsSpan().StartsWith(original));
+            Assert.Contains("Original", ExtractText(source));
+            Assert.Contains("Novo", ExtractText(source));
+            var service = new PdfiumDocumentService();
+            using var expectedDoc = service.Open(control);
+            using var actualDoc = service.Open(source);
+            using var expected = expectedDoc.RenderPage(0, 1);
+            using var actual = actualDoc.RenderPage(0, 1);
+            Assert.True(actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()));
+            Assert.Contains(Enumerable.Range(65, 42), y => Enumerable.Range(38, 48).Any(x => actual.GetPixel(x, y).Red < 160));
         }
         finally
         {
             File.Delete(source);
+            File.Delete(control);
         }
     }
 
@@ -834,7 +939,7 @@ public sealed class TextInsertionTests
     /// "o texto original continua la" passaria sem medir nada.
     /// </para>
     /// </remarks>
-    private static byte[] BuildSyntheticPdf(string pageContent, int rotate = 0)
+    private static byte[] BuildSyntheticPdf(string pageContent, int rotate = 0, string? nextStream = null)
     {
         var rotateEntry = rotate == 0 ? string.Empty : $" /Rotate {rotate}";
 
@@ -843,11 +948,16 @@ public sealed class TextInsertionTests
             (1, "<< /Type /Catalog /Pages 2 0 R >>"),
             (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
             (3, $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400]{rotateEntry} " +
-                "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"),
+                $"/Resources << /Font << /F1 5 0 R >> >> /Contents {(nextStream is null ? 4 : 7)} 0 R >>"),
             (4, $"<< /Length {pageContent.Length} >>\nstream\n{pageContent}\nendstream"),
             (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica " +
                 "/Encoding /WinAnsiEncoding >>"),
         };
+        if (nextStream is not null)
+        {
+            bodies.Add((6, $"<< /Length {nextStream.Length} >>\nstream\n{nextStream}\nendstream"));
+            bodies.Add((7, "[4 0 R 6 0 R]"));
+        }
 
         var count = bodies.Max(b => b.num) + 1;
 

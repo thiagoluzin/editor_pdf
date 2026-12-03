@@ -1,0 +1,5 @@
+<Window x:Class="PDFStudio.UI.Viewing.TextDraftWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Editar texto" Width="720" Height="400" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="{DynamicResource ShellSurfaceBrush}"/>

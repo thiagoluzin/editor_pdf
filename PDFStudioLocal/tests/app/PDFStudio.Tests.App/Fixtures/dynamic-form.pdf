@@ -1,0 +1,38 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /NeedsRendering true /Pages 2 0 R /AcroForm << /Fields [] /XFA 5 0 R >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 270] /Resources << >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 0 >>
+stream
+
+endstream
+endobj
+5 0 obj
+<< /Length 722 >>
+stream
+<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><config xmlns="http://www.xfa.org/schema/xci/3.0/"><present><pdf><dynamicRender>required</dynamicRender></pdf></present></config><template xmlns="http://www.xfa.org/schema/xfa-template/3.3/">
+<subform name="pedido" layout="tb"><pageSet><pageArea name="folha"><occur max="-1"/><contentArea x="15pt" y="20pt" w="170pt" h="220pt"/><medium short="200pt" long="270pt"/></pageArea></pageSet>
+<field name="cliente" w="150pt" h="25pt"><ui><textEdit/></ui><value><text>Inicial</text></value></field>
+<subform name="resumo" layout="tb"><breakBefore targetType="pageArea"/><draw w="160pt" h="20pt"><value><text>Segunda folha</text></value></draw></subform></subform></template></xdp:xdp>
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000117 00000 n 
+0000000174 00000 n 
+0000000278 00000 n 
+0000000327 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1100
+%%EOF
