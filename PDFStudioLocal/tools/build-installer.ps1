@@ -2020,7 +2020,7 @@ namespace PDFStudioSetup
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $MiniExe, "Desinstalar.exe",
                 [IO.Compression.CompressionLevel]::Optimal) | Out-Null
         } finally { $archive.Dispose() }
-        Copy-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
+        Move-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
     }
     else {
         $ExcludedCultures = @("cs", "de", "es", "fr", "it", "ja", "ko", "pl", "ru", "tr", "zh-Hans", "zh-Hant")
@@ -2036,14 +2036,14 @@ namespace PDFStudioSetup
             }
         } finally { $archive.Dispose() }
 
-        Copy-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
+        Move-Item -LiteralPath $PayloadZipPath -Destination $CompactBundlePath -Force
     }
 
     # 5. Compilar o instalador executavel unico completo (FolioForge-Setup.exe) com payload embutido
     $SetupExe = Join-Path $OutFull "FolioForge-Setup.exe"
     & $CscExe /nologo /target:winexe /platform:anycpu /optimize+ `
         "/win32icon:$SetupIconToEmbed" `
-        "/resource:$PayloadZipPath,PDFStudioSetup.payload.zip" `
+        "/resource:$CompactBundlePath,PDFStudioSetup.payload.zip" `
         "/out:$SetupExe" @Refs $SetupCsPath $RegistrationSource
     if ($LASTEXITCODE -ne 0) {
         throw "Falha ao compilar FolioForge-Setup.exe ($LASTEXITCODE)"

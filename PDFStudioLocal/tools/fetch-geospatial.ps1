@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$PackageCache = (Join-Path ([IO.Path]::GetTempPath()) 'pdfstudio-gdal-packages'), [string]$OpenMpRuntime)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -11,24 +11,47 @@ $hashes = [ordered]@{
 }
 $stamp = Join-Path $dest '.release-sha256'
 $ompHash = '95D4CE4A6802D1E18B5E0E1722CC30EA72CA7E033F83828F05C0B7B993FE7CBF'
-$release = ($hashes.Values -join ' ') + ' ' + $ompHash
+$omp = Join-Path $dest 'vcomp140.dll'
 $required = @('gdalinfo.exe','gdaltransform.exe','ogrinfo.exe','gdal_translate.exe','gdal.dll',
     'vcomp140.dll','maxrev.gdal.core.libshared/proj.db','gdal-data/LICENSE.TXT','licenses/MaxRev-GDAL.txt')
-if ((Test-Path $stamp) -and (Get-Content $stamp -Raw).Trim() -eq $release -and
+$existingOmpHash = if (Test-Path -LiteralPath $omp) { (Get-FileHash -LiteralPath $omp).Hash } else { '' }
+$ompValid = ($existingOmpHash -eq $ompHash) -or (
+    (Test-Path -LiteralPath $omp) -and
+    ((Get-AuthenticodeSignature -LiteralPath $omp).Status -eq 'Valid') -and
+    ((Get-AuthenticodeSignature -LiteralPath $omp).SignerCertificate.Subject -like '*Microsoft*') -and
+    ((Get-Item -LiteralPath $omp).VersionInfo.FileMajorPart -eq 14)
+)
+$expectedPrefix = ($hashes.Values -join ' ') + ' '
+if ($ompValid -and (Test-Path $stamp) -and (Get-Content $stamp -Raw).Trim() -eq ($expectedPrefix + $existingOmpHash) -and
     !($required | Where-Object { !(Test-Path (Join-Path $dest $_)) })) { return }
 New-Item -ItemType Directory -Force -Path $PackageCache, $dest | Out-Null
-$omp = Join-Path $dest 'vcomp140.dll'
-if (!(Test-Path -LiteralPath $omp) -or (Get-FileHash -LiteralPath $omp).Hash -ne $ompHash) {
+if (!$ompValid) {
+    $candidates = @(
+        "$env:ProgramFiles/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.OpenMP/vcomp140.dll",
+        "${env:ProgramFiles(x86)}/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.OpenMP/vcomp140.dll",
+        "$env:SystemRoot/System32/vcomp140.dll"
+    ) | ForEach-Object { Get-Item $_ -ErrorAction SilentlyContinue } | Sort-Object { $_.VersionInfo.FileVersionRaw } -Descending
+
     if (!$OpenMpRuntime) {
-        $OpenMpRuntime = Get-Item "$env:ProgramFiles/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.OpenMP/vcomp140.dll" -ErrorAction SilentlyContinue |
-            Where-Object { (Get-FileHash -LiteralPath $_.FullName).Hash -eq $ompHash } |
-            Select-Object -First 1 -ExpandProperty FullName
+        $OpenMpRuntime = $candidates | Where-Object { (Get-FileHash -LiteralPath $_.FullName).Hash -eq $ompHash } | Select-Object -First 1 -ExpandProperty FullName
     }
-    if (!$OpenMpRuntime -or (Get-FileHash -LiteralPath $OpenMpRuntime).Hash -ne $ompHash) {
-        throw 'Informe em -OpenMpRuntime a DLL redistribuível x64 Microsoft OpenMP 14.51.36247.0 do Visual Studio.'
+    if (!$OpenMpRuntime) {
+        $OpenMpRuntime = $candidates | Where-Object {
+            $sig = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            $sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -like '*Microsoft*' -and $_.VersionInfo.FileMajorPart -eq 14
+        } | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (!$OpenMpRuntime -or !(Test-Path -LiteralPath $OpenMpRuntime)) {
+        throw 'Informe em -OpenMpRuntime a DLL redistribuível x64 Microsoft OpenMP 14.x (vcomp140.dll) assinada pela Microsoft.'
+    }
+    $selSig = Get-AuthenticodeSignature -LiteralPath $OpenMpRuntime
+    if (((Get-FileHash -LiteralPath $OpenMpRuntime).Hash -ne $ompHash) -and
+        ($selSig.Status -ne 'Valid' -or $selSig.SignerCertificate.Subject -notlike '*Microsoft*' -or (Get-Item -LiteralPath $OpenMpRuntime).VersionInfo.FileMajorPart -ne 14)) {
+        throw 'A DLL vcomp140.dll selecionada não possui assinatura válida da Microsoft.'
     }
     Copy-Item -LiteralPath $OpenMpRuntime -Destination $omp -Force
 }
+$release = $expectedPrefix + (Get-FileHash -LiteralPath $omp).Hash
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 foreach ($name in $hashes.Keys) {
     $archive = Join-Path $PackageCache "$name.nupkg"

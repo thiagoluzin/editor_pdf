@@ -329,7 +329,7 @@ public sealed partial class SessionTests
             Assert.Contains(assembly.ManifestModule.ModuleVersionId.ToString("D"), window.Details.Text);
             Assert.Contains(Path.GetDirectoryName(assembly.Location)!, window.Details.Text);
             window.CopyVersion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Equal("PDF Studio Local" + Environment.NewLine + window.Details.Text, copied);
+            Assert.Equal("FolioForge" + Environment.NewLine + window.Details.Text, copied);
             Assert.Contains("copiados", window.Feedback.Text);
         }
         finally { window.Close(); }
