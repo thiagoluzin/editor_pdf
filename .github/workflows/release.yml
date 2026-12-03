@@ -1,0 +1,120 @@
+name: Release FolioForge Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag da release (ex: v2.1.0)'
+        required: true
+        default: 'v2.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Prepare native PDFium and qpdf
+        shell: pwsh
+        run: ./PDFStudioLocal/tools/fetch-native.ps1
+
+      - name: Build FolioForge offline Windows installers
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = "${{ runner.temp }}"
+          $env:TMP = "${{ runner.temp }}"
+          & ./PDFStudioLocal/tools/build-installer.ps1 -ForceRepublish -CandidateOnly
+
+      - name: Generate SHA256SUMS and release notes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $instDir = Join-Path $PWD 'PDFStudioLocal/artifacts/installer'
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ github.event.inputs.tag }}' } else { '${{ github.ref_name }}' }
+          $names = @('FolioForge-Setup.exe', 'FolioForge-Setup-Mini.exe', 'FolioForge-Setup-Compact.zip')
+          $rows = New-Object System.Collections.Generic.List[string]
+          $sums = New-Object System.Collections.Generic.List[string]
+          foreach ($name in $names) {
+            $path = Join-Path $instDir $name
+            if (!(Test-Path -LiteralPath $path)) { throw "Artefato ausente: $path" }
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $len = (Get-Item -LiteralPath $path).Length
+            $mb = [Math]::Round($len / 1MB, 2)
+            $sums.Add("$hash  $name  (${mb} MB)")
+            $rows.Add("| ``$name`` | $mb MB | ``$hash`` |")
+          }
+          Set-Content -LiteralPath (Join-Path $instDir 'SHA256SUMS.txt') -Value $sums -Encoding UTF8
+
+          $notesLines = @(
+            "# FolioForge $tag — Primeira Release Pública (Windows 10/11 x64)",
+            "",
+            '**FolioForge** é um editor, leitor, assinador digital e suíte de pré-impressão e automação de PDFs para **Windows 10/11 x64** desenvolvido em **C# / .NET 10 + WPF**, operando **100% offline**, sem necessidade de conta na nuvem, sem telemetria e sem exigir privilégios de administrador (`%LOCALAPPDATA%\Programs\FolioForge`).',
+            "",
+            "## Destaques desta versão (830 / 858 recursos locais)",
+            "",
+            '- **Cobertura completa de edição desktop Windows offline**: 100% dos recursos `P0`, `P1`, `P2` e `P3` locais implementados e validados por testes (consulte `docs/RECURSOS_LOCAIS.tsv` e `docs/PARIDADE_ACROBAT_PDFCRAFT.md`).',
+            '- **Leitura e organização profissional**: abas, miniaturas, marcadores/outlines, anexos, portfólios, comparação visual/textual, cabeçalho/rodapé, numeração Bates e modelos de página (`/Names /Templates`).',
+            '- **Edição real de PDF e formulários**: edição direta no stream de conteúdo, texto, fontes, imagens, vetores/curvas, caixas de página, AcroForm, XFA e conversão de polilinhas para curvas de Bézier.',
+            '- **OCR e compressão inteligente offline**: RapidOCR embutido (`pt-BR`, `en`, etc.), perfis de limpeza/perspectiva para digitalizações e fotos de câmera (quadro branco, cartão de visita, formulário) e compressão adaptativa **MRC em 3 camadas**.',
+            '- **Assinaturas, segurança e auditoria**: PAdES-B/T/LTV, verificação **EUTL** offline (`QES` / `QSeal` / `AdES`), certificados Windows, envelopes de segurança (`/EFF`), tarjas definitivas reais, diretório LDIF/LDAP, rótulos Microsoft Purview MIP e preservação `/UR3`.',
+            '- **Padrões e pré-impressão**: exportação e validação **PDF/A** (`1b`, `2a/2b/2u`, `3a/3b/3u` incluindo faturas XML Factur-X/ZUGFeRD com **veraPDF**), **PDF/X-1a/3/4/5**, **PDF/E-1**, **PDF/VT-1**, **PDF 2.0 `/DPartRoot`**, **PDF/UA-1 / PDF/UA-2**, PostScript Nível 3, separações de tintas, `.joboptions`, JDF, trapping e droplets em lote.',
+            '- **Multimídia, 3D, IA local opcional e impressora virtual**: comentários de áudio (`/Sound` WAV/microfone), `/Screen`, `/RichMedia` com pôsteres, visualização 3D (**U3D / PRC**) com árvore de modelo, ferramentas locais de tradução/contratos/gráficos/apresentação/áudio-resumo (IA desativada por padrão) e fila de impressora PDF virtual local.',
+            "",
+            "## Instalação (Windows 10/11 x64)",
+            "",
+            '- **Instalador completo autossuficiente (1 arquivo, offline):** baixe `FolioForge-Setup.exe` e execute (instalação em 1 clique com Estúdio de Ícone personalizável).',
+            '- **Instalador compacto em duas partes:** baixe `FolioForge-Setup-Mini.exe` + `FolioForge-Setup-Compact.zip` na mesma pasta e execute `FolioForge-Setup-Mini.exe`.',
+            '- **Modo silencioso (CLI):**',
+            '  ```powershell',
+            '  .\FolioForge-Setup.exe --silent --desktop-shortcut --startmenu-shortcut',
+            '  ```',
+            "",
+            '## Verificação de integridade (`SHA-256`)',
+            "",
+            "| Arquivo | Tamanho | SHA-256 |",
+            "| --- | ---: | --- |"
+          ) + $rows
+          Set-Content -LiteralPath (Join-Path $instDir 'RELEASE_NOTES.md') -Value ($notesLines -join "`n") -Encoding UTF8
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $instDir = Join-Path $PWD 'PDFStudioLocal/artifacts/installer'
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ github.event.inputs.tag }}' } else { '${{ github.ref_name }}' }
+          $title = "FolioForge $tag — Primeira Release Pública (Windows x64)"
+          $notesFile = Join-Path $instDir 'RELEASE_NOTES.md'
+          $assets = @(
+            (Join-Path $instDir 'FolioForge-Setup.exe'),
+            (Join-Path $instDir 'FolioForge-Setup-Mini.exe'),
+            (Join-Path $instDir 'FolioForge-Setup-Compact.zip'),
+            (Join-Path $instDir 'SHA256SUMS.txt')
+          )
+          $exists = $false
+          try {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) { $exists = $true }
+          } catch { $exists = $false }
+
+          if ($exists) {
+            gh release edit $tag --title $title --notes-file $notesFile --latest
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title $title --notes-file $notesFile --latest
+          }

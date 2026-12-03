@@ -13,8 +13,8 @@ artifacts/
 *_wpftmp.csproj
 
 # Nativos e modelos (obtidos por tools/fetch-native.ps1)
-native/
-models/
+/PDFStudioLocal/native/
+/PDFStudioLocal/models/
 
 # Workspace de edicao (documentos do usuario)
 workspace/
